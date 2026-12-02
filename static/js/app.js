@@ -1,4 +1,7 @@
-// Application shell: hash router, navigation, and the page lifecycle.
+// Packrat's entry point. The shell (the title bar, the hash router and page
+// lifecycle, the current user, the way to the other apps) is Burrow's
+// (../_ui/js/shell.js); this file says what Packrat's pages are and what has
+// to be loaded before the first of them shows.
 //
 // Routes are #/<page>?<params>; each page is a module in pages/ exporting
 //
@@ -10,148 +13,49 @@
 //   params,    URLSearchParams from the hash, e.g. #/list?id=3
 //   setParams(obj, {replace = true}),  rewrite the hash's params without remounting
 //   navigate(hash),                    go to another page, e.g. navigate('#/list?id=3')
-//   setTitle(text),                    the browser tab's title (default: the page's label)
+//   setTitle(text), user               the browser tab's title (default: the page's label); the current user
 // }
 //
-// The reference data (state.js `ref`) is loaded before any page mounts.
+// The current user is whoever is logged in to Burrow (the portal tells the
+// server, the server tells the page: GET api/me). Packrat keeps nothing per
+// user: everyone who can log in packs from the same lists. The reference
+// data (state.js `ref`) is loaded before any page mounts.
 
+import { startApp } from '../_ui/js/shell.js';
 import { loadRef, app } from './state.js';
-import { el, toast } from './util.js';
-import { closePopover, closeModals } from './widgets.js';
-import { icon } from './icons.js';
+import { svg } from './util.js';
 
-const PAGES = [
-  { route: 'lists', label: 'Lists', module: './pages/lists.js' },
-  // One list, opened from the Lists page: shown under "Lists" in the navigation.
-  { route: 'list', label: 'List', module: './pages/list.js', under: 'lists' },
-  { route: 'library', label: 'Library', module: './pages/library.js' },
-  { route: 'settings', label: 'Settings', module: './pages/settings.js', gear: true },
-];
-const DEFAULT_ROUTE = 'lists';
-
-const main = document.getElementById('main');
-const toolbar = document.getElementById('toolbar');
-const nav = document.getElementById('nav');
-const topbar = document.querySelector('.topbar');
-
-// The title bar's exact height as a CSS variable, so sticky things (table
-// header rows) sit just beneath it however the toolbar wraps. On a narrow
-// window the title bar scrolls away with the page (app.css), and they sit at
-// the top of the window instead.
-function syncTopbarHeight() {
-  const pinned = getComputedStyle(topbar).position === 'sticky';
-  document.documentElement.style.setProperty('--topbar-h', `${pinned ? topbar.getBoundingClientRect().height : 0}px`);
-}
-new ResizeObserver(syncTopbarHeight).observe(topbar);
-window.addEventListener('resize', syncTopbarHeight);
-syncTopbarHeight();
-
-function parseHash() {
-  const raw = location.hash.replace(/^#\/?/, '');
-  const [path, query = ''] = raw.split('?');
-  const page = PAGES.find((p) => p.route === path) || PAGES.find((p) => p.route === DEFAULT_ROUTE);
-  return { page, params: new URLSearchParams(query) };
+/** The rat beside the name. */
+function rat() {
+  const grey = '#7d8590', pink = '#e08f95';
+  return svg('svg', { class: 'brand-rat', viewBox: '0 0 16 16', width: 24, height: 24, 'aria-hidden': 'true', focusable: 'false' },
+    svg('g', { transform: 'translate(0 -0.8)' },
+      svg('path', { d: 'M4.4 11.9C2.7 12.4 1 11.5 1.1 9.8 1.2 8.5 2.5 8 3.4 8.6', fill: 'none', stroke: pink, 'stroke-width': '1', 'stroke-linecap': 'round' }),
+      svg('circle', { cx: '9.9', cy: '6.3', r: '1.9', fill: grey }),
+      svg('circle', { cx: '9.9', cy: '6.3', r: '0.95', fill: pink }),
+      svg('path', { d: 'M3.5 11.3C3.5 8.7 5.5 7 8.1 7c1.6 0 2.8.5 3.8 1.4l2.8 2.3c.5.4.3 1.1-.3 1.2l-3.6.6H5c-.9 0-1.5-.5-1.5-1.2z', fill: grey }),
+      svg('path', { d: 'M5.6 12.3v1M9.6 12.3v1', stroke: grey, 'stroke-width': '1.1', 'stroke-linecap': 'round' }),
+      svg('circle', { cx: '12', cy: '9.5', r: '0.6', fill: '#1c1f24' }),
+      svg('circle', { cx: '14.9', cy: '10.9', r: '0.55', fill: pink })));
 }
 
-function renderNav(current) {
-  const here = current.under || current.route;
-  nav.replaceChildren(...PAGES.filter((p) => !p.gear && !p.under).map((p) =>
-    el('a', { href: `#/${p.route}`, 'aria-current': p.route === here ? 'page' : null }, p.label)));
-  const gear = document.getElementById('btn-settings');
-  if (current.gear) gear.setAttribute('aria-current', 'page'); else gear.removeAttribute('aria-current');
-  document.title = `${current.label} · Packrat`;
-}
-
-let cleanup = null;
-let mountSeq = 0;
-let suppressHashChange = false;
-
-async function show() {
-  const { page, params } = parseHash();
-  const seq = ++mountSeq;
-  closePopover();
-  closeModals();
-  if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }
-  // Each visit gets slots of its own (boxes that lay their children out as
-  // if they were not there), so a page still loading when the next one is
-  // asked for goes on filling slots that are no longer on screen.
-  const slot = () => el('div', { class: 'slot' });
-  const pageMain = slot(), pageToolbar = slot();
-  main.replaceChildren(pageMain);
-  toolbar.replaceChildren(pageToolbar);
-  main.className = `page-${page.route}`;
-  document.body.dataset.page = page.route; // for styles that depend on the page (the list page's one-line title bar)
-  renderNav(page);
-  window.scrollTo(0, 0);
-
-  const ctx = {
-    main: pageMain, toolbar: pageToolbar, params,
-    setParams(obj, { replace = true } = {}) {
-      if (seq !== mountSeq) return;
-      const q = new URLSearchParams();
-      for (const [k, v] of Object.entries(obj || {})) {
-        if (v == null || v === '' || (Array.isArray(v) && !v.length)) continue;
-        q.set(k, Array.isArray(v) ? v.join(',') : v);
-      }
-      const s = q.toString();
-      const hash = `#/${page.route}${s ? `?${s}` : ''}`;
-      if (hash === location.hash) return;
-      suppressHashChange = true;
-      if (replace) history.replaceState(null, '', hash); else history.pushState(null, '', hash);
-      suppressHashChange = false;
-    },
-    navigate(hash) { if (seq === mountSeq) location.hash = hash; },
-    setTitle(text) { if (seq === mountSeq) document.title = `${text} · Packrat`; },
-  };
-  try {
-    const mod = await import(page.module);
-    if (seq !== mountSeq) return; // navigated away while loading
-    const result = await mod.mount(ctx);
-    if (seq !== mountSeq) { if (typeof result === 'function') result(); return; }
-    cleanup = typeof result === 'function' ? result : null;
-  } catch (e) {
-    console.error(e);
-    if (seq !== mountSeq) return;
-    pageMain.replaceChildren(el('p', { class: 'empty' }, `This page failed to load: ${e.message}`));
-  }
-}
-
-window.addEventListener('hashchange', () => { if (!suppressHashChange) show(); });
-
-// Ctrl+F (Cmd+F) goes to the page's own filter box, which searches everything
-// on the page (a list's entries, the library), not only what is scrolled into
-// view. Pressed again with the cursor already there, it is the browser's own
-// Find as usual.
-document.addEventListener('keydown', (e) => {
-  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f') return;
-  const box = toolbar.querySelector('.filter-box');
-  if (!box || box === document.activeElement || document.querySelector('.modal-backdrop')) return;
-  e.preventDefault();
-  closePopover();
-  box.focus();
-  box.select();
+startApp({
+  name: 'packrat',
+  title: 'Packrat',
+  tagline: 'Packrat: Packing Assistant for Camping, Kit, Roadtrips And Travel',
+  icon: rat,
+  pages: [
+    { route: 'lists', label: 'Lists', load: () => import('./pages/lists.js') },
+    // One list, opened from the Lists page: shown under "Lists" in the navigation.
+    { route: 'list', label: 'List', load: () => import('./pages/list.js'), under: 'lists' },
+    { route: 'library', label: 'Library', load: () => import('./pages/library.js') },
+    { route: 'settings', label: 'Settings', load: () => import('./pages/settings.js'), gear: true },
+  ],
+  defaultRoute: 'lists',
+  // Ctrl+F (Cmd+F) goes to the page's own filter box, which searches
+  // everything on the page (a list's entries, the library), not only what is
+  // scrolled into view. Pressed again there, it is the browser's own Find.
+  filterKey: true,
+  init: () => loadRef(), // the reference tables, and the server's facts into `app`
+  version: () => app,
 });
-
-function renderVersion() {
-  const slot = document.getElementById('app-version');
-  slot.textContent = app.version ? `v${app.version}` : '';
-  slot.title = app.version
-    ? `Packrat ${app.version}, released ${app.date}${app.build && app.build !== 'dev' ? ` (build ${app.build})` : ''}`
-    : '';
-}
-
-async function start() {
-  document.getElementById('btn-settings').replaceChildren(icon('gear', { size: 18 }));
-  try {
-    await loadRef();
-  } catch (e) {
-    main.replaceChildren(el('p', { class: 'empty' }, `Failed to load: ${e.message}`));
-    toast(`Failed to load: ${e.message}`);
-    return;
-  }
-  renderVersion();
-  if (!location.hash) history.replaceState(null, '', `#/${DEFAULT_ROUTE}`);
-  show();
-}
-
-start();

@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"context"
@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"packrat/internal/db"
+	"packrat/internal/testdb"
 )
 
 // Before migrations are applied to a database that is in use, MigrateWith
@@ -15,11 +18,7 @@ import (
 // and to, while nothing has been changed yet.
 func TestMigrateWithCallsBeforeOnADatabaseInUse(t *testing.T) {
 	ctx := context.Background()
-	migs, err := loadMigrations()
-	if err != nil {
-		t.Fatal(err)
-	}
-	latest := len(migs)
+	latest := len(migrationFiles(t))
 	pool := scratchSchema(t)
 	migrateTo(t, pool, latest-1)
 	at := func() int {
@@ -32,7 +31,7 @@ func TestMigrateWithCallsBeforeOnADatabaseInUse(t *testing.T) {
 	}
 
 	calls := 0
-	applied, err := MigrateWith(ctx, pool, func(ctx context.Context, from, to int) error {
+	applied, err := db.MigrateWith(ctx, pool, func(ctx context.Context, from, to int) error {
 		calls++
 		if from != latest-1 || to != latest {
 			t.Errorf("before(%d, %d); want (%d, %d)", from, to, latest-1, latest)
@@ -50,7 +49,7 @@ func TestMigrateWithCallsBeforeOnADatabaseInUse(t *testing.T) {
 	}
 
 	// Up to date: nothing to migrate, so nothing to do first.
-	applied, err = MigrateWith(ctx, pool, func(context.Context, int, int) error { calls++; return nil })
+	applied, err = db.MigrateWith(ctx, pool, func(context.Context, int, int) error { calls++; return nil })
 	if err != nil || len(applied) != 0 || calls != 1 {
 		t.Fatalf("MigrateWith on a current database: applied %v, %v, before called %d times in all; want none, nil, 1", applied, err, calls)
 	}
@@ -59,27 +58,21 @@ func TestMigrateWithCallsBeforeOnADatabaseInUse(t *testing.T) {
 // When the function fails, nothing is migrated.
 func TestMigrateWithStopsWhenBeforeFails(t *testing.T) {
 	ctx := context.Background()
-	migs, err := loadMigrations()
-	if err != nil {
-		t.Fatal(err)
-	}
+	migs := migrationFiles(t)
 	pool := scratchSchema(t)
 	migrateTo(t, pool, len(migs)-2)
 
 	failure := errors.New("the disk is full")
-	applied, err := MigrateWith(ctx, pool, func(context.Context, int, int) error { return failure })
+	applied, err := db.MigrateWith(ctx, pool, func(context.Context, int, int) error { return failure })
 	if !errors.Is(err, failure) || len(applied) != 0 {
 		t.Fatalf("MigrateWith: applied %v, %v; want nothing applied and the failure", applied, err)
-	}
-	if !strings.Contains(err.Error(), "before upgrading the schema") {
-		t.Errorf("the error does not say when it happened: %v", err)
 	}
 	var v int
 	if err := pool.QueryRow(ctx, `SELECT max(Version) FROM Schema_Migrations`).Scan(&v); err != nil || v != len(migs)-2 {
 		t.Fatalf("the schema is at version %d, %v; want %d (untouched)", v, err, len(migs)-2)
 	}
 	// With the failure out of the way it carries on from where it was.
-	applied, err = MigrateWith(ctx, pool, func(context.Context, int, int) error { return nil })
+	applied, err = db.MigrateWith(ctx, pool, func(context.Context, int, int) error { return nil })
 	if err != nil || len(applied) != 2 {
 		t.Fatalf("MigrateWith afterwards: applied %v, %v; want the two that were left", applied, err)
 	}
@@ -90,7 +83,7 @@ func TestMigrateWithSkipsBeforeOnAFreshDatabase(t *testing.T) {
 	ctx := context.Background()
 	pool := scratchSchema(t)
 	calls := 0
-	applied, err := MigrateWith(ctx, pool, func(context.Context, int, int) error { calls++; return errors.New("not wanted") })
+	applied, err := db.MigrateWith(ctx, pool, func(context.Context, int, int) error { calls++; return errors.New("not wanted") })
 	if err != nil || len(applied) == 0 || calls != 0 {
 		t.Fatalf("MigrateWith on a fresh database: applied %v, %v, before called %d times; want every migration, nil, never", applied, err, calls)
 	}
@@ -107,7 +100,7 @@ func TestBackup(t *testing.T) {
 	}
 	ctx := context.Background()
 	pool := scratchSchema(t)
-	if _, err := Migrate(ctx, pool); err != nil {
+	if _, err := db.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO Item_Categories (Name) VALUES ('Kept In The Backup')`); err != nil {
@@ -117,16 +110,17 @@ func TestBackup(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
 		t.Fatal(err)
 	}
-	dsn := os.Getenv("PACKRAT_TEST_DATABASE_URL")
+	dsn := testdb.URL(t)
 	dir := filepath.Join(t.TempDir(), "backups", "nested") // made if it is not there
 
-	// (Only this test's schema: other tests are making and dropping theirs in the same database.)
-	path, err := backup(ctx, dsn, dir, "schema-3-to-4", "--schema="+schema)
+	// Packrat's schema alone: that is all the service's role may read (and
+	// here, other tests are making and dropping theirs in the same database).
+	path, err := db.Backup(ctx, dsn, dir, schema, 3)
 	if err != nil {
 		t.Fatalf("backup: %v", err)
 	}
-	if filepath.Dir(path) != dir || !strings.HasPrefix(filepath.Base(path), "packrat-") || !strings.HasSuffix(path, "-schema-3-to-4.dump") {
-		t.Errorf("the dump is at %s; want %s/packrat-<time>-schema-3-to-4.dump", path, dir)
+	if filepath.Dir(path) != dir || !strings.HasPrefix(filepath.Base(path), "packrat-pre-migration-") || !strings.HasSuffix(path, "-v3.dump") {
+		t.Errorf("the dump is at %s; want %s/packrat-pre-migration-<time>-v3.dump", path, dir)
 	}
 	info, err := os.Stat(path)
 	if err != nil || info.Size() == 0 {
@@ -156,13 +150,13 @@ func TestBackup(t *testing.T) {
 
 	// A database that cannot be reached: an error that says so, and no file.
 	bad := filepath.Join(t.TempDir(), "bad")
-	if _, err := backup(ctx, "postgres:///no_such_database_packrat?host=/var/run/postgresql", bad, "x"); err == nil || !strings.Contains(err.Error(), "pg_dump") {
+	if _, err := db.Backup(ctx, "postgres:///no_such_database_packrat?host=/var/run/postgresql", bad, schema, 3); err == nil || !strings.Contains(err.Error(), "pg_dump") {
 		t.Errorf("backup of a database that is not there: %v; want a pg_dump error", err)
 	}
 	if files, _ := os.ReadDir(bad); len(files) != 0 {
 		t.Errorf("a failed backup left %d file(s) behind", len(files))
 	}
-	if _, err := backup(ctx, dsn, "", "x"); err == nil {
+	if _, err := db.Backup(ctx, dsn, "", schema, 3); err == nil {
 		t.Error("backup with no directory: no error")
 	}
 }

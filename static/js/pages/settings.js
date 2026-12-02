@@ -60,7 +60,8 @@ export async function mount(ctx) {
             r.id === first?.id ? el('span', { class: 'chip small', style: { marginLeft: '8px' }, title: 'New entries start with this status (the one that was made first)' }, 'default') : null),
         },
       ],
-      rowActions: (r) => {
+      keepAdding: true,
+      actions: ({ row: r }) => {
         const i = order.findIndex((s) => s.id === r.id);
         return [
           el('button', { type: 'button', class: 'rank-up', disabled: i <= 0, title: 'Worse: move up', 'aria-label': `Rank ${r.name} worse`, onClick: () => move(r, -1) }, icon('arrow-up', { size: 14 })),

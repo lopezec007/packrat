@@ -20,21 +20,34 @@ type jmap = map[string]any
 
 // env is the API over a fresh test database.
 type env struct {
-	t  *testing.T
-	st *store.Store
-	h  http.Handler
+	t    *testing.T
+	st   *store.Store
+	h    http.Handler
+	user int64 // the Core user every request is taken to be from ("Tester")
 }
 
+// testInfo is what the test servers report as their version.
+var testInfo = api.Info{Version: "1.2.3", Date: "2026-11-16", Build: "v1.2.3-4-gabcdef"}
+
+// newEnv is the API as development has it: no portal in front, and every
+// request the dev user's.
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	st := testdb.New(t)
-	srv := &api.Server{St: st, Info: api.Info{Version: "1.2.3", Date: "2026-11-16", Build: "v1.2.3-4-gabcdef"}}
-	return &env{t: t, st: st, h: srv.Handler()}
+	user := testdb.AddUser(t, st.Pool, "Tester")
+	srv := &api.Server{St: st, Info: testInfo, DevUser: user}
+	return &env{t: t, st: st, h: srv.Handler(), user: user}
+}
+
+// behindPortal makes the API believe the portal's headers, as it does on its
+// socket: a request without them is no one's.
+func (e *env) behindPortal() {
+	e.h = (&api.Server{St: e.st, Info: testInfo}).Handler()
 }
 
 // do makes one request. body may be nil, a string (sent as is) or anything
 // json.Marshal takes.
-func (e *env) do(method, path string, body any) *httptest.ResponseRecorder {
+func (e *env) do(method, path string, body any, headers ...string) *httptest.ResponseRecorder {
 	e.t.Helper()
 	var rd *strings.Reader
 	switch b := body.(type) {
@@ -50,7 +63,12 @@ func (e *env) do(method, path string, body any) *httptest.ResponseRecorder {
 		rd = strings.NewReader(string(js))
 	}
 	rec := httptest.NewRecorder()
-	e.h.ServeHTTP(rec, httptest.NewRequest(method, path, rd))
+	req := httptest.NewRequest(method, path, rd)
+	for _, h := range headers { // "Name: value"
+		name, value, _ := strings.Cut(h, ": ")
+		req.Header.Set(name, value)
+	}
+	e.h.ServeHTTP(rec, req)
 	return rec
 }
 

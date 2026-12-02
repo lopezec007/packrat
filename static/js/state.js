@@ -1,6 +1,7 @@
 // Reference data shared by every page: the library (items, their categories,
-// storage locations and compartments) and the statuses, loaded once from GET /api/ref and
-// kept current as pages create, change and delete rows.
+// storage locations and compartments) and the statuses, loaded once from GET
+// api/ref and kept current as pages create, change and delete rows. The cache
+// itself is Burrow's (../_ui/js/refdata.js); the lookups below are Packrat's.
 //
 //   ref.items                   -> array of rows (as the API returns them)
 //   ref.by.items.get(id)        -> one row
@@ -9,56 +10,47 @@
 //   await removeRef('item_categories', 4)
 
 import { api } from './api.js';
-import { byText } from './util.js';
+import { makeRefData } from '../_ui/js/refdata.js';
 
 export const REF_TABLES = ['item_categories', 'storage_locations', 'statuses', 'items', 'compartments'];
 
-export const ref = { by: {} };
-for (const t of REF_TABLES) { ref[t] = []; ref.by[t] = new Map(); }
+const data = makeRefData({
+  tables: REF_TABLES,
+  load: () => api.ref(),
+  create: (table, body) => api.createRef(table, body),
+  update: (table, id, body) => api.updateRef(table, id, body),
+  remove: (table, id) => api.deleteRef(table, id),
+});
 
-/** Server facts from GET /api/version: {version, date, build}. */
+/** The tables: ref.items (rows), ref.by.items (Map by id). */
+export const ref = data.ref;
+/** Create (id == null) or update a reference row; the cache follows. Returns the saved row. */
+export const saveRef = data.saveRef;
+/** Delete a reference row (rejects with the server's message while it is in use). */
+export const removeRef = data.removeRef;
+/** What the editable tables (refedit.js) read and write through. */
+export const refStore = data.store;
+
+/** Server facts from GET api/version: {version, date, build}. */
 export const app = { version: '', date: '', build: '' };
-
-function index(table) {
-  ref.by[table] = new Map(ref[table].map((r) => [r.id, r]));
-}
 
 /** (Re)load every reference table and the server facts. */
 export async function loadRef() {
   const [all, version] = await Promise.all([api.ref(), api.version()]);
-  for (const t of REF_TABLES) { ref[t] = all[t] || []; index(t); }
+  await data.load(all);
   Object.assign(app, version);
 }
 
 /** Reload the reference tables only (their computed counts go stale as lists change). */
-export async function reloadRef() {
-  const all = await api.ref();
-  for (const t of REF_TABLES) { ref[t] = all[t] || []; index(t); }
-}
-
-/** Create (id == null) or update a reference row; the cache follows. Returns the saved row. */
-export async function saveRef(table, id, body) {
-  const row = id == null ? await api.createRef(table, body) : await api.updateRef(table, id, body);
-  const i = ref[table].findIndex((r) => r.id === row.id);
-  if (i >= 0) ref[table][i] = row; else ref[table].push(row);
-  index(table);
-  return row;
-}
-
-/** Delete a reference row (rejects with the server's message while it is in use). */
-export async function removeRef(table, id) {
-  await api.deleteRef(table, id);
-  ref[table] = ref[table].filter((r) => r.id !== id);
-  index(table);
-}
+export const reloadRef = () => data.load();
 
 // ---------------------------------------------------------------- lookups
 
 /** The name of a row in a table, or '' when the id is null/unknown. */
-export const nameOf = (table, id) => (id == null ? '' : ref.by[table].get(id)?.name ?? '');
+export const nameOf = data.nameOf;
 
 /** Sorted copy of a table by name. */
-export const sortedRows = (table) => [...ref[table]].sort((a, b) => byText(a.name, b.name));
+export const sortedRows = (table) => data.sorted(table);
 
 /** A container's compartments, in the order they were made (by id). */
 export const compartmentsOf = (itemId) => ref.compartments.filter((c) => c.item_id === itemId).sort((a, b) => a.id - b.id);
@@ -74,8 +66,7 @@ export const statusRank = (id) => ref.by.statuses.get(id)?.rank ?? Infinity;
 
 /** Rank the statuses: ids lists every one of them, from the worst to the best. */
 export async function orderStatuses(ids) {
-  ref.statuses = await api.orderStatuses(ids);
-  index('statuses');
+  data.set('statuses', await api.orderStatuses(ids));
 }
 
 /** A status's colour ("#rrggbb"); grey for an unknown id. */

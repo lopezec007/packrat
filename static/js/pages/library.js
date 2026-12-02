@@ -84,7 +84,7 @@ export async function mount(ctx) {
   }
 
   // After any change: the counts beside the sections, and every row's choices (a category made from one row's list is offered in the others).
-  table = refTable({ ...section, onChange: () => { renderNav(); table.refresh(); } });
+  table = refTable({ ...section, keepAdding: true, onChange: () => { renderNav(); table.refresh(); } });
   refreshTable = () => table.refresh();
 
   const filter = el('input', { type: 'search', class: 'filter-box', placeholder: `Filter ${section.title.toLowerCase()}…`, 'aria-label': `Filter ${section.title.toLowerCase()}` });

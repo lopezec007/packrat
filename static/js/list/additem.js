@@ -3,8 +3,7 @@
 
 import { ref, saveRef, sortedRows } from '../state.js';
 import { el, toast, sentence } from '../util.js';
-import { modal } from '../widgets.js';
-import { promptText } from '../refedit.js';
+import { modal, promptText } from '../widgets.js';
 
 const NEW = '\u0000new';
 

@@ -3,24 +3,28 @@
 // Tests need a PostgreSQL server: set PACKRAT_TEST_DATABASE_URL to a
 // database the tests may create schemas in (they skip when it is unset), e.g.
 //
-//	PACKRAT_TEST_DATABASE_URL=postgres://packrat@127.0.0.1:5432/packrat_test go test ./...
+//	PACKRAT_TEST_DATABASE_URL=postgres:///packrat_test?host=/var/run/postgresql go test ./...
 //
-// Every call to New works in its own throwaway schema, dropped when the test
-// ends, so tests can run in parallel against one database.
+// Every call to New works in its own throwaway pair of schemas, dropped when
+// the test ends, so tests can run in parallel against one database: one
+// holds Packrat's tables and the other the portal's Core schema (Users),
+// with the search path Packrat has in production under other names (Burrow's
+// testdb package sets them up).
 package testdb
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	burrow "github.com/lopezec007/burrow/testdb"
 
 	"packrat/internal/db"
 	"packrat/internal/store"
 )
+
+// EnvVar names the environment variable holding the test database's URL.
+const EnvVar = "PACKRAT_TEST_DATABASE_URL"
 
 // New returns a store over a fresh schema with all migrations applied.
 func New(t testing.TB) *store.Store {
@@ -28,44 +32,32 @@ func New(t testing.TB) *store.Store {
 	return store.New(NewPool(t))
 }
 
+// EmptyPool is NewPool before Packrat's migrations: the Core schema is
+// there, Packrat's own is empty (for tests of the migrations themselves).
+func EmptyPool(t testing.TB) *pgxpool.Pool {
+	t.Helper()
+	return burrow.New(t, burrow.Options{EnvVar: EnvVar, App: db.Options("").App})
+}
+
 // NewPool is New without the store wrapper.
 func NewPool(t testing.TB) *pgxpool.Pool {
 	t.Helper()
-	dsn := os.Getenv("PACKRAT_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("PACKRAT_TEST_DATABASE_URL is not set; skipping database test")
-	}
-	ctx := context.Background()
-
-	var b [6]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		t.Fatal(err)
-	}
-	schema := "t_" + hex.EncodeToString(b[:])
-
-	admin, err := db.Open(ctx, dsn, "")
-	if err != nil {
-		t.Fatalf("connect to test database: %v", err)
-	}
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
-		admin.Close()
-		t.Fatalf("create schema: %v", err)
-	}
-
-	pool, err := db.Open(ctx, dsn, schema)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("connect to test schema: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		if _, err := admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
-			t.Logf("drop schema %s: %v", schema, err)
-		}
-		admin.Close()
-	})
-	if _, err := db.Migrate(ctx, pool); err != nil {
+	pool := EmptyPool(t)
+	if _, err := db.Migrate(context.Background(), pool); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return pool
+}
+
+// URL is the test database's URL (the test is skipped when it is not set).
+func URL(t testing.TB) string {
+	t.Helper()
+	return burrow.URL(t, burrow.Options{EnvVar: EnvVar})
+}
+
+// AddUser adds a user to the Core schema (a person, as the portal would)
+// and returns their id.
+func AddUser(t testing.TB, pool *pgxpool.Pool, name string) int64 {
+	t.Helper()
+	return burrow.AddUser(t, pool, name)
 }

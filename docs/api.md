@@ -1,8 +1,26 @@
 # Packrat HTTP API
 
 Everything the web UI does goes through this API; it has no other access to
-the database. All routes are under `/api/`, speak JSON, and need no
-authentication (Packrat is meant for a trusted network; see the README).
+the database. All routes are under `api/` at the app's root, and speak JSON.
+
+**Where it is.** Behind the Burrow portal the app's root is
+`https://<server>/packrat/`, so the routes below are
+`https://<server>/packrat/api/...`; in development (`make run`) the root is
+`http://127.0.0.1:8082/`. The paths in this document are written from the
+app's root, as the service sees them.
+
+**Who is asking.** Packrat has no login of its own. The portal logs people
+in and passes each request on with the user's id; a request the portal does
+not vouch for is answered `401 {"error": "not logged in"}`, on every route
+but `GET /api/version`. From a browser that means the portal's session
+cookie; a request that changes something must also come from the portal's
+own pages (it refuses cross-site requests, 403). There is no API for
+programs: the portal accepts no API token on Packrat's paths, and Packrat
+answers one with `403`. In development the service is started with
+`-dev-user NAME` and takes every request to be that user's.
+
+Everyone who is logged in can read and change everything; nothing is kept
+per user.
 
 ## Conventions
 
@@ -14,6 +32,8 @@ authentication (Packrat is meant for a trusted network; see the README).
   | Status | Meaning |
   |---|---|
   | 400 | The request is wrong: a missing or malformed field, an unknown field, a reference to a row that does not exist. |
+  | 401 | Nobody is logged in (see above). The UI goes to the portal's login. |
+  | 403 | The request came with an API token, or (from the portal) from another site. |
   | 404 | No such row, or no such endpoint. |
   | 409 | The request is well formed but the data forbids it: a duplicate name, deleting a row that is in use, a second placement of a container. |
   | 413 | The body is larger than 1 MiB. |
@@ -29,7 +49,19 @@ authentication (Packrat is meant for a trusted network; see the README).
 
 ## Version
 
-`GET /api/version` → `{"version": "0.2.0", "date": "2026-11-24", "build": "dev"}`
+`GET /api/version` → `{"version": "0.3.0", "date": "2026-12-01", "build": "dev"}`
+
+Answered to anyone, logged in or not (the portal asks, to show what is
+running).
+
+## The current user
+
+`GET /api/me` → `{"user": {"id": 1, "name": "Alex", "color": "#4e79a7", "is_admin": true}}`
+
+The Burrow user the request is from (`color` is `null` for a user without
+one); `401` when nobody is logged in, or the user has been deleted in the
+portal since. The users are Burrow's: Packrat reads them and has no route
+that changes them. The title bar is drawn from this.
 
 ## Library and settings tables
 

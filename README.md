@@ -4,9 +4,12 @@
 **T**ravel. One master library of the things you own, and packing lists that
 draw from it.
 
-A single Go binary serving a web UI and a JSON API over a PostgreSQL database.
-It runs directly on the OS as a systemd service (no container), speaks plain
-HTTP, and is meant for a trusted local network or VPN.
+A single Go binary serving a web UI and a JSON API over PostgreSQL. It runs
+directly on the OS as a systemd service (no container), behind
+[Burrow](https://github.com/lopezec007/burrow): the portal does the HTTPS and
+the logging in for every app on the server, and holds the database Packrat's
+tables are a schema of. Packrat's look, its title bar and its widgets are the
+portal's shared front end, the same as in the other apps.
 
 | Page | What it is |
 |---|---|
@@ -17,12 +20,19 @@ HTTP, and is meant for a trusted local network or VPN.
 
 The specification this was built from is [spec.md](spec.md); what was decided
 where it leaves a question open is under [Assumptions](#assumptions); the HTTP
-API is documented in [docs/api.md](docs/api.md).
+API is documented in [docs/api.md](docs/api.md). The specification predates
+the portal: where it says the app has no login and a port of its own, see
+[Security](#security).
 
 ## Install on Debian 13
 
+Packrat runs behind [Burrow](https://github.com/lopezec007/burrow), the
+portal: install that first, from its own checkout (its README says how). The
+portal has the port, the certificate, the users and the database; Packrat
+is then one command:
+
 ```bash
-cd packrat
+git clone git@github.com:lopezec007/packrat.git && cd packrat
 sudo deploy/install.sh                # builds with the local Go toolchain (Go 1.26+)
 ```
 
@@ -35,28 +45,114 @@ sudo deploy/install.sh dist/packrat
 
 The script is idempotent (re-run it to upgrade) and:
 
-1. installs `postgresql` from Debian's repositories if it is missing (set
-   `PACKRAT_SKIP_PACKAGES=1` to skip);
-2. creates a system user `packrat`, and a PostgreSQL role and database of the
-   same name. The service connects over PostgreSQL's local socket by *peer
-   authentication*: the OS user `packrat` is let in as the database role
-   `packrat`, so there is no database password to keep anywhere;
-3. installs `/usr/local/bin/packrat`, `/etc/systemd/system/packrat.service`
-   and `/etc/packrat/packrat.env`;
-4. starts the service, which creates (or upgrades) the schema on start,
-   backing the database up first when it is upgrading one that is in use
-   (see [Backup](#backup)).
+1. stops if Burrow is not installed (it is built from the functions in
+   `/usr/local/lib/burrow/install-lib.sh`). It installs no packages:
+   PostgreSQL and its client tools came with Burrow;
+2. creates a system user `packrat`, and in Burrow's database (`burrow`) a
+   role and a schema of the same name. The service connects over
+   PostgreSQL's local socket by *peer authentication*: the OS user
+   `packrat` is let in as the database role `packrat`, so there is no
+   database password to keep anywhere;
+3. on a machine that runs Packrat 0.2, moves it behind Burrow, once (see
+   [Upgrading from 0.2](#upgrading-from-02));
+4. installs `/usr/local/bin/packrat`, `/etc/systemd/system/packrat.service`
+   and `/etc/packrat/packrat.env`, and registers Packrat with the portal
+   (`/etc/burrow/apps.d/packrat.conf`, with its icon beside it), which
+   adds the `burrow` user to the group `packrat`;
+5. starts the service, which creates (or upgrades) its schema on start. An
+   upgrade that changes the schema first dumps it to
+   `/var/lib/packrat/backups` (see [Backup and restore](#backup-and-restore)).
+   If the new binary does not start, the previous one
+   (`/usr/local/bin/packrat.prev`) is put back.
 
-Then open `http://<server>:8082/`. A fresh install has three statuses (In
-Storage Location, Packed, Missing) and nothing else: add items under
-**Library**, then make a list.
+Then open the portal, `https://<server>/`, log in, and pick Packrat on the
+launcher: it is at `https://<server>/packrat/`. The users are Burrow's (its
+**Users** page); Packrat keeps nothing per user, so everyone who can log in
+packs from the same lists. A fresh install has three statuses (In Storage
+Location, Packed, Missing) and nothing else: add items under **Library**,
+then make a list.
 
 ```bash
 systemctl status packrat              # is it running
 journalctl -u packrat -f              # logs
 sudoedit /etc/packrat/packrat.env     # configuration; then: sudo systemctl restart packrat
-sudo deploy/uninstall.sh              # remove the service (keeps the database; --purge drops it)
+sudo deploy/uninstall.sh              # remove the service (keeps the data; --purge drops the schema)
 ```
+
+Later versions can be installed from the portal's **Updates** page, which
+fetches the newest `v*` tag into this checkout, builds it and runs this same
+`deploy/install.sh`; or by hand, `git pull && sudo deploy/install.sh`.
+
+### Upgrading from 0.2
+
+Up to 0.2 Packrat stood alone: a database of its own (`packrat`), plain HTTP
+on its own port (8082), and no login at all. From 0.3 the portal does the
+HTTPS and the logging in, and Packrat's tables are a schema of Burrow's
+database.
+
+1. **Install Burrow** from its checkout, see that it runs (`https://<server>/`)
+   and that you can log in. Packrat never had users, so nobody is carried
+   over: whoever has a Burrow user can use it.
+2. **Run Packrat's installer** from a checkout of 0.3 or later:
+   `sudo deploy/install.sh`. It finds the 0.2 installation and runs
+   `deploy/migrate-to-burrow.sh`, once.
+
+What the move does, with the service stopped:
+
+- **Dumps the old database** to
+  `/var/lib/packrat/backups/packrat-pre-burrow-<UTC time>.dump`. The old
+  database itself is never changed: it is the way back.
+- **Moves the tables**: copies the database, renames the copy's `public`
+  schema to `packrat`, restores that schema into database `burrow` owned by
+  role `packrat`, checks that every table arrived with all its rows, and
+  drops the copy.
+- **Converts the configuration**, if `/etc/packrat/packrat.env` set an
+  address, a database or `PACKRAT_NO_BACKUP`: a new file with the backup
+  directory carried over (`PACKRAT_NO_BACKUP=1` becomes
+  `PACKRAT_BACKUP_DIR=off`), and the old one kept as
+  `/etc/packrat/packrat.env.pre-burrow` (root only). A file in which nothing
+  was set is left as it is. The address and the database URL are not
+  carried: they are the portal's business now.
+- **Keeps the 0.2 binary** as `/usr/local/bin/packrat.pre-burrow`.
+
+If any step of moving the data fails, the schema in `burrow` is emptied
+again, the old service is started as it was, and nothing has changed; the
+installer stops with the reason and says that it did so. If something fails
+after the data has moved (converting the configuration, installing or
+starting 0.3), the installer says that too: Packrat is then left stopped
+rather than back on the old database, and running the installer again
+carries on from where it stopped. A 0.2 installation whose database is on
+another machine (`PACKRAT_DATABASE_URL`) is not moved: the installer stops
+before changing anything and says how to bring the database here first.
+
+Afterwards:
+
+- **The address changes** from `http://<server>:8082/` to
+  `https://<server>/packrat/` (the part after `#` of a bookmark is the
+  same). Nothing listens on 8082 any more; a firewall rule for it can go.
+- **It takes a login now**, the portal's. Everyone sees the same lists as
+  before.
+- **What a browser remembered** (which containers are closed on each list,
+  the sort order, whether categories are shown) starts afresh: it was kept
+  per address.
+- **Once all is well** the old database can go:
+  `sudo -u postgres dropdb packrat`.
+
+**Going back to 0.2** is possible as long as the old database exists; what
+was entered after the move is not in it (it stays in Burrow's database, and
+installing 0.3 again later picks it up from there).
+
+```bash
+sudo deploy/uninstall.sh                # from the 0.3 checkout: stops Packrat and takes it off the
+                                        # portal's launcher; keeps the data, the configuration, the user
+# only if the move made one:
+sudo mv /etc/packrat/packrat.env.pre-burrow /etc/packrat/packrat.env
+git checkout v0.2.0 && sudo deploy/install.sh                               # 0.2's binary and unit
+```
+
+All of this (the move, a second run of both installers, the way back and
+forward again, and `uninstall.sh --purge`) is rehearsed by
+`deploy/rehearse.sh`: see [Development](#development).
 
 ### Configuration
 
@@ -65,55 +161,69 @@ sudo deploy/uninstall.sh              # remove the service (keeps the database; 
 
 | Variable | Default | |
 |---|---|---|
-| `PACKRAT_ADDR` | `0.0.0.0:8082` | Listen address. (8080 and 8081 are the planner's and Squirrel's.) |
-| `PACKRAT_DATABASE_URL` | `postgres:///packrat?host=/var/run/postgresql` | PostgreSQL connection. |
-| `PACKRAT_BACKUP_DIR` | `/var/lib/packrat/backups` (the binary on its own: `backups`) | Where the database is dumped before a schema upgrade (see [Backup](#backup)). |
-| `PACKRAT_NO_BACKUP` | unset | Set to `1` to upgrade the schema without that dump. |
+| `PACKRAT_ADDR` | `unix:/run/packrat/packrat.sock` | Where to listen for the portal: a unix socket. The path is also in Packrat's registry entry (`/etc/burrow/apps.d/packrat.conf`, `SOCKET=`), which is where the portal looks; change both or neither. |
+| `PACKRAT_DATABASE_URL` | `postgres:///burrow?host=/var/run/postgresql` | PostgreSQL connection: Burrow's database. |
+| `PACKRAT_SCHEMA` | `packrat` | The schema in it that holds Packrat's tables. |
+| `PACKRAT_BACKUP_DIR` | `/var/lib/packrat/backups` (the binary on its own: `backups`) | Where Packrat's schema is dumped before a schema migration; `off` migrates without a backup. |
+| `PACKRAT_DEV_USER` | unset | Development only, never on a server: every request is taken to come from this user, with no portal and no login in front (see [Development](#development)). |
+
+Gone since 0.2: the port (the portal's now: `/etc/burrow/burrow.env`, and
+Burrow's README) and `PACKRAT_NO_BACKUP` (now `PACKRAT_BACKUP_DIR=off`).
 
 ### Security
 
-Packrat has no login: anyone who can reach the port can read and change
-everything, by design for a tool reached only over the local network or a
-VPN (spec.md, Security). Do not expose the port to the internet. It serves
-plain HTTP; to put it behind TLS, set `PACKRAT_ADDR=127.0.0.1:8082` and point
-a reverse proxy at it. Nothing is encrypted at rest beyond what the disk
-does.
+Packrat has no HTTPS, no login and no sessions of its own: the portal does
+them, for every app behind it, and its README's Security section is where
+they are described (the certificate, passwords and how they are stored,
+the session cookie, the refusal of cross-site requests, admins). What is
+Packrat's own:
 
-The service runs as its own unprivileged user under systemd's sandboxing
-(see [deploy/packrat.service](deploy/packrat.service)): read-only file
-system but for `/var/lib/packrat` (the backups), no home directories, no
-capabilities.
+- **It listens on a unix socket only**, `/run/packrat/packrat.sock`, in a
+  directory only the user and group `packrat` can enter. The portal's user
+  (`burrow`) is a member of that group; nothing else on the machine can
+  connect. The portal tells Packrat who is asking, and Packrat believes
+  it, which is sound only because nothing else can reach the socket. Do not
+  give Packrat a TCP address on a server (`PACKRAT_ADDR`), and never set
+  `PACKRAT_DEV_USER` on one.
+- **No permissions, and nothing per user**: everyone who can log in at the
+  portal can read and change everything in Packrat. A request without a
+  logged-in user gets nothing but the version.
+- **No API for programs.** Packrat's registry entry opens no path to
+  Burrow's API tokens, and Packrat itself refuses a request made with one
+  (403).
+- Data is not encrypted by Packrat at rest; it relies on the encrypted disk
+  underneath PostgreSQL. It makes no outbound connections. The systemd unit
+  runs the service as an unprivileged user under a tight sandbox (read-only
+  file system apart from its state and runtime directories, private `/tmp`,
+  no capabilities, no listening port).
 
-### Backup
+### Backup and restore
 
-Everything is in the one database:
+All state is in PostgreSQL: Packrat's tables are the schema `packrat` of the
+database `burrow`. A dump of the whole database covers the portal and every
+app (Burrow's README); Packrat's own part can be dumped and restored by
+itself, and refers to nothing outside it:
 
 ```bash
-sudo -u postgres pg_dump -Fc packrat > packrat-$(date +%F).dump
-sudo -u postgres pg_restore --clean --if-exists --no-owner --role=packrat -d packrat packrat-2026-11-24.dump
+sudo -u postgres pg_dump -Fc -n packrat burrow > packrat-$(date +%F).dump
+sudo systemctl stop packrat
+sudo -u postgres psql burrow -c 'DROP SCHEMA packrat CASCADE'
+sudo -u postgres pg_restore -d burrow packrat-2026-12-01.dump
+sudo systemctl start packrat
 ```
 
-**Before an upgrade.** When a new version starts and finds that it has
-migrations to apply to a database that is already in use, it first dumps
-the whole database (the same `pg_dump -Fc`) into the backup directory,
-`/var/lib/packrat/backups` for the installed service, as
-`packrat-<UTC time>-schema-<from>-to-<to>.dump`, reads the dump back to make
-sure it is whole, and only then migrates. The log says where the dump went
-(`journalctl -u packrat`), and `deploy/install.sh` names the latest one when
-it finishes.
-
-If the dump cannot be made (no `pg_dump`, an older `pg_dump` than the
-server, a directory that cannot be written), the schema is left as it was
-and the service does not start: fix the cause and start it again, or put the
-previous binary back, which still matches the database. Setting
-`PACKRAT_NO_BACKUP=1` upgrades without the dump, for when you have taken a
-backup some other way.
-
-To go back after an upgrade, stop the service, restore the dump with the
-`pg_restore` line above, and install the previous version of the binary
-(the dump's name says which schema version it holds; a newer binary would
-simply upgrade it again). Dumps are small and are never removed
-automatically.
+**Before a migration.** When a new version of Packrat starts on a schema
+that is behind, it first dumps the schema with `pg_dump` to
+`packrat-pre-migration-<UTC time>-v<old schema version>.dump` in
+`PACKRAT_BACKUP_DIR`, reads the dump back to make sure it is whole, and only
+then migrates. The newest five such dumps are kept. If the dump cannot be
+made (no `pg_dump`, an older `pg_dump` than the server, the directory is not
+writable, the disk is full) the schema is left untouched and the service
+stops with the reason in its log; `PACKRAT_BACKUP_DIR=off` is the way to
+migrate anyway. A brand-new, empty schema is not dumped. To go back to the
+old version, restore the dump as above and install the old binary (the
+installer keeps the one from before as `/usr/local/bin/packrat.prev`). The
+directory is readable by the service user only.
 
 ## Using it
 
@@ -276,8 +386,10 @@ the place to change it is named.
     alone.
 12. **Statuses live under Settings**; categories and storage locations sit
     with the items on the Library page ("one page to manage this").
-13. **Port 8082**, a system user and database named `packrat`, peer
-    authentication over the local socket: the same arrangement as Squirrel.
+13. **A system user, database role and schema named `packrat`**, peer
+    authentication over the local socket, a unix socket for the portal: the
+    same arrangement as Squirrel. (Up to 0.2: a database of its own and
+    port 8082.)
 14. **No real-time sync between browsers.** A list is re-read when its tab
     regains focus, which covers packing on a phone and checking on a laptop.
 
@@ -313,12 +425,17 @@ the place to change it is named.
 22. **Dragging is for a mouse.** On a touch screen the move menu does the
     same; entries are not reordered by dragging (there is no manual order).
 
-23. **The database is backed up before every schema upgrade** (0.2.0), by
+23. **The schema is backed up before every schema upgrade** (0.2.0), by
     the service itself with `pg_dump`, and the upgrade does not happen if the
-    backup cannot be made (see Backup). A brand-new database is not backed
-    up (there is nothing in it), and neither is a start that has nothing to
-    migrate. Dumps are kept until you remove them.
+    backup cannot be made (see Backup and restore). A brand-new schema is not
+    backed up (there is nothing in it), and neither is a start that has
+    nothing to migrate. The newest five dumps are kept (0.3.0; before, all
+    of them).
 24. **The icon is a rat.**
+25. **Behind Burrow, and no users of its own** (0.3.0). The portal logs
+    people in; Packrat asks it who is there only to show the name in the
+    title bar. Nothing in the database says who made or changed what, and
+    there is no API for programs.
 
 Not done, deliberately: reordering compartments, selecting several entries at
 once, and any import or export.
@@ -332,6 +449,13 @@ statuses; `0003_compartments.sql` adds compartments and `0004_status_rank.sql`
 the statuses' rank (both 0.2.0). Migrations are applied on start, each in its own transaction, and
 recorded in `Schema_Migrations`. A released migration is never edited: schema
 changes are new files.
+
+Since 0.3.0 the tables are the schema `packrat` of Burrow's database
+(`burrow`) rather than a database of their own; the tables themselves did
+not change (no migration came with the move). The service's search path is
+`packrat, core`: its own tables first, then Burrow's users (`Core.Users`,
+read to answer `GET /api/me`). Nothing in Packrat's schema refers to them.
+`sudo -u packrat psql burrow` sees what the service sees.
 
 Identifiers are not double-quoted, so PostgreSQL folds them to lower case:
 `SELECT Name FROM Items` and `select name from items` are the same query.
@@ -369,44 +493,94 @@ directly must keep them itself.
 Needs Go 1.26+, a local PostgreSQL, and Node.js for the browser tests.
 
 ```bash
-createdb packrat_dev && createdb packrat_test && createdb packrat_e2e
-
-make demo          # wipe packrat_dev and load the demo library and lists (scripts/demo-data.sql)
-make run           # serve it on http://127.0.0.1:8082, UI straight from static/ (edit and reload)
-
-export PACKRAT_TEST_DATABASE_URL='postgres:///packrat_test?host=/var/run/postgresql'
-make test          # go vet + go test; the database tests skip without the variable
-
-export PACKRAT_E2E_DATABASE_URL='postgres:///packrat_e2e?host=/var/run/postgresql'
-make e2e           # Playwright, against a freshly built binary and the demo data
+make build         # ./packrat
+make test          # go vet + go test (database tests need PACKRAT_TEST_DATABASE_URL)
+make e2e           # Playwright (needs PACKRAT_E2E_DATABASE_URL, a scratch database named *_e2e)
+make demo          # wipe the dev database and load made-up data (scripts/demo-data.sql)
+make run           # serve http://127.0.0.1:8082 from the dev database as the demo user Alex, UI straight from static/
+make rehearse      # the installers, as root in a throwaway namespace (see below)
 ```
+
+No portal is needed to develop or test. `make run` gives Packrat a port of
+its own instead of the socket and starts it with `-dev-user Alex`
+(`make run DEV_USER=Jordan` for someone else): every request is then that
+user's, and nobody logs in. The title bar's Burrow menu says that Burrow is
+not running there. The browser tests run the same way, over plain HTTP, and
+once more behind a small proxy at `/packrat/`, as the portal mounts it
+(`e2e/prefix-proxy.js`, `prefix.spec.js`). Every spec runs in Chromium and
+again in Firefox (`npx playwright test --project=firefox` for one browser
+alone; `npx playwright install chromium firefox` once).
+
+Scratch databases:
+
+```bash
+sudo -u postgres createuser --createdb $USER
+createdb packrat_dev && createdb packrat_test && createdb packrat_e2e
+export PACKRAT_TEST_DATABASE_URL='postgres:///packrat_test?host=/var/run/postgresql'
+export PACKRAT_E2E_DATABASE_URL='postgres:///packrat_e2e?host=/var/run/postgresql'
+```
+
+Each is laid out as the server's database is, with both schemas: the devtool
+makes `core` with Burrow's own migrations (the users) and `packrat` with
+Packrat's, and the tests work in a throwaway pair of schemas of the same
+shape. Here one role owns both, so the demo data can put its users (Alex and
+Jordan) straight into Core, which on a server only the portal can.
+
+Burrow's library and shared front end come in as a Go module
+(`github.com/lopezec007/burrow`, at the version `go.mod` pins). To build
+against a checkout of Burrow beside this one instead, when working on both,
+run `go work init . ../burrow` (git ignores `go.work`).
+
+**Rehearsing the installers.** `deploy/rehearse.sh` (`make rehearse`) runs
+everything `deploy/` does to a server, as root, without being root and
+without touching this machine: Burrow's `deploy/rehearse/rehearse.sh` (from
+the checkout beside this one) gives it a private namespace with scratch
+`/etc`, `/usr/local`, `/var/lib` and `/run`, a PostgreSQL of its own and
+stand-ins for systemd and apt. In it, Packrat 0.2 is installed from the tag
+`v0.2.0` with its own installer and given data, Burrow is installed, and
+then this working tree's `deploy/install.sh` moves the one behind the other;
+each step is followed by checks (every row arrived, the old database is
+byte for byte what it was, Packrat answers through the portal to a session
+and to nobody else, the old port is closed, a second run changes nothing,
+the way back works, `uninstall.sh --purge` leaves nothing). Three variants:
+0.2 as installed, 0.2 with its `packrat.env` edited, and 0.1, whose older
+schema makes the new service dump and migrate as itself. Run it before
+changing anything in `deploy/`.
 
 The UI is plain ES modules and CSS, with no build step and no dependencies;
-the binary embeds `static/`. The look (theme tokens, title bar, grid table,
-pinned header band, live-control editing) is the planner's and Squirrel's.
+the binary embeds `static/`, and serves Burrow's shared front end beside it
+under `_ui/`: the theme, the title bar and router (`shell.js`), the widgets
+and the editable tables. Every address in the UI is relative, so the same
+page works at `/` on a port of its own and under `/packrat/` behind the
+portal.
 
 ```
-main.go                    flags, backup and migrations on start, HTTP server
-internal/db/               connection pool; migrations/*.sql (embedded); the backup before a migration
+main.go                    flags, embedded UI, the listener (a unix socket behind the portal, or a port in development)
+internal/db/               Packrat's migrations (migrations/*.sql), over Burrow's db package
+                           (connection pool, migration runner, pre-migration backup)
 internal/store/            data access
     ref.go                 categories, storage locations, statuses, items, compartments (one generic implementation)
     lists.go               lists: create (empty or from other lists), rename, delete
     contents.go            a list's entries, and the rules that keep them a tree
     merge.go               combining lists into a new one: their union (pure functions)
-internal/api/              JSON handlers over the store
-internal/testdb/           a throwaway schema per test
+internal/api/              JSON handlers over the store; who is asking comes from the portal (api.go, me.go)
+internal/testdb/           a throwaway pair of schemas per test
 cmd/devtool/               reset / load demo data into a scratch database
-deploy/                    install.sh, uninstall.sh, the systemd unit, the env example
-static/
-    js/app.js              hash router and page lifecycle
-    js/state.js            the library and statuses, cached and kept current
-    js/refedit.js          editable tables (Library, Settings)
-    js/widgets.js          popover, menu, combo box, multi-select, modal
+deploy/                    install.sh, uninstall.sh, the systemd unit, the env example, the portal's registry
+                           entry and icon, migrate-to-burrow.sh (0.2 -> 0.3), rehearse.sh
+static/                    the UI's own files (embedded); the shared front end is Burrow's, served under _ui/
+    js/app.js              what Packrat's pages are, handed to Burrow's shell (startApp)
+    js/api.js              the JSON API, on Burrow's fetch wrapper
+    js/state.js            the library and statuses, cached and kept current (Burrow's refdata.js)
+    js/util.js, widgets.js, refedit.js, icons.js
+                           Burrow's modules passed on, with what is Packrat's own added
+    js/status.js           status chips and bars
     js/newlist.js          the New list dialog
     js/pages/              lists.js, list.js (the list page's controller), library.js, settings.js
     js/list/model.js       entries -> tree (by container and compartment), filtering
     js/list/sort.js        the multi-column sort and its menu
     js/compartments.js     the editor for a container's compartments
     js/list/boxes.js       the view of a list: boxes within boxes, movement by position
-e2e/                       Playwright tests
+    css/                   app.css (status chips), lists.css, list.css (the boxes; print), config.css
+e2e/                       Playwright tests; prefix-proxy.js stands in for the portal
 ```

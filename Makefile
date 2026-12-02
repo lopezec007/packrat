@@ -1,4 +1,4 @@
-.PHONY: build test e2e run demo clean dist install
+.PHONY: build test e2e run demo clean dist install rehearse
 
 # Git description baked into the binary as the build id (see `packrat -version`);
 # the semantic version itself lives in main.go.
@@ -19,11 +19,15 @@ test:
 e2e:
 	cd e2e && (test -d node_modules || npm install) && npx playwright test
 
-# Run against the dev database, serving the UI straight from static/ so edits show on reload.
+# Run against the dev database on http://127.0.0.1:8082, serving the UI straight from static/ so
+# edits show on reload. There is no portal in front, so nobody logs in: every request is taken
+# to be from DEV_USER, one of the demo data's users (make demo first).
+DEV_USER ?= Alex
 run: build
-	./packrat -addr 127.0.0.1:8082 -db "$(DEV_DB)" -static static
+	./packrat -addr 127.0.0.1:8082 -db "$(DEV_DB)" -static static -dev-user "$(DEV_USER)"
 
-# Wipe the dev database and fill it with a made-up library and a few lists.
+# Wipe the dev database and fill it with made-up users, a library and a few lists (schemas core
+# and packrat, as the installed service has them).
 demo:
 	go run ./cmd/devtool reset "$(DEV_DB)" && go run ./cmd/devtool demo "$(DEV_DB)"
 
@@ -37,6 +41,12 @@ dist:
 # if Go is available; otherwise pass a prebuilt one: make install BIN=dist/packrat
 install:
 	./deploy/install.sh $(BIN)
+
+# Rehearse the installers as root in a throwaway namespace: Packrat 0.2 with its own installer,
+# Burrow, then this tree's deploy/install.sh moving the one behind the other, with checks after
+# each step. Needs the burrow checkout beside this one. Touches nothing on this machine.
+rehearse:
+	./deploy/rehearse.sh
 
 clean:
 	rm -f packrat

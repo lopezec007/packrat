@@ -6,6 +6,9 @@
 //     500.
 //   - PATCH bodies are partial: absent keys are left alone, an explicit null
 //     clears a nullable field.
+//   - Packrat has no login of its own: it runs behind the Burrow portal,
+//     which authenticates every request and says who it is from (me.go has
+//     the rules). Every route needs that identity, except GET /api/version.
 //
 // Each area of the API lives in its own file and adds its routes from an
 // init() via register(), so the files do not depend on one another.
@@ -18,6 +21,8 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+
+	"github.com/lopezec007/burrow/app"
 
 	"packrat/internal/store"
 )
@@ -33,6 +38,11 @@ type Info struct {
 type Server struct {
 	St   *store.Store
 	Info Info
+
+	// DevUser, when > 0, makes every request that Core user's instead of
+	// reading the portal's headers: for development and the tests, where
+	// there is no portal (-dev-user).
+	DevUser int64
 }
 
 var registrars []func(*Server, *http.ServeMux)
@@ -52,9 +62,11 @@ func (s *Server) Handler() http.Handler {
 	return s.guard(mux)
 }
 
-// guard recovers from handler panics.
+// guard recovers from handler panics and lets only requests with an
+// identity through (me.go): the portal's word for who is asking, or the dev
+// user.
 func (s *Server) guard(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	recovering := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if v := recover(); v != nil {
 				if v == http.ErrAbortHandler {
@@ -64,8 +76,12 @@ func (s *Server) guard(next http.Handler) http.Handler {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 			}
 		}()
+		if !personOnly(w, r) {
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
+	return app.Guard{DevUser: s.DevUser}.Wrap(recovering)
 }
 
 // maxJSONBody bounds JSON request bodies.

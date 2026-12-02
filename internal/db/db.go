@@ -1,110 +1,60 @@
-// Package db opens the PostgreSQL connection pool and applies the embedded
-// schema migrations.
+// Package db is Packrat's schema: its migrations, and how they and the
+// connection pool are set up over Burrow's db package, which has the runner
+// and the backup (github.com/lopezec007/burrow/db).
+//
+// Packrat's tables live in a schema of their own ("packrat") of the database
+// it shares with the portal and the other apps. Its sessions run with the
+// search path "packrat, core": tables are created and found in its own
+// schema, and the portal's Users, in Core, are there to be read (GET
+// /api/me). Packrat has no data of a user's own, so nothing of its schema
+// refers to them.
 //
 // Migrations are the numbered .sql files in migrations/, applied in order,
-// each in its own transaction, and recorded in the Schema_Migrations table.
-// A released migration is never edited: schema changes are new files.
-//
-// Before migrations are applied to a database that is already in use, the
-// service backs it up (MigrateWith and backup.go), and does not migrate if
-// it cannot.
+// each in its own transaction, and recorded in the schema's own
+// Schema_Migrations table. A released migration is never edited: schema
+// changes are new files. Before a schema already in use is migrated the
+// service dumps it to a file (Backup), and does not migrate if it cannot.
 package db
 
 import (
 	"context"
 	"embed"
 	"fmt"
-	"io/fs"
-	"sort"
-	"strconv"
-	"strings"
-	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	burrow "github.com/lopezec007/burrow/db"
 )
 
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
-// Open connects to the database at dsn (a postgres:// URL or a key=value
-// connection string). searchPath, when not empty, replaces the session's
-// search_path (the tests use it to work inside a throwaway schema).
-func Open(ctx context.Context, dsn string, searchPath string) (*pgxpool.Pool, error) {
-	cfg, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		return nil, fmt.Errorf("parse database URL: %w", err)
-	}
-	if cfg.ConnConfig.RuntimeParams == nil {
-		cfg.ConnConfig.RuntimeParams = map[string]string{}
-	}
-	cfg.ConnConfig.RuntimeParams["application_name"] = "packrat"
-	if searchPath != "" {
-		cfg.ConnConfig.RuntimeParams["search_path"] = searchPath
-	}
-	if cfg.MaxConns < 4 {
-		cfg.MaxConns = 8
-	}
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		return nil, err
-	}
-	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := pool.Ping(pingCtx); err != nil {
-		pool.Close()
-		return nil, err
-	}
-	return pool, nil
-}
-
-type migration struct {
-	version int
-	name    string
-	sql     string
-}
-
-func loadMigrations() ([]migration, error) {
-	entries, err := fs.ReadDir(migrationFS, "migrations")
-	if err != nil {
-		return nil, err
-	}
-	var out []migration
-	for _, e := range entries {
-		name := e.Name()
-		if !strings.HasSuffix(name, ".sql") {
-			continue
-		}
-		num, _, ok := strings.Cut(name, "_")
-		v, err := strconv.Atoi(num)
-		if !ok || err != nil {
-			return nil, fmt.Errorf("migration %q: name must start with a number and an underscore", name)
-		}
-		body, err := migrationFS.ReadFile("migrations/" + name)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, migration{version: v, name: name, sql: string(body)})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].version < out[j].version })
-	for i, m := range out {
-		if m.version != i+1 {
-			return nil, fmt.Errorf("migration %q: expected version %d (versions must be 1, 2, 3, ...)", m.name, i+1)
-		}
-	}
-	return out, nil
-}
-
 // migrationLock is the advisory lock that keeps two starting processes from
 // migrating at once ("PKRT" in ASCII).
 const migrationLock = 0x504b5254
 
-// BeforeMigrate is what MigrateWith calls before it changes a database that
-// is already in use: from is the schema version the database is at, to the
-// one it is about to be brought to. An error stops the migration before
-// anything is changed. (The service passes a function that backs the
-// database up: see Backup.)
-type BeforeMigrate func(ctx context.Context, from, to int) error
+// KeepBackups is how many pre-migration backups are kept in the backup
+// directory; older ones are removed after a new one is written.
+const KeepBackups = 5
+
+// backupPrefix starts the name of every pre-migration backup.
+const backupPrefix = "packrat-pre-migration"
+
+// SearchPath is the search path of Packrat's sessions when its tables are in
+// the given schema: that schema, then the portal's.
+func SearchPath(schema string) string { return schema + ", core" }
+
+// Options are how Packrat's sessions are set up. searchPath, when not empty,
+// replaces the session's search_path (see SearchPath).
+func Options(searchPath string) burrow.Options {
+	return burrow.Options{App: "packrat", SearchPath: searchPath}
+}
+
+// Open connects to the database at dsn (a postgres:// URL or a key=value
+// connection string) with Packrat's session settings.
+func Open(ctx context.Context, dsn string, searchPath string) (*pgxpool.Pool, error) {
+	return burrow.Open(ctx, dsn, Options(searchPath))
+}
 
 // Migrate brings the schema up to date and returns the names of the
 // migrations it applied (none when already current).
@@ -112,64 +62,30 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
 	return MigrateWith(ctx, pool, nil)
 }
 
-// MigrateWith is Migrate with a step before the first migration is applied:
-// when there are migrations to apply and the database already has a schema
-// (it is not a fresh one, which has nothing to lose), before is called, and
-// the migrations only go ahead if it returns nil.
-func MigrateWith(ctx context.Context, pool *pgxpool.Pool, before BeforeMigrate) ([]string, error) {
-	migs, err := loadMigrations()
-	if err != nil {
-		return nil, err
-	}
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Release()
+// MigrateWith is Migrate with a step in front: when a schema that is already
+// in use (version `current` > 0) is about to be migrated, before runs first,
+// and an error from it stops the migration with the schema untouched. The
+// service uses it to back the schema up (see Backup). It is not called for a
+// new, empty schema or when there is nothing to apply.
+func MigrateWith(ctx context.Context, pool *pgxpool.Pool, before func(ctx context.Context, current, target int) error) ([]string, error) {
+	m := burrow.Migrator{FS: migrationFS, Dir: "migrations", App: "packrat", LockKey: migrationLock, Before: before}
+	return m.Run(ctx, pool)
+}
 
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, migrationLock); err != nil {
-		return nil, err
-	}
-	defer conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, migrationLock)
-
-	if _, err := conn.Exec(ctx, `
-		CREATE TABLE IF NOT EXISTS Schema_Migrations (
-		    Version     int          NOT NULL,
-		    Name        varchar(127) NOT NULL,
-		    Applied_UTC timestamp(0) NOT NULL DEFAULT (now() AT TIME ZONE 'UTC'),
-		    CONSTRAINT PK_Schema_Migrations PRIMARY KEY (Version)
-		)`); err != nil {
-		return nil, fmt.Errorf("create Schema_Migrations: %w", err)
-	}
-
-	var current int
-	if err := conn.QueryRow(ctx, `SELECT COALESCE(max(Version), 0) FROM Schema_Migrations`).Scan(&current); err != nil {
-		return nil, err
-	}
-	if current > len(migs) {
-		return nil, fmt.Errorf("database is at schema version %d but this build only knows up to %d; install a newer packrat", current, len(migs))
-	}
-
-	if before != nil && current > 0 && current < len(migs) {
-		if err := before(ctx, current, len(migs)); err != nil {
-			return nil, fmt.Errorf("before upgrading the schema from version %d to %d: %w", current, len(migs), err)
-		}
-	}
-
-	var applied []string
-	for _, m := range migs[current:] {
-		err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-			// The simple protocol lets one Exec carry a whole multi-statement file.
-			if _, err := tx.Conn().PgConn().Exec(ctx, m.sql).ReadAll(); err != nil {
-				return err
-			}
-			_, err := tx.Exec(ctx, `INSERT INTO Schema_Migrations (Version, Name) VALUES ($1, $2)`, m.version, m.name)
-			return err
-		})
-		if err != nil {
-			return applied, fmt.Errorf("migration %s: %w", m.name, err)
-		}
-		applied = append(applied, m.name)
-	}
-	return applied, nil
+// Backup dumps Packrat's schema of the database at dsn into dir (pg_dump's
+// custom format; the schema alone, which is all Packrat's role may read) and
+// returns the file written: packrat-pre-migration-<time>-v<version>.dump,
+// where version is the schema version being left behind. Afterwards all but
+// the newest KeepBackups such files are removed.
+//
+// To go back to it (with the packrat binary of that schema version):
+//
+//	pg_restore --clean --if-exists --no-owner -d burrow <file>
+func Backup(ctx context.Context, dsn, dir, schema string, version int) (string, error) {
+	return burrow.Backup(ctx, dsn, dir, burrow.BackupOptions{
+		Schema: schema,
+		Prefix: backupPrefix,
+		Label:  fmt.Sprintf("v%d", version),
+		Keep:   KeepBackups,
+	})
 }

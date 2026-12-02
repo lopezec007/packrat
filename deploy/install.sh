@@ -1,53 +1,82 @@
 #!/usr/bin/env bash
-# Install or upgrade Packrat as a systemd service on Debian 13.
+# Install or upgrade Packrat as a systemd service on Debian 13, behind the
+# Burrow portal.
+#
+# Burrow has to be installed first (from its own checkout: sudo
+# deploy/install.sh there): it does the HTTPS and the logging in, holds the
+# database Packrat's tables are a schema of, and supplies the functions
+# this script is made of (/usr/local/lib/burrow/install-lib.sh).
 #
 # Usage (as root):
 #   deploy/install.sh                  # build with the local Go toolchain
-#   deploy/install.sh dist/packrat    # install a prebuilt binary (e.g. from `make dist`)
-#
-# Environment:
-#   PACKRAT_SKIP_PACKAGES=1    do not apt-get install anything (PostgreSQL is
-#                              then your business)
+#   deploy/install.sh dist/packrat     # install a prebuilt binary (e.g. from `make dist`)
 #
 # What it does:
-#   1. installs PostgreSQL from Debian's repositories, unless already present;
-#   2. creates the system user "packrat", and a PostgreSQL role and database
-#      of the same name (the service logs in over the local socket by peer
-#      authentication, so there is no database password);
-#   3. installs the binary, the systemd unit and /etc/packrat/packrat.env;
-#   4. starts the service, which creates or upgrades the schema itself. Before
-#      an upgrade changes the schema of a database that is in use, the service
-#      dumps the database into /var/lib/packrat/backups (and leaves it alone
-#      if it cannot).
+#   1. creates the system user "packrat", and in Burrow's database the role
+#      and schema of the same name (the service logs in over the local socket
+#      by peer authentication, so there is no database password);
+#   2. on a machine that runs Packrat 0.2 (a database and a port of its own):
+#      moves it behind Burrow with deploy/migrate-to-burrow.sh, once. The old
+#      database is dumped first and left untouched;
+#   3. installs the binary, the systemd unit and /etc/packrat/packrat.env,
+#      and registers Packrat with the portal (/etc/burrow/apps.d);
+#   4. starts the service, which creates or upgrades its schema itself (an
+#      existing one is first dumped to /var/lib/packrat/backups).
+#
+# It installs no packages: PostgreSQL and its client tools (pg_dump, for the
+# dump before a schema upgrade) came with Burrow.
 #
 # Idempotent: re-running upgrades the binary and unit and restarts the
-# service; /etc/packrat/packrat.env and the database are left untouched.
+# service; /etc/packrat/packrat.env and the data are left untouched. If the
+# new binary does not start, the previous one is put back. This is also what
+# Burrow's Updates page runs.
 set -euo pipefail
-
-SVC_USER=packrat
-DB_NAME=packrat
-BIN_DST=/usr/local/bin/packrat
-UNIT_DST=/etc/systemd/system/packrat.service
-ENV_DIR=/etc/packrat
-ENV_DST=$ENV_DIR/packrat.env
-PACKAGES=(postgresql)
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEPLOY_DIR="$REPO_DIR/deploy"
 
-die() { echo "install.sh: $*" >&2; exit 1; }
-log() { echo "==> $*"; }
+LIB=/usr/local/lib/burrow/install-lib.sh
+if [[ ! -r "$LIB" ]]; then
+    echo "install.sh: Burrow is not installed on this machine ($LIB is missing)." >&2
+    echo "Packrat runs behind the Burrow portal: install that first, from a checkout of the" >&2
+    echo "burrow repository (sudo deploy/install.sh), then run this again." >&2
+    exit 1
+fi
+# shellcheck source=/dev/null
+. "$LIB"
 
-[[ $EUID -eq 0 ]] || die "must be run as root (try: sudo $0 $*)"
-command -v systemctl >/dev/null || die "systemctl not found; this script targets systemd (Debian 13)"
-[[ -f /etc/debian_version ]] || echo "install.sh: warning: not a Debian system; continuing anyway" >&2
-[[ -f "$DEPLOY_DIR/packrat.service" && -f "$DEPLOY_DIR/packrat.env.example" ]] \
-    || die "deploy files not found in $DEPLOY_DIR"
+NAME=packrat
+SVC_USER=packrat
+BIN_DST=/usr/local/bin/packrat
+ENV_DIR=/etc/packrat
+ENV_DST=$ENV_DIR/packrat.env
+
+burrow_require_root "$@"
+burrow_require_burrow
+for f in packrat.service packrat.env.example packrat.conf packrat.svg migrate-to-burrow.sh; do
+    [[ -f "$DEPLOY_DIR/$f" ]] || die "deploy files not found in $DEPLOY_DIR (missing $f)"
+done
+case "$REPO_DIR" in
+    *\"*|*$'\n'*) die "this checkout's path ($REPO_DIR) contains a quote or a newline; move it" ;;
+esac
 
 # --- 1. Obtain the binary ---------------------------------------------------
 # First, so a build failure leaves the machine untouched.
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+migrated=0
+# Stopping part-way after a 0.2 installation was moved must not pass for
+# "nothing happened": say where things stand.
+finish() {
+    local rc=$?
+    rm -rf "$TMP"
+    if [[ $rc -ne 0 && $migrated == 1 ]]; then
+        echo "install.sh: Packrat 0.2 HAS been moved behind Burrow (its data is in Burrow's database, its old database untouched)," >&2
+        echo "    but installing 0.3 did not finish: see above. Packrat may not be running. Fix the cause and run this" >&2
+        echo "    installer again; it carries on from here. (Going back to 0.2 instead: README, Upgrading from 0.2.)" >&2
+    fi
+    exit $rc
+}
+trap finish EXIT
 
 if [[ $# -ge 1 ]]; then
     BIN_SRC=$1
@@ -55,132 +84,73 @@ if [[ $# -ge 1 ]]; then
     [[ -x "$BIN_SRC" ]] || die "prebuilt binary is not executable: $BIN_SRC"
     log "using prebuilt binary $BIN_SRC"
 else
-    # sudo usually resets PATH, so also look where the Go tarball installs to.
-    GO=$(command -v go || true)
-    if [[ -z "$GO" && -x /usr/local/go/bin/go ]]; then GO=/usr/local/go/bin/go; fi
-    [[ -n "$GO" ]] || die "go not found; either install Go or pass a prebuilt binary: $0 dist/packrat (build it with 'make dist')"
-    VERSION=$(cd "$REPO_DIR" && git describe --tags --always --dirty 2>/dev/null || echo dev)
-    log "building packrat $VERSION with $("$GO" version)"
     BIN_SRC="$TMP/packrat"
-    (cd "$REPO_DIR" && CGO_ENABLED=0 "$GO" build -trimpath -ldflags "-s -w -X main.build=$VERSION" -o "$BIN_SRC" .)
+    burrow_build "$REPO_DIR" "$NAME" "$BIN_SRC"
 fi
-
 "$BIN_SRC" -version >/dev/null || die "$BIN_SRC does not run on this machine"
 
-# --- 2. Packages -------------------------------------------------------------
-if [[ -n "${PACKRAT_SKIP_PACKAGES:-}" ]]; then
-    log "PACKRAT_SKIP_PACKAGES is set: not installing packages"
-else
-    missing=()
-    for pkg in "${PACKAGES[@]}"; do
-        dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q 'install ok installed' || missing+=("$pkg")
-    done
-    if [[ ${#missing[@]} -eq 0 ]]; then
-        log "packages already installed: ${PACKAGES[*]}"
-    else
-        log "installing packages: ${missing[*]}"
-        apt-get update
-        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
-    fi
+# --- 2. System user, database role and schema --------------------------------
+burrow_system_user "$SVC_USER" "packrat service"
+burrow_db_schema "$NAME"
+
+# --- 3. A Packrat 0.2 installation moves in ---------------------------------
+# Its own database into the schema just made, its configuration into the new
+# shape. Done once: afterwards there is nothing left for --check to find.
+if "$DEPLOY_DIR/migrate-to-burrow.sh" --check; then
+    log "this machine has a Packrat 0.2 installation: moving it behind Burrow"
+    "$DEPLOY_DIR/migrate-to-burrow.sh"
+    migrated=1
 fi
 
-# --- 3. System user ----------------------------------------------------------
-if getent passwd "$SVC_USER" >/dev/null; then
-    log "system user $SVC_USER already exists"
-else
-    log "creating system user $SVC_USER"
-    useradd --system --user-group --home-dir /nonexistent --no-create-home \
-        --shell /usr/sbin/nologin --comment "packrat service" "$SVC_USER"
+# --- 4. Binary ---------------------------------------------------------------
+burrow_install_binary "$BIN_SRC" "$BIN_DST"
+# After the move, the binary from before is 0.2: it cannot run under the new
+# unit and configuration, so it is not what to fall back on if 0.3 does not
+# start. It is kept, under another name, for going back by hand
+# (migrate-to-burrow.sh says how).
+if [[ $migrated == 1 && -f "$BIN_DST.prev" ]]; then
+    mv -f "$BIN_DST.prev" "$BIN_DST.pre-burrow"
+    log "kept the Packrat 0.2 binary as $BIN_DST.pre-burrow"
 fi
 
-# --- 4. Database role and database --------------------------------------------
-# Only when the service is configured for the local socket (the default); a
-# database on another host is prepared there.
-db_url=""
-if [[ -f "$ENV_DST" ]]; then
-    db_url=$(grep -E '^[[:space:]]*PACKRAT_DATABASE_URL=' "$ENV_DST" | tail -n1 | cut -d= -f2- | tr -d '"'"'" || true)
-fi
-if [[ -n "$db_url" && "$db_url" != *"host=/var/run/postgresql"* ]]; then
-    log "PACKRAT_DATABASE_URL in $ENV_DST points elsewhere: not creating a local database"
-else
-    command -v psql >/dev/null || die "psql not found: install PostgreSQL (apt install postgresql) or set PACKRAT_DATABASE_URL in $ENV_DST"
-    systemctl start postgresql.service
-    # Wait for the cluster to accept connections (a fresh install takes a moment).
-    for _ in $(seq 1 30); do
-        runuser -u postgres -- psql -tAc 'SELECT 1' >/dev/null 2>&1 && break
-        sleep 1
-    done
-    pg() { runuser -u postgres -- psql -v ON_ERROR_STOP=1 -tA "$@"; }
-    pg -c 'SELECT 1' >/dev/null || die "cannot connect to PostgreSQL as the postgres user"
+# --- 5. Unit and environment file --------------------------------------------
+burrow_install_unit "$DEPLOY_DIR/packrat.service"
+burrow_install_env "$DEPLOY_DIR/packrat.env.example" "$ENV_DST" "$SVC_USER"
 
-    if [[ $(pg -c "SELECT 1 FROM pg_roles WHERE rolname = '$SVC_USER'") == 1 ]]; then
-        log "database role $SVC_USER already exists"
-    else
-        log "creating database role $SVC_USER"
-        pg -c "CREATE ROLE $SVC_USER LOGIN"
-    fi
-    if [[ $(pg -c "SELECT 1 FROM pg_database WHERE datname = '$DB_NAME'") == 1 ]]; then
-        log "database $DB_NAME already exists"
-    else
-        log "creating database $DB_NAME (owner $SVC_USER)"
-        pg -c "CREATE DATABASE $DB_NAME OWNER $SVC_USER ENCODING 'UTF8' TEMPLATE template0"
-    fi
-fi
-
-# --- 5. Binary ---------------------------------------------------------------
-# Copy then rename so a running service is never left with a half-written
-# or "text file busy" binary.
-log "installing binary to $BIN_DST ($("$BIN_SRC" -version))"
-install -m 0755 "$BIN_SRC" "$BIN_DST.tmp"
-mv -f "$BIN_DST.tmp" "$BIN_DST"
-
-# --- 6. Unit and environment file --------------------------------------------
-log "installing unit to $UNIT_DST"
-install -m 0644 "$DEPLOY_DIR/packrat.service" "$UNIT_DST"
-
-# The env file can hold a database password (when the database is on another
-# host), so only root and the service may read it.
-install -d -m 0755 "$ENV_DIR"
-install -m 0644 "$DEPLOY_DIR/packrat.env.example" "$ENV_DIR/packrat.env.example"
-if [[ -f "$ENV_DST" ]]; then
-    log "keeping existing $ENV_DST"
-else
-    log "creating $ENV_DST from example"
-    install -m 0640 -o root -g "$SVC_USER" "$DEPLOY_DIR/packrat.env.example" "$ENV_DST"
-fi
+# --- 6. The portal's registry --------------------------------------------------
+# REPO is this checkout: what Burrow's Updates page fetches and installs.
+conf=$(<"$DEPLOY_DIR/packrat.conf")
+printf '%s\n' "${conf//@REPO@/"$REPO_DIR"}" >"$TMP/packrat.conf"
+burrow_register_app "$TMP/packrat.conf" "$DEPLOY_DIR/packrat.svg"
 
 # --- 7. Service --------------------------------------------------------------
-log "reloading systemd and (re)starting packrat"
-systemctl daemon-reload
-systemctl enable packrat.service >/dev/null
-# restart also starts a stopped service, and picks up a replaced binary.
-systemctl restart packrat.service
-
-# Give it a moment to fail if it is going to (bad address, no database...).
-sleep 2
-if ! systemctl is-active --quiet packrat.service; then
-    echo "install.sh: packrat.service is not running; recent log:" >&2
-    journalctl -u packrat.service -n 20 --no-pager >&2 || true
-    exit 1
-fi
+burrow_restart packrat.service "$BIN_DST"
 
 # --- 8. Report ---------------------------------------------------------------
-addr=$(grep -E '^[[:space:]]*PACKRAT_ADDR=' "$ENV_DST" 2>/dev/null | tail -n1 | cut -d= -f2- | tr -d '"'"'" || true)
-addr=${addr:-0.0.0.0:8082}
-host=${addr%:*}
-port=${addr##*:}
+sock=$(burrow_env_get "$ENV_DST" PACKRAT_ADDR)
+sock=${sock:-unix:/run/packrat/packrat.sock}
+portal=$(burrow_env_get /etc/burrow/burrow.env BURROW_ADDR)
+portal=${portal:-0.0.0.0:443}
+host=${portal%:*}
+port=${portal##*:}
 if [[ -z "$host" || "$host" == "0.0.0.0" || "$host" == "[::]" || "$host" == "::" ]]; then
     host=$(hostname -I 2>/dev/null | awk '{print $1}')
     host=${host:-$(hostname)}
 fi
+url="https://$host"
+[[ "$port" == 443 ]] || url="$url:$port"
 
 echo
-echo "$("$BIN_DST" -version) is running."
-echo "  URL:       http://$host:$port/"
+echo "$("$BIN_DST" -version) is running, behind Burrow."
+echo "  URL:       $url/packrat/   (or the portal's name, if it has one: Packrat is on its launcher)"
+echo "  Listening: $sock   (the portal's alone; no port of its own)"
+echo "  Login:     at the portal, with Burrow's users. Everyone who can log in packs from the same lists."
 echo "  Config:    $ENV_DST   (edit, then: systemctl restart packrat)"
-echo "  Database:  PostgreSQL database \"$DB_NAME\"   (sudo -u postgres psql $DB_NAME)"
-echo "  Backup:    sudo -u postgres pg_dump -Fc $DB_NAME > packrat-\$(date +%F).dump"
-echo "             (taken automatically before each schema upgrade, into /var/lib/packrat/backups)"
-latest=$(ls -1t /var/lib/packrat/backups/*.dump 2>/dev/null | head -n1 || true)
-if [[ -n "$latest" ]]; then echo "             latest: $latest"; fi
+echo "  Database:  schema \"packrat\" of PostgreSQL database \"$BURROW_DB\"   (sudo -u packrat psql $BURROW_DB)"
+echo "  Backup:    sudo -u postgres pg_dump -Fc $BURROW_DB > burrow-\$(date +%F).dump   (the portal and every app)"
+echo "             (an upgrade that changes Packrat's schema first dumps it to /var/lib/packrat/backups)"
 echo "  Logs:      journalctl -u packrat -f"
+if [[ $migrated == 1 ]]; then
+    echo "  Moved:     this was a Packrat 0.2 installation; what changes for the people using it is"
+    echo "             listed above, after the migration's own output."
+fi

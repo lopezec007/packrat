@@ -2,7 +2,10 @@ module packrat
 
 go 1.26.6
 
-require github.com/jackc/pgx/v5 v5.13.0
+require (
+	github.com/jackc/pgx/v5 v5.13.0
+	github.com/lopezec007/burrow v0.2.0
+)
 
 require (
 	github.com/jackc/pgpassfile v1.0.0 // indirect

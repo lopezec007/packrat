@@ -383,7 +383,8 @@ test('printing: what is on screen, with a box to tick in place of each status', 
   await expect(page.locator('.print-title')).toContainText('1 of 7 entries (filtered)');
 });
 
-test('printing: a long list is dense, and each top-level container is whole on one page', async ({ page, pack }) => {
+test('printing: a long list is dense, and each top-level container is whole on one page', async ({ page, pack, browserName }) => {
+  test.skip(browserName !== 'chromium', 'only Chromium can print a page to a PDF file');
   test.skip(!hasPdfToText, 'pdftotext (poppler-utils) is not installed');
   // Three top-level containers of 36 entries each, every entry marked in its notes with its container and number.
   const loose = pack.ref.items.filter((i) => !i.is_container).map((i) => i.name).slice(0, 36);

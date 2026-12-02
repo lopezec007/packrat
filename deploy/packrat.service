@@ -1,4 +1,4 @@
-# systemd unit for Packrat (packing lists).
+# systemd unit for Packrat (packing lists), an app behind the Burrow portal.
 # Installed by deploy/install.sh to /etc/systemd/system/packrat.service.
 #
 # Configuration lives in /etc/packrat/packrat.env (see packrat.env.example);
@@ -7,40 +7,55 @@
 
 [Unit]
 Description=Packrat packing lists
-After=network-online.target postgresql.service
-Wants=network-online.target postgresql.service
+# The portal is the only way in, but Packrat runs without it: Wants, not
+# Requires, so a restart of the portal (an update, a newly registered app)
+# leaves Packrat running.
+After=network-online.target postgresql.service burrow.service
+Wants=network-online.target postgresql.service burrow.service
 
 [Service]
 Type=simple
 User=packrat
 Group=packrat
 
-# Defaults; values in the EnvironmentFile override these. The database URL
+# Defaults; values in the EnvironmentFile override these. Packrat listens
+# on a unix socket, not a port: the portal does the HTTPS and the logging in
+# and passes each request on, saying who is asking. The database URL
 # connects over PostgreSQL's local socket as the role named like the service
-# user (peer authentication: no password anywhere).
-Environment=PACKRAT_ADDR=0.0.0.0:8082
-Environment=PACKRAT_DATABASE_URL=postgres:///packrat?host=/var/run/postgresql
-# Where the database is dumped before an upgrade changes its schema.
-Environment=PACKRAT_BACKUP_DIR=/var/lib/packrat/backups
+# user (peer authentication: no password anywhere), to Burrow's database, in
+# which Packrat's tables are the schema "packrat".
+Environment=PACKRAT_ADDR=unix:/run/packrat/packrat.sock
+Environment=PACKRAT_DATABASE_URL=postgres:///burrow?host=/var/run/postgresql
+Environment=PACKRAT_SCHEMA=packrat
 EnvironmentFile=-/etc/packrat/packrat.env
 
 ExecStart=/usr/local/bin/packrat
 
-# All data lives in PostgreSQL. The one thing the service writes to disk is
-# the dump it takes of the database before upgrading its schema, into
-# /var/lib/packrat (created and owned by the service user; StateDirectory
-# also makes it writable under ProtectSystem=strict below).
-StateDirectory=packrat
-StateDirectoryMode=0750
+# The socket's directory: /run/packrat, made when the service starts and
+# removed when it stops. Only the service's user and group can enter it, and
+# the socket in it is for them alone too. The portal's user (burrow) is a
+# member of the group packrat (deploy/install.sh adds it), so the portal,
+# and nothing else on the machine, can connect: that is what makes its word
+# on who is logged in good.
+RuntimeDirectory=packrat
+RuntimeDirectoryMode=0750
+
+# All data lives in PostgreSQL; the one thing the service writes to disk is
+# a dump of its schema before an upgrade migrates it, kept in
+# /var/lib/packrat/backups (in the state directory below).
 WorkingDirectory=/
 UMask=0077
+StateDirectory=packrat
+StateDirectoryMode=0700
 
 Restart=on-failure
 RestartSec=2s
 
-# Hardening. The service needs nothing beyond: listen on a TCP port, talk to
-# PostgreSQL over its Unix socket (or TCP, for a database elsewhere), read
-# its own binary, and run pg_dump into its state directory before an upgrade.
+# Hardening. The service needs nothing beyond: listen on its unix socket,
+# talk to PostgreSQL over its unix socket, read its own binary and pg_dump,
+# and write its state and runtime directories. It listens on no network port
+# and makes no outbound connections (AF_INET stays allowed for a database on
+# another host, should PACKRAT_DATABASE_URL ever point at one).
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
@@ -63,10 +78,6 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
 CapabilityBoundingSet=
-# To listen on a privileged port (e.g. PACKRAT_ADDR=0.0.0.0:80) replace the
-# line above with:
-#   CapabilityBoundingSet=CAP_NET_BIND_SERVICE
-#   AmbientCapabilities=CAP_NET_BIND_SERVICE
 
 [Install]
 WantedBy=multi-user.target

@@ -6,6 +6,12 @@
 -- the lists it describes. The check at the end fails the load if a name is
 -- misspelt (a row that joins to nothing would otherwise vanish silently).
 
+-- The users are the portal's (schema core, which the search path reaches;
+-- in a scratch database one role owns both schemas, so they can be put there
+-- from here). Packrat has nothing of a user's own: they are only who is
+-- asking (make run and the end-to-end tests: -dev-user Alex).
+INSERT INTO Users (Name, Color, Is_Admin) VALUES ('Alex', '#4e79a7', true), ('Jordan', '#f28e2b', false);
+
 INSERT INTO Item_Categories (Name) VALUES
     ('Bags'), ('Camp'), ('Clothing'), ('Documents'), ('Electronics'), ('Food & Kitchen'), ('Hygiene'), ('Vehicle');
 

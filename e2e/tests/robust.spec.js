@@ -196,6 +196,9 @@ test('an edit made after the tab regains the focus stays as typed', async ({ pag
 
 test('leaving a page closes its dialogs, and a page still loading does not leak into the next', async ({ page, pack }) => {
   const list = await pack.list('Leave', TRIP);
+  // From the Lists page, so that Back is a move within the app (and not out of it, which closes anything).
+  await page.goto('/#/lists');
+  await expect(page.locator('.lists-table')).toBeVisible();
   await openList(page, list);
   await row(page, 'Car').hover();
   await row(page, 'Car').locator('button.delete').click();
@@ -204,7 +207,9 @@ test('leaving a page closes its dialogs, and a page still loading does not leak 
   await page.keyboard.press('Enter');
   await expect(page.locator('.modal')).toHaveCount(0); // Enter pressed Cancel; it did not open a second dialog
   await row(page, 'Car').locator('button.delete').click();
+  await expect(page.locator('.modal')).toBeVisible();
   await page.goBack();
+  await expect(page.locator('.lists-table')).toBeVisible();
   await expect(page.locator('.modal')).toHaveCount(0);
   expect((await pack.fetch(list.id)).entries).toHaveLength(TRIP.length);
 

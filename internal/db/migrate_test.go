@@ -1,57 +1,46 @@
-package db
+package db_test
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"os"
 	"reflect"
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"packrat/internal/db"
+	"packrat/internal/testdb"
 )
 
 // These tests stop the migrations part of the way, to see what a later one
-// does to a database that already has data in it. They are in the package
-// itself for loadMigrations (and so cannot use internal/testdb, which
-// imports this package).
+// does to a schema that already has data in it.
 
-// scratchSchema is testdb.NewPool without the migrations: a pool over a
-// fresh, empty schema that is dropped when the test ends.
-func scratchSchema(t *testing.T) *pgxpool.Pool {
+// migrationFiles lists the migration files, in order.
+func migrationFiles(t *testing.T) []string {
 	t.Helper()
-	dsn := os.Getenv("PACKRAT_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("PACKRAT_TEST_DATABASE_URL is not set; skipping database test")
-	}
-	ctx := context.Background()
-	var b [6]byte
-	if _, err := rand.Read(b[:]); err != nil {
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
 		t.Fatal(err)
 	}
-	schema := "t_" + hex.EncodeToString(b[:])
-	admin, err := Open(ctx, dsn, "")
-	if err != nil {
-		t.Fatalf("connect to test database: %v", err)
-	}
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
-		admin.Close()
-		t.Fatalf("create schema: %v", err)
-	}
-	pool, err := Open(ctx, dsn, schema)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("connect to test schema: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		if _, err := admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
-			t.Logf("drop schema %s: %v", schema, err)
+	var names []string
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".sql") {
+			names = append(names, e.Name())
 		}
-		admin.Close()
-	})
-	return pool
+	}
+	sort.Strings(names)
+	return names
+}
+
+// scratchSchema is testdb.NewPool without Packrat's migrations: a pool over
+// a fresh, empty schema (with the portal's Core beside it, as in production)
+// that is dropped when the test ends.
+func scratchSchema(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	return testdb.EmptyPool(t)
 }
 
 // migrateTo applies the first n migrations as Migrate does, and records
@@ -59,9 +48,9 @@ func scratchSchema(t *testing.T) *pgxpool.Pool {
 func migrateTo(t *testing.T, pool *pgxpool.Pool, n int) {
 	t.Helper()
 	ctx := context.Background()
-	migs, err := loadMigrations()
-	if err != nil || len(migs) < n {
-		t.Fatalf("%d migrations, %v; want at least %d", len(migs), err, n)
+	names := migrationFiles(t)
+	if len(names) < n {
+		t.Fatalf("%d migrations; want at least %d", len(names), n)
 	}
 	if _, err := pool.Exec(ctx, `
 		CREATE TABLE Schema_Migrations (
@@ -72,16 +61,20 @@ func migrateTo(t *testing.T, pool *pgxpool.Pool, n int) {
 		)`); err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range migs[:n] {
-		err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-			if _, err := tx.Conn().PgConn().Exec(ctx, m.sql).ReadAll(); err != nil {
+	for i, name := range names[:n] {
+		sql, err := os.ReadFile("migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			if _, err := tx.Conn().PgConn().Exec(ctx, string(sql)).ReadAll(); err != nil {
 				return err
 			}
-			_, err := tx.Exec(ctx, `INSERT INTO Schema_Migrations (Version, Name) VALUES ($1, $2)`, m.version, m.name)
+			_, err := tx.Exec(ctx, `INSERT INTO Schema_Migrations (Version, Name) VALUES ($1, $2)`, i+1, name)
 			return err
 		})
 		if err != nil {
-			t.Fatalf("migration %s: %v", m.name, err)
+			t.Fatalf("migration %s: %v", name, err)
 		}
 	}
 }
@@ -92,14 +85,11 @@ func migrateTo(t *testing.T, pool *pgxpool.Pool, n int) {
 // between them in the order they were made.
 func TestStatusRankMigrationRanksTheStatusesThereAre(t *testing.T) {
 	const before = 3 // the migrations applied first: 0004 is the next
-	migs, err := loadMigrations()
-	if err != nil || len(migs) <= before || migs[before].name != "0004_status_rank.sql" {
-		t.Fatalf("migration %d should be 0004_status_rank.sql: %v, %v", before+1, migs, err)
+	migs := migrationFiles(t)
+	if len(migs) <= before || migs[before] != "0004_status_rank.sql" {
+		t.Fatalf("migration %d should be 0004_status_rank.sql: %v", before+1, migs)
 	}
-	var rest []string
-	for _, m := range migs[before:] {
-		rest = append(rest, m.name)
-	}
+	rest := migs[before:]
 
 	cases := []struct {
 		name  string
@@ -148,7 +138,7 @@ func TestStatusRankMigrationRanksTheStatusesThereAre(t *testing.T) {
 			}
 		}
 
-		applied, err := Migrate(ctx, pool)
+		applied, err := db.Migrate(ctx, pool)
 		if err != nil || !reflect.DeepEqual(applied, rest) {
 			t.Fatalf("%s: Migrate applied %v, %v; want %v", c.name, applied, err, rest)
 		}
@@ -189,7 +179,7 @@ func TestStatusRankMigrationRanksTheStatusesThereAre(t *testing.T) {
 		if err != nil || rank != len(c.want)+1 {
 			t.Errorf("%s: a new status got rank %d, %v; want %d", c.name, rank, err, len(c.want)+1)
 		}
-		if again, err := Migrate(ctx, pool); err != nil || len(again) != 0 {
+		if again, err := db.Migrate(ctx, pool); err != nil || len(again) != 0 {
 			t.Errorf("%s: a second Migrate applied %v, %v", c.name, again, err)
 		}
 	}

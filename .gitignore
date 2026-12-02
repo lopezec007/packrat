@@ -8,3 +8,5 @@ e2e/playwright-report/
 *.env
 !deploy/packrat.env.example
 /backups/
+go.work
+go.work.sum
