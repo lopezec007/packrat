@@ -25,10 +25,12 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
 .legend-row.no-total .legend-total, .legend-row.no-names .status-chip > .name { display: none; }
 
 /* ---------- boxes within boxes ----------
-   A line of boxes shares the width between them; each asks for --want (set by
-   the script: wider for a box that holds other boxes) and takes a line of
-   its own when it would not fit beside its neighbours. A box is a size
-   container, so its rows can lay themselves out by the width they get. */
+   The cards of one parent (the boxes and compartments inside a container, or
+   the top level) are a masonry: columns of one width, as many as fit cards
+   of --card-min, each card directly under the one before it in its column
+   (the script puts them into the columns, .pk-col: js/list/masonry.js). Until
+   it has, they are one column. A box is a size container, so its rows can lay
+   themselves out by the width they get. */
 /* (The padding clears the strip that fills the gap under the title bar,
    main::before, which lies a few pixels over the top of the page's content.) */
 .pack {
@@ -36,8 +38,13 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
   /* The page under the boxes is somewhere to click (to select nothing) and to drop (the top level). */
   min-height: calc(100vh - var(--topbar-h, 48px) - 2 * var(--page-gap) - 8px);
 }
-/* Boxes in a line are each as tall as what is in them (not as tall as the tallest). */
-.pk-boxes { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+/* Cards are each as tall as what is in them (not as tall as their neighbours). */
+.pk-boxes {
+  --card-min: 400px; --card-gap: 8px;
+  display: grid; grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr)); gap: var(--card-gap); align-items: start;
+}
+.pk-col { display: flex; flex-direction: column; gap: var(--card-gap); min-width: 0; }
+.pk-col > * { flex: none; }
 /* Each level of containers is framed and headed more lightly than the one
    around it, and its inside alternates between the two page shades, so that
    where one container ends and the next begins shows at a glance:
@@ -48,7 +55,7 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
   --c: var(--fg-muted);
   --frame: 1px; --band: 20%; --body: var(--bg); --head: 13px;
   container-type: inline-size;
-  flex: 1 1 var(--want, 400px); min-width: 0; max-width: 100%; display: flex; flex-direction: column;
+  min-width: 0; display: flex; flex-direction: column;
   border: var(--frame) solid color-mix(in srgb, var(--c) 60%, var(--border-strong)); border-radius: var(--radius);
   background: color-mix(in srgb, var(--c) 5%, var(--body));
 }
@@ -59,16 +66,18 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
 .pk-box[data-level="3"] { --frame: 1px; --band: 7%; --body: var(--bg); --head: 13px; border-style: dashed; border-left-style: solid; border-left-width: 3px; }
 .pk-box[data-level="0"] > .pk-body { padding: 10px; gap: 10px; }
 .pk-body { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
-/* What is on the list without being in any container: a plain box. */
+/* What is on the list without being in any container: a plain box. (The add-entry row for the top level
+   is one too, above the cards, across the whole width.) */
 .pk-box.loose { border-style: dashed; border-color: var(--border-strong); background: transparent; padding: 0 8px 8px; }
+.pk-box.loose.adding { margin-bottom: 8px; }
 .pk-box.loose > .pk-list:first-child { margin-top: 8px; }
 .pk-loose-head { padding: 6px 2px 5px; color: var(--fg-muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 /* A compartment of a container: a plain box of its own inside the container's,
-   with the compartment's name, holding what is in it. It takes its place in
-   the line with the containers that are in no compartment. */
+   with the compartment's name, holding what is in it. It is one of the
+   container's cards, with the containers that are in no compartment. */
 .pk-comp {
   container-type: inline-size;
-  flex: 1 1 var(--want, 400px); min-width: 0; max-width: 100%; display: flex; flex-direction: column; gap: 6px;
+  min-width: 0; display: flex; flex-direction: column; gap: 6px;
   padding: 0 6px 6px; border: 1px dashed var(--border-strong); border-radius: 5px;
   background: color-mix(in srgb, var(--bg) 55%, transparent);
 }
@@ -189,6 +198,12 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
 @container (min-width: 1000px) {
   .pack .inside-name { display: inline; }
 } }
+/* A container's heading in a narrow box gives its name (and the chips of
+   what is inside) the room of the quantity too, which moves to the second
+   line: a card in a column is narrow, and a heading is what finds it. */
+@media screen and (min-width: 761px) { @container (max-width: 779.98px) {
+  .pack:not(.no-meta) .pk-box > .row.entry.container { grid-template-areas: "name name status status" "meta qty notes actions"; }
+} }
 
 /* Without the category and storage location (the ⋯ menu): an entry is one
    line; in a narrow box its notes take a second line, which is only there
@@ -271,7 +286,7 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
    is selected (there is no pointer to bring them out, and no room beside the
    status). */
 @media screen and (max-width: 760px) {
-  .pk-boxes { gap: 6px; }
+  .pk-boxes { --card-gap: 6px; }
   .pk-body { padding: 6px; gap: 6px; }
   .pk-box.loose { padding: 0 6px 6px; }
   .pack .row.entry { grid-template-columns: minmax(0, 1fr) 84px minmax(76px, 124px); grid-template-areas: "name qty status" "meta meta notes" "actions actions actions"; }
@@ -289,8 +304,10 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
    printed list is for ticking off, and saves the ink).
 
    Paper is set small and close, to get a list onto as few pages as it can:
-   - boxes ask for about half the width they do on screen, so more of them
-     sit side by side;
+   - the cards of a parent run in CSS columns of one width (two across the
+     page, at the top level), in the same order as on screen: down the first
+     column, then the next (the screen's columns, .pk-col, give way); a
+     column breaks where the page does;
    - an entry is one line (name, quantity, category and storage location,
      tick box) with its notes on a line under it only when it has some, and
      a list of entries in a wide box runs in several columns;
@@ -309,9 +326,10 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
     -webkit-print-color-adjust: exact; print-color-adjust: exact;
   }
 
-  /* Boxes: closer together, half as wide, thin neutral frames, heading bands in greys by level. */
-  .pk-boxes { gap: 3px; }
-  .pk-box, .pk-comp { flex-basis: calc(var(--want, 400px) * 0.5); }
+  /* Boxes: closer together, in columns half as wide, thin neutral frames, heading bands in greys by level. */
+  .pk-boxes { display: block; columns: var(--paper-card, 250px) auto; column-gap: 3px; }
+  .pk-col { display: contents; }
+  .pk-boxes > *, .pk-col > * { margin-bottom: 3px; }
   .pk-box { --c: #8b949e !important; background: #fff; box-shadow: none !important; border-width: 1px; border-radius: 3px; }
   .pk-box[data-level="0"] { border-width: 1.5px; border-color: #5c6470; border-radius: 4px; }
   .pk-box[data-level="1"], .pk-box[data-level="2"], .pk-box[data-level="3"] { border-left-width: 3px; }

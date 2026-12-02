@@ -35,7 +35,7 @@ per user.
   | 401 | Nobody is logged in (see above). The UI goes to the portal's login. |
   | 403 | The request came with an API token, or (from the portal) from another site. |
   | 404 | No such row, or no such endpoint. |
-  | 409 | The request is well formed but the data forbids it: a duplicate name, deleting a row that is in use, a second placement of a container. |
+  | 409 | The request is well formed but the data forbids it: a duplicate name, deleting a row that is in use (an item that others are stored in included), a second placement of a container. |
   | 413 | The body is larger than 1 MiB. |
   | 500 | A bug or a database failure; the details are in the service's log. |
 
@@ -44,12 +44,12 @@ per user.
   keys that are absent are left alone, and an explicit `null` clears a
   nullable field. `DELETE` answers `204` with no body.
 - Unknown keys in a body are refused (400), except that the computed keys a
-  row came with (`item_count`, `list_count`, `use_count`, `id`) may be sent
-  back and are ignored.
+  row came with (`item_count`, `list_count`, `stored_count`, `use_count`,
+  `id`) may be sent back and are ignored.
 
 ## Version
 
-`GET /api/version` → `{"version": "0.3.0", "date": "2026-12-01", "build": "dev"}`
+`GET /api/version` → `{"version": "0.4.0", "date": "2026-12-02", "build": "dev"}`
 
 Answered to anyone, logged in or not (the portal asks, to show what is
 running).
@@ -65,19 +65,18 @@ that changes them. The title bar is drawn from this.
 
 ## Library and settings tables
 
-Five tables share one set of routes; `{table}` is one of:
+Four tables share one set of routes; `{table}` is one of:
 
 | `{table}` | Fields | Computed (read-only) | Order |
 |---|---|---|---|
 | `item_categories` | `name` | `item_count`: items in the category | by name |
-| `storage_locations` | `name` | `item_count`: items stored there | by name |
 | `statuses` | `name`, `color`, `shortcut` | `rank`: its place from the worst (1) to the best; `use_count`: list entries with the status | by id |
-| `items` | `name`, `item_category_id`, `storage_location_id`, `is_container` (default `false`) | `list_count`: lists the item is on | by name |
+| `items` | `name`, `item_category_id`, `is_container` (default `false`), `stored_in` (default `[]`) | `list_count`: lists the item is on; `stored_count`: items stored in this one | by name |
 | `compartments` | `item_id` (set on create, fixed after), `name` | `use_count`: list entries in the compartment | by item, then id |
 
 | Route | |
 |---|---|
-| `GET /api/ref` | Every table at once: `{"item_categories": [...], "storage_locations": [...], "statuses": [...], "items": [...], "compartments": [...]}` |
+| `GET /api/ref` | Every table at once: `{"item_categories": [...], "statuses": [...], "items": [...], "compartments": [...]}` |
 | `GET /api/ref/{table}` | One table's rows. |
 | `POST /api/ref/{table}` | Create a row. |
 | `PATCH /api/ref/{table}/{id}` | Change a row. |
@@ -101,8 +100,26 @@ Rules:
 - `is_container` cannot be set to `false` while the item holds other items
   on any list, nor to `true` while the item is on some list more than once
   (409, naming the list).
-- A category or storage location with items, an item that is on a list, and
-  a status that entries have cannot be deleted (409).
+- `stored_in`: where the item is kept when it is not in use, as the ids of
+  the container items it is stored in (a "Hall Closet", or a bin that is
+  itself kept on a shelf): any number of them, `[]` for none. It is written
+  as a whole (a `PATCH` with `stored_in` replaces the item's places; `null`
+  is the same as `[]`; an id given twice counts once) and read back sorted
+  by the places' names. 400 when it is not a list of whole numbers, names
+  an item that does not exist (`"stored_in: there is no item 99"`) or one
+  that is not a container (`"\"Socks\" is not a container: ..."`), or would
+  store the item in itself or in a circle (`"\"Garage\" cannot be stored in
+  \"Bin\": \"Bin\" is stored in \"Garage\" already (or in something stored
+  there)"`).
+- A category with items, an item that is on a list, an item that other
+  items are stored in, and a status that entries have cannot be deleted
+  (409). For a place the message names a few of what is stored there:
+  `"2 items are stored in this item (\"Lamp\", \"Tent\"): store them somewhere
+  else first, before it can be deleted"`. Deleting an item takes it out of
+  the places it was stored in.
+- `is_container` cannot be set to `false` while other items are stored in
+  the item either (409, the same message ending "before it can stop being a
+  container").
 - A compartment belongs to a container: `item_id` must be an item with
   `is_container` (400 otherwise) and cannot be changed afterwards (400);
   `name` is unique within the item (409). Deleting a compartment leaves the
@@ -111,9 +128,25 @@ Rules:
 
 ```bash
 curl -s -X POST localhost:8082/api/ref/items -H 'Content-Type: application/json' \
-  -d '{"name": "Kite", "item_category_id": 2, "storage_location_id": 5}'
-# {"id":44,"is_container":false,"item_category_id":2,"list_count":0,"name":"Kite","storage_location_id":5}
+  -d '{"name": "Kite", "item_category_id": 2, "stored_in": [5, 12]}'
+# {"id":44,"is_container":false,"item_category_id":2,"list_count":0,"name":"Kite","stored_count":0,"stored_in":[12,5]}
 ```
+
+**Changed in 0.4.0** (storage locations became items; migration
+`0005_storage_items.sql`, see the README):
+
+- The table `storage_locations` is gone: `GET /api/ref` no longer has the
+  key, and every `/api/ref/storage_locations` route answers 404.
+- Items lost `storage_location_id` (sending it is now 400, an unknown field)
+  and gained `stored_in`, an array of item ids (writable, never `null` in a
+  response), and `stored_count`, a number (read-only). Each storage location
+  is an item now (`is_container: true`, the category "Storage Locations"
+  unless an item had its name already), and an item that had
+  `"storage_location_id": 5` has `"stored_in": [<that item's id>]`.
+- An item is no longer required to name a place: `stored_in` may be `[]`.
+- New 400s and 409s for `stored_in`, deleting a place, and un-flagging one,
+  as above. Lists and entries are unchanged: an entry is still in one
+  container (`container_id`).
 
 ## Lists
 

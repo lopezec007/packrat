@@ -18,7 +18,7 @@
 //   applyFilter(tree, pred)    sets node.match / node.show on every node
 //   visibleNodes(tree, collapsed, filtering)   the nodes the view draws, in reading order
 
-import { ref, nameOf, compartmentsOf } from '../state.js';
+import { ref, nameOf, compartmentsOf, placesText } from '../state.js';
 import { fold } from '../util.js';
 import { compareBy } from './sort.js';
 
@@ -65,7 +65,7 @@ export function buildTree(rows, sort = []) {
 /** Everything searchable about an entry, folded for matching. */
 export function nodeText(n) {
   return fold([
-    n.name, nameOf('item_categories', n.item?.item_category_id), nameOf('storage_locations', n.item?.storage_location_id),
+    n.name, nameOf('item_categories', n.item?.item_category_id), placesText(n.item),
     n.row.unit, n.row.notes, nameOf('statuses', n.row.status_id), nameOf('compartments', n.row.compartment_id),
   ].filter(Boolean).join(' '));
 }

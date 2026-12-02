@@ -12,11 +12,11 @@ func TestRefAPIListAll(t *testing.T) {
 	e := newEnv(t)
 	status, v, raw := e.call("GET", "/api/ref", nil)
 	all, _ := v.(jmap)
-	if status != http.StatusOK || !reflect.DeepEqual(jsonKeys(all), []string{"compartments", "item_categories", "items", "statuses", "storage_locations"}) {
+	if status != http.StatusOK || !reflect.DeepEqual(jsonKeys(all), []string{"compartments", "item_categories", "items", "statuses"}) {
 		t.Fatalf("GET /api/ref: %d %s", status, raw)
 	}
 	// Empty tables are empty arrays, not null.
-	for _, table := range []string{"item_categories", "storage_locations", "items", "compartments"} {
+	for _, table := range []string{"item_categories", "items", "compartments"} {
 		if !reflect.DeepEqual(all[table], []any{}) {
 			t.Errorf("%s: %v, want []", table, all[table])
 		}
@@ -42,8 +42,8 @@ func TestRefAPIListAll(t *testing.T) {
 func TestRefAPICreateUpdateDelete(t *testing.T) {
 	e := newEnv(t)
 
-	// Categories and locations: a name and a count.
-	for _, table := range []string{"item_categories", "storage_locations"} {
+	// Categories: a name and a count.
+	for _, table := range []string{"item_categories"} {
 		path := "/api/ref/" + table
 		row := e.obj(http.StatusCreated, "POST", path, jmap{"name": "  Garage "})
 		if want := (jmap{"id": 1.0, "name": "Garage", "item_count": 0.0}); !reflect.DeepEqual(row, want) {
@@ -92,15 +92,33 @@ func TestRefAPICreateUpdateDelete(t *testing.T) {
 	}
 
 	// Items.
-	item := e.obj(http.StatusCreated, "POST", "/api/ref/items", jmap{"name": "Socks", "item_category_id": 1, "storage_location_id": 1})
-	want := jmap{"id": 1.0, "item_category_id": 1.0, "name": "Socks", "storage_location_id": 1.0, "is_container": false, "list_count": 0.0}
+	item := e.obj(http.StatusCreated, "POST", "/api/ref/items", jmap{"name": "Socks", "item_category_id": 1})
+	want := jmap{"id": 1.0, "item_category_id": 1.0, "name": "Socks", "stored_in": []any{}, "is_container": false, "list_count": 0.0, "stored_count": 0.0}
 	if !reflect.DeepEqual(item, want) {
 		t.Fatalf("POST item: %v, want %v", item, want)
 	}
-	bag := e.obj(http.StatusCreated, "POST", "/api/ref/items", jmap{"name": "Bag", "item_category_id": 1, "storage_location_id": 1, "is_container": true})
+	bag := e.obj(http.StatusCreated, "POST", "/api/ref/items", jmap{"name": "Bag", "item_category_id": 1, "is_container": true})
 	if bag["is_container"] != true || bag["id"] != 2.0 {
 		t.Fatalf("POST container: %v", bag)
 	}
+	// Where an item is stored: the IDs of container items, sorted by their names.
+	hall := e.obj(http.StatusCreated, "POST", "/api/ref/items", jmap{"name": "Hall Closet", "item_category_id": 1, "is_container": true, "stored_in": []any{}})
+	if !reflect.DeepEqual(hall["stored_in"], []any{}) || hall["id"] != 3.0 {
+		t.Fatalf("POST a place: %v", hall)
+	}
+	want["stored_in"] = []any{2.0, 3.0}
+	if got := e.obj(http.StatusOK, "PATCH", "/api/ref/items/1", jmap{"stored_in": []any{3, 2, 3}}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("PATCH item stored_in: %v, want %v", got, want)
+	}
+	if got := e.obj(http.StatusOK, "GET", "/api/ref", nil)["items"].([]any)[1].(jmap); got["name"] != "Hall Closet" || got["stored_count"] != 1.0 {
+		t.Fatalf("the place in GET /api/ref: %v", got)
+	}
+	e.fails(http.StatusConflict, "DELETE", "/api/ref/items/3", nil, `1 item is stored in this item ("Socks")`)
+	want["stored_in"] = []any{2.0}
+	if got := e.obj(http.StatusOK, "PATCH", "/api/ref/items/1", jmap{"stored_in": []any{2}}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("PATCH item stored_in: %v, want %v", got, want)
+	}
+	e.gone("DELETE", "/api/ref/items/3")
 	// PATCH is partial: the flag alone, then the name alone.
 	want["is_container"] = true
 	if got := e.obj(http.StatusOK, "PATCH", "/api/ref/items/1", jmap{"is_container": true}); !reflect.DeepEqual(got, want) {
@@ -121,22 +139,25 @@ func TestRefAPICreateUpdateDelete(t *testing.T) {
 	if cat := all["item_categories"].([]any)[0].(jmap); cat["item_count"] != 2.0 {
 		t.Fatalf("category in GET /api/ref: %v", cat)
 	}
+	e.fails(http.StatusConflict, "DELETE", "/api/ref/items/2", nil, "before it can be deleted")
 	e.gone("DELETE", "/api/ref/items/1")
 	e.fails(http.StatusNotFound, "DELETE", "/api/ref/items/1", nil, "not found")
+	e.gone("DELETE", "/api/ref/items/2")
 }
 
 func TestRefAPIErrors(t *testing.T) {
 	e := newEnv(t)
 	e.obj(http.StatusCreated, "POST", "/api/ref/item_categories", jmap{"name": "Gear"})
 	e.obj(http.StatusCreated, "POST", "/api/ref/item_categories", jmap{"name": "Clothing"})
-	e.obj(http.StatusCreated, "POST", "/api/ref/storage_locations", jmap{"name": "Garage"})
 	item := func(name string, container bool) {
 		t.Helper()
-		e.obj(http.StatusCreated, "POST", "/api/ref/items", jmap{"name": name, "item_category_id": 1, "storage_location_id": 1, "is_container": container})
+		e.obj(http.StatusCreated, "POST", "/api/ref/items", jmap{"name": name, "item_category_id": 1, "is_container": container})
 	}
 	item("bag", true) // 1
 	item("socks", false)
 	item("comb", false)
+	item("Garage", true) // 4: the bag is kept there
+	e.obj(http.StatusOK, "PATCH", "/api/ref/items/1", jmap{"stored_in": []any{4}})
 	e.obj(http.StatusCreated, "POST", "/api/lists", jmap{"name": "Trip"})
 	for _, body := range []jmap{{"item_id": 1}, {"item_id": 2, "container_id": 1, "status_id": 2}, {"item_id": 2}} {
 		e.obj(http.StatusCreated, "POST", "/api/lists/1/contents", body)
@@ -151,28 +172,33 @@ func TestRefAPIErrors(t *testing.T) {
 		// 400: the request is wrong.
 		{400, "POST", "/api/ref/item_categories", `{}`, "name is required"},
 		{400, "POST", "/api/ref/item_categories", `{"name": " "}`, "name is required"},
-		{400, "POST", "/api/ref/storage_locations", `{"name": "` + long + `"}`, "name is too long (at most 127 characters)"},
-		{400, "PATCH", "/api/ref/storage_locations/1", `{"name": null}`, "name is required"},
+		{400, "POST", "/api/ref/item_categories", `{"name": "` + long + `"}`, "name is too long (at most 127 characters)"},
+		{400, "PATCH", "/api/ref/item_categories/1", `{"name": null}`, "name is required"},
 		{400, "POST", "/api/ref/statuses", `{"name": "Worn", "color": "green", "shortcut": "w"}`, "color must be a hex colour"},
 		{400, "POST", "/api/ref/statuses", `{"name": "Worn", "color": "#112233", "shortcut": "ww"}`, "shortcut must be a single character"},
 		{400, "POST", "/api/ref/statuses", `{"name": "Worn", "color": "#112233"}`, "shortcut is required"},
 		{400, "PATCH", "/api/ref/statuses/1", `{"color": "#12345"}`, "color must be a hex colour"},
-		{400, "POST", "/api/ref/items", `{"name": "lamp", "storage_location_id": 1}`, "item_category_id is required"},
-		{400, "POST", "/api/ref/items", `{"name": "lamp", "item_category_id": 99, "storage_location_id": 1}`, "does not exist"},
-		{400, "POST", "/api/ref/items", `{"name": "lamp", "item_category_id": 1, "storage_location_id": 1, "is_container": "no"}`, "is_container must be true or false"},
-		{400, "PATCH", "/api/ref/items/3", `{"storage_location_id": 99}`, "does not exist"},
+		{400, "POST", "/api/ref/items", `{"name": "lamp"}`, "item_category_id is required"},
+		{400, "POST", "/api/ref/items", `{"name": "lamp", "item_category_id": 99}`, "does not exist"},
+		{400, "POST", "/api/ref/items", `{"name": "lamp", "item_category_id": 1, "is_container": "no"}`, "is_container must be true or false"},
+		{400, "POST", "/api/ref/items", `{"name": "lamp", "item_category_id": 1, "storage_location_id": 1}`, `unknown field "storage_location_id"`},
+		{400, "PATCH", "/api/ref/items/3", `{"stored_in": [99]}`, "stored_in: there is no item 99"},
+		{400, "PATCH", "/api/ref/items/3", `{"stored_in": [2]}`, `"socks" is not a container`},
+		{400, "PATCH", "/api/ref/items/3", `{"stored_in": [3]}`, `"comb" cannot be stored in itself`},
+		{400, "PATCH", "/api/ref/items/4", `{"stored_in": [1]}`, `"Garage" cannot be stored in "bag": "bag" is stored in "Garage" already`},
+		{400, "PATCH", "/api/ref/items/3", `{"stored_in": "4"}`, "stored_in must be a list of ids"},
 		// 409: the data forbids it. Duplicates...
 		{409, "POST", "/api/ref/item_categories", `{"name": "Gear"}`, "there is already an item category with that name"},
 		{409, "PATCH", "/api/ref/item_categories/2", `{"name": "Gear"}`, "there is already an item category with that name"},
-		{409, "POST", "/api/ref/storage_locations", `{"name": "Garage"}`, "there is already a storage location with that name"},
 		{409, "POST", "/api/ref/statuses", `{"name": "Packed", "color": "#112233", "shortcut": "w"}`, "there is already a status with that name"},
 		{409, "POST", "/api/ref/statuses", `{"name": "Posted", "color": "#112233", "shortcut": "P"}`, "another status already uses that shortcut key"},
 		{409, "PATCH", "/api/ref/statuses/1", `{"shortcut": "m"}`, "another status already uses that shortcut key"},
-		{409, "POST", "/api/ref/items", `{"name": "socks", "item_category_id": 2, "storage_location_id": 1}`, "item names are unique across all categories"},
+		{409, "POST", "/api/ref/items", `{"name": "socks", "item_category_id": 2}`, "item names are unique across all categories"},
 		{409, "PATCH", "/api/ref/items/3", `{"name": "socks"}`, "there is already an item with that name"},
 		// ...rows in use...
 		{409, "DELETE", "/api/ref/item_categories/1", ``, "this item category still has items in the library"},
-		{409, "DELETE", "/api/ref/storage_locations/1", ``, "this storage location still has items in the library"},
+		{409, "DELETE", "/api/ref/items/4", ``, `1 item is stored in this item ("bag"): store them somewhere else first, before it can be deleted`},
+		{409, "PATCH", "/api/ref/items/4", `{"is_container": false}`, "before it can stop being a container"},
 		{409, "DELETE", "/api/ref/items/2", ``, "this item is on a list: take it off every list before deleting it"},
 		{409, "DELETE", "/api/ref/items/1", ``, "take it off every list before deleting it"},
 		{409, "DELETE", "/api/ref/statuses/1", ``, "this status is in use on a list"},
@@ -192,16 +218,17 @@ func TestRefAPIErrors(t *testing.T) {
 	// Nothing changed; what is not in use can go.
 	all := e.obj(http.StatusOK, "GET", "/api/ref", nil)
 	for table, want := range map[string][]string{
-		"item_categories": {"Clothing", "Gear"}, "storage_locations": {"Garage"},
-		"statuses": {"In Storage Location", "Packed", "Missing"}, "items": {"bag", "comb", "socks"},
+		"item_categories": {"Clothing", "Gear"},
+		"statuses":        {"In Storage Location", "Packed", "Missing"}, "items": {"bag", "comb", "Garage", "socks"},
 	} {
 		if got := names(all[table].([]any)); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s after the refused requests: %v, want %v", table, got, want)
 		}
 	}
 	items := all["items"].([]any)
-	if bag, socks, comb := items[0].(jmap), items[2].(jmap), items[1].(jmap); bag["is_container"] != true || socks["is_container"] != false ||
-		bag["list_count"] != 1.0 || socks["list_count"] != 1.0 || comb["list_count"] != 0.0 {
+	if bag, socks, comb, garage := items[0].(jmap), items[3].(jmap), items[1].(jmap), items[2].(jmap); bag["is_container"] != true || socks["is_container"] != false ||
+		bag["list_count"] != 1.0 || socks["list_count"] != 1.0 || comb["list_count"] != 0.0 ||
+		!reflect.DeepEqual(bag["stored_in"], []any{4.0}) || garage["is_container"] != true || garage["stored_count"] != 1.0 {
 		t.Errorf("items after the refused requests: %v", items)
 	}
 	if st := all["statuses"].([]any); st[0].(jmap)["use_count"] != 2.0 || st[1].(jmap)["use_count"] != 1.0 || st[2].(jmap)["use_count"] != 0.0 {

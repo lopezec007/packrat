@@ -47,7 +47,7 @@ func TestCompartmentsAPI(t *testing.T) {
 		t.Fatalf("GET /api/ref/compartments:\n got  %v\n want %v", got, want)
 	}
 	all := a.obj(http.StatusOK, "GET", "/api/ref", nil)
-	if !reflect.DeepEqual(all["compartments"], any(want)) || len(all) != 5 {
+	if !reflect.DeepEqual(all["compartments"], any(want)) || len(all) != 4 {
 		t.Fatalf("GET /api/ref: compartments %v among %v", all["compartments"], jsonKeys(all))
 	}
 

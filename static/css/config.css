@@ -23,6 +23,15 @@
 .comp-add-row .comp-new { flex: 1 1 auto; min-width: 0; }
 .comp-add-row .comp-add { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; }
 
+/* Where an item is stored (js/places.js): a multi-select whose button names
+   the places picked, cut short with an ellipsis when they do not fit. */
+.places-btn { max-width: 100%; min-width: 0; justify-content: flex-start; text-align: left; }
+.places-btn .places-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ref-table .places-btn { width: 100%; min-height: 28px; padding: 2px 6px; border-color: transparent; background: none; color: var(--fg); font: inherit; }
+.ref-table .places-btn:hover, .ref-table .row.new .places-btn { border-color: var(--border); background: var(--bg); }
+.ref-table .places-btn:focus-visible { border-color: var(--accent); }
+.places-btn.invalid { border-color: var(--danger, #d62828); }
+
 /* ---------- Settings: the keyboard reference under the statuses ---------- */
 .keys-card { max-width: 760px; margin-top: 28px; }
 .keys-card h2 { margin-bottom: 8px; }

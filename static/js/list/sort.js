@@ -16,7 +16,7 @@
 //   compareBy(sort)              comparator for sibling nodes (list/model.js)
 //   sortButton({get, set})       the title bar button with its menu; .refresh() after the sort changes elsewhere
 
-import { nameOf, statusRank } from '../state.js';
+import { nameOf, statusRank, placesText } from '../state.js';
 import { el } from '../util.js';
 import { icon } from '../icons.js';
 import { popover } from '../widgets.js';
@@ -56,7 +56,7 @@ function value(n, key) {
     case 'name': return n.name;
     case 'quantity': return n.row.quantity;
     case 'category': return nameOf('item_categories', n.item?.item_category_id) || null;
-    case 'location': return nameOf('storage_locations', n.item?.storage_location_id) || null;
+    case 'location': return placesText(n.item) || null; // the places by name, joined: the first one leads
     case 'status': return statusRank(n.row.status_id);
     case 'notes': return n.row.notes || null;
     default: return null;

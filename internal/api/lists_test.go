@@ -31,11 +31,10 @@ func newListAPI(t *testing.T) *listAPI {
 	t.Helper()
 	a := &listAPI{env: newEnv(t), itemName: map[float64]string{}, compartmentName: map[float64]string{}}
 	cat := a.obj(http.StatusCreated, "POST", "/api/ref/item_categories", jmap{"name": "Gear"})["id"]
-	loc := a.obj(http.StatusCreated, "POST", "/api/ref/storage_locations", jmap{"name": "Garage"})["id"]
 	item := func(name string, container bool) float64 {
 		t.Helper()
 		id := a.obj(http.StatusCreated, "POST", "/api/ref/items", jmap{
-			"name": name, "item_category_id": cat, "storage_location_id": loc, "is_container": container,
+			"name": name, "item_category_id": cat, "is_container": container,
 		})["id"].(float64)
 		a.itemName[id] = name
 		return id

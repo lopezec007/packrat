@@ -4,6 +4,7 @@
 import { ref, saveRef, sortedRows } from '../state.js';
 import { el, toast, sentence } from '../util.js';
 import { modal, promptText } from '../widgets.js';
+import { placesPicker } from '../places.js';
 
 const NEW = '\u0000new';
 
@@ -42,19 +43,21 @@ function refSelect(table, noun, label, initial) {
 }
 
 let lastCategory = null;
-let lastLocation = null;
+let lastPlaces = [];
 
 /**
- * Ask for the rest of a new library item (its category, where it is stored,
- * whether it is a container) and create it. Resolves to the item, or null
- * when the dialog is dismissed.
+ * Ask for the rest of a new library item (its category, where it is stored:
+ * any number of container items, none included, and whether it is a
+ * container) and create it. Resolves to the item, or null when the dialog is
+ * dismissed.
  */
 export function newItemDialog(name = '') {
   return new Promise((done) => {
     let created = null;
     const nameIn = el('input', { type: 'text', id: 'new-item-name', value: name, maxlength: 127, autocomplete: 'off' });
     const category = refSelect('item_categories', 'category', 'Category', ref.by.item_categories.has(lastCategory) ? lastCategory : null);
-    const location = refSelect('storage_locations', 'storage location', 'Stored in', ref.by.storage_locations.has(lastLocation) ? lastLocation : null);
+    const places = placesPicker({ label: 'Stored in' });
+    places.set(lastPlaces.filter((id) => ref.by.items.get(id)?.is_container));
     const container = el('input', { type: 'checkbox', id: 'new-item-container' });
 
     let busy = false;
@@ -63,14 +66,12 @@ export function newItemDialog(name = '') {
       const text = nameIn.value.trim();
       nameIn.classList.toggle('invalid', !text);
       category.mark(category.value == null);
-      location.mark(location.value == null);
       if (!text) { nameIn.focus(); return false; }
       if (category.value == null) { toast('Pick a category (or create one from the end of the list).'); category.el.focus(); return false; }
-      if (location.value == null) { toast('Pick where the item is stored (or create a place from the end of the list).'); location.el.focus(); return false; }
       busy = true;
       try {
         created = await saveRef('items', null, {
-          name: text, item_category_id: category.value, storage_location_id: location.value, is_container: container.checked,
+          name: text, item_category_id: category.value, stored_in: places.value, is_container: container.checked,
         });
       } catch (e) {
         toast(sentence(e.message));
@@ -80,7 +81,7 @@ export function newItemDialog(name = '') {
         busy = false;
       }
       lastCategory = category.value;
-      lastLocation = location.value;
+      lastPlaces = places.value;
       return true;
     }
 
@@ -91,7 +92,7 @@ export function newItemDialog(name = '') {
         el('div', { class: 'field' }, el('label', { for: 'new-item-name' }, 'Name'), nameIn),
         el('div', { class: 'form-grid' },
           el('div', { class: 'field' }, el('div', { class: 'field-label' }, 'Category'), category.el),
-          el('div', { class: 'field' }, el('div', { class: 'field-label' }, 'Stored in'), location.el)),
+          el('div', { class: 'field' }, el('div', { class: 'field-label' }, 'Stored in'), places.el)),
         el('label', { class: 'check' }, container, el('span', {}, 'Container'), el('span', { class: 'muted' }, '(other items can be packed inside it)')),
       ],
       actions: [{ label: 'Cancel' }, { label: 'Create item', primary: true, onClick: create }],

@@ -9,7 +9,7 @@
 // status's shortcut key gives the selected entry that status. A container's
 // status is its own: nothing here derives it from what is inside.
 //
-// The view is {el, render(), showSelection(reveal), key(event) -> handled,
+// The view is {el, render({rebalance}), showSelection(reveal), key(event) -> handled,
 // updateRow(id), focusDraft(), destroy()}.
 //
 // URL parameter: id (the list). The sort (list/sort.js) and whether the category
@@ -125,11 +125,12 @@ export async function mount(ctx) {
   let theView; // made below, once `act` exists
   const view = () => theView;
 
-  function render() {
+  /** Draw everything again; {rebalance} also works the cards' columns out afresh (list/masonry.js). */
+  function render({ rebalance = false } = {}) {
     rebuild();
     renderLegend();
     syncToolbar();
-    view().render();
+    view().render({ rebalance });
   }
 
   /** The statuses with their keys and counts; clicking one gives it to the selected entry. */
@@ -188,7 +189,7 @@ export async function mount(ctx) {
       render();
     },
 
-    expandAll() { st.collapsed.clear(); saveCollapsed(); render(); },
+    expandAll() { st.collapsed.clear(); saveCollapsed(); render({ rebalance: true }); },
 
     collapseAll() {
       for (const n of st.tree.containers) if (n.children.length) st.collapsed.add(n.row.item_id);
@@ -197,7 +198,7 @@ export async function mount(ctx) {
       while (sel && sel.parent) sel = sel.parent;
       if (sel) st.selected = sel.id;
       saveCollapsed();
-      render();
+      render({ rebalance: true });
     },
 
     /**

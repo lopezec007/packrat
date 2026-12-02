@@ -230,6 +230,8 @@ test('boxes are as tall as their contents, and each level of containers is frame
     ['Camp Bin', 'Car'], ['Headlamp', 'Camp Bin'],
     ['Daypack', null], ['Camera', 'Daypack'],
   ]);
+  // Wide enough for the car's column of the page to hold two columns of cards (list/masonry.js).
+  await page.setViewportSize({ width: 1900, height: 900 });
   await openList(page, list);
   const rect = (name) => box(page, name).boundingBox();
   // Side by side in the car: the backpack holds much more than the bin, and the bin does not stretch to match.

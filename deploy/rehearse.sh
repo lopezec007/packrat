@@ -23,12 +23,16 @@
 #
 # What it does, in the namespace:
 #   1. the old Packrat with its own installer (database "packrat", plain HTTP on
-#      a port), the demo data, and a list made through its API;
+#      a port), the demo data, a list made through its API, and two storage
+#      locations for migration 0005 to make items of: one that no item uses,
+#      and one that an item already has the name of (in other letters);
 #   2. Burrow with its installer (the port chosen beforehand, no port 80),
 #      and the first user, through the portal's API;
 #   3. deploy/install.sh of this working tree: the move. Then: every table
-#      with every row, the old database untouched, Packrat answering through
-#      the portal to a session and to nobody else, the old port closed;
+#      with every row, the schema upgraded (the storage locations made items,
+#      each item stored where it was: checked through the API), the old
+#      database untouched, Packrat answering through the portal to a session
+#      and to nobody else, the old port closed;
 #   4. both installers a second time: nothing moves, nothing is lost;
 #   5. the way back, as the README has it: deploy/uninstall.sh, the old
 #      packrat.env put back, the 0.2 installer; 0.2 serves what it had;
@@ -94,6 +98,8 @@ esac
 OLD=$OUT/v$OV                # its tree
 OLD_BIN=$OUT/packrat-v$OV
 NEW_BIN=$OUT/packrat
+NV=$(sed -n 's/^\tVersion *= *"\(.*\)"$/\1/p' "$REPO/main.go")   # the release moved in: this working tree's
+NS=$(ls "$REPO"/internal/db/migrations/*.sql | wc -l)              # and its schema version
 BURROW_BIN=$OUT/burrow
 PORT=${REHEARSE_PORTAL_PORT:-28444}
 P=https://127.0.0.1:$PORT
@@ -149,18 +155,68 @@ on_launcher() {
     for _ in $(seq 40); do up=$(api GET /api/session | J "[a['up'] for a in d['apps'] if a['name'] == 'packrat']"); [[ $up == "[True]" ]] && break; sleep 0.3; done
     echo "$up"
 }
-# What both releases say about the same data, for comparing the two. 0.2 and
-# 0.3 answer alike, word for word; 0.1 knew no compartments and no ranks, so
-# from it only what it had is compared.
+# What both releases say about the same data, for comparing the two. The
+# lists read alike, word for word, from 0.2; 0.1 knew no compartments and no
+# ranks, so from it only what it had is compared. The library changed in 0.4
+# (the storage locations became items: migration 0005), so n_ref compares the
+# statuses, and storage_check the rest.
 if [[ $OV == 0.2.0 ]]; then
-    n_lists() { cat; }; n_ref() { cat; }; n_list() { cat; }
+    n_lists() { cat; }; n_list() { cat; }
 else
     n_lists() { J "[(l['id'], l['name'], l['is_template'], l['rows']) for l in d]"; }
-    n_ref() { J "[sorted((r['id'], r['name']) for r in d[t]) for t in ('item_categories', 'storage_locations', 'statuses', 'items')]"; }
     n_list() { J "(d['name'], sorted((c['id'], c['item_id'], c['container_id'], c['quantity'], c['notes'], c['status_id']) for c in d['contents']))"; }
 fi
-# Rows per table, of the tables the old release had (its migration table apart).
-old_tables() { if [[ $OV == 0.2.0 ]]; then cat; else grep -Ev '^(schema_migrations|compartments)\|'; fi; }
+n_ref() { J "sorted((r['id'], r['name'], r['color'], r['shortcut']) for r in d['statuses'])"; }
+# storage_check OLD NEW: GET api/ref before the move and after it, against
+# what 0005_storage_items.sql says it does. Prints "ok", or what is wrong.
+storage_check() {
+    python3 - "$1" "$2" <<'PY'
+import json, sys
+old, new = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+bad = []
+def want(ok, what):
+    if not ok: bad.append(what)
+want('storage_locations' not in new, 'the storage locations are still a table of their own')
+items = {i['id']: i for i in new['items']}
+cats = {c['id']: c['name'] for c in new['item_categories']}
+old_items = {i['id']: i for i in old['items']}
+top = max(old_items, default=0)
+# Every category, and every item with its name, category and flag, is where it was.
+for c in old['item_categories']:
+    want(cats.get(c['id']) == c['name'], f"category {c['id']} {c['name']!r}")
+for i in old_items.values():
+    n = items.get(i['id'], {})
+    want((n.get('name'), n.get('item_category_id')) == (i['name'], i['item_category_id']), f"item {i['id']} {i['name']!r}")
+# Each location is an item now: the item of that name (as written, else in any letters, the oldest), else a new container.
+place, made = {}, set()
+for loc in old['storage_locations']:
+    same = sorted((x for x in old_items.values() if x['name'].lower() == loc['name'].lower()), key=lambda x: (x['name'] != loc['name'], x['id']))
+    if same:
+        place[loc['id']] = same[0]['id']
+    else:
+        new_ones = [x for x in items.values() if x['id'] > top and x['name'] == loc['name']]
+        want(len(new_ones) == 1 and cats.get(new_ones[0]['item_category_id']) == 'Storage Locations', f"location {loc['name']!r} is no new item in Storage Locations")
+        if new_ones: place[loc['id']] = new_ones[0]['id']; made.add(new_ones[0]['id'])
+want(set(x for x in items if x > top) == made, 'items were made that are not locations')
+extra = set(cats) - {c['id'] for c in old['item_categories']}
+want([cats[c] for c in extra] == (['Storage Locations'] if made else []), f"categories made: {[cats[c] for c in extra]}")
+for p in place.values():
+    want(items.get(p, {}).get('is_container') is True, f"place {p} is not a container")
+for i in old_items.values():
+    if i['id'] not in place.values():
+        want(items[i['id']]['is_container'] == i['is_container'], f"{i['name']!r} changed its container flag")
+# Each item is stored where it was (unless that is itself), and each place counts what is stored in it.
+for i in old_items.values():
+    p = place.get(i['storage_location_id'])
+    want(items[i['id']]['stored_in'] == ([] if p in (None, i['id']) else [p]), f"{i['name']!r} is stored in {items[i['id']]['stored_in']}")
+for p in set(place.values()):
+    want(items[p]['stored_count'] == sum(1 for x in items.values() if p in x['stored_in']), f"stored_count of {items[p]['name']!r}")
+print('ok' if not bad else '; '.join(bad[:5]))
+PY
+}
+# Rows per table of the tables the old release had that neither the move nor a schema
+# upgrade changes: not the migration table, not the library (storage_check has that).
+same_tables() { grep -Ev "^(schema_migrations|items|item_categories|storage_locations|item_storage$([[ $OV == 0.2.0 ]] || echo '|compartments'))\|"; }
 # What packrat.service wrote since it was last started.
 last_start() { journalctl -u packrat | awk '/ start packrat\.service as / {buf = ""} {buf = buf $0 "\n"} END {printf "%s", buf}'; }
 show_log() { echo "---- $1"; tail -n "${2:-40}" "$LOG"; echo "----"; }
@@ -185,6 +241,11 @@ old_list_id=$(J "d['id']" <<<"$made")
 ck "a list is made through its API" test -n "$old_list_id"
 item=$(curl -s "$O/api/ref" | J "[i['id'] for i in d['items'] if i['name'] == 'Passport'][0]")
 is "and an entry on it" "$(code -X POST "$O/api/lists/$old_list_id/contents" -H 'Content-Type: application/json' -d "{\"item_id\":$item,\"container_id\":null,\"quantity\":2,\"notes\":\"don't forget\"}")" 201
+# For migration 0005: a storage location nothing is kept in, and an item with a location's name in other letters.
+camp=$(curl -s "$O/api/ref" | J "[c['id'] for c in d['item_categories'] if c['name'] == 'Camp'][0]")
+drive=$(curl -s "$O/api/ref" | J "[s['id'] for s in d['storage_locations'] if s['name'] == 'Driveway'][0]")
+is "an unused storage location is made" "$(code -X POST "$O/api/ref/storage_locations" -H 'Content-Type: application/json' -d '{"name":"Rehearsal Attic"}')" 201
+is "and an item named like a location" "$(code -X POST "$O/api/ref/items" -H 'Content-Type: application/json' -d "{\"name\":\"hall closet\",\"item_category_id\":$camp,\"storage_location_id\":$drive}")" 201
 old_lists=$(curl -s "$O/api/lists")
 old_ref=$(curl -s "$O/api/ref")
 old_list=$(curl -s "$O/api/lists/$old_list_id")
@@ -211,40 +272,41 @@ is "Packrat $OV is still serving, untouched by the portal's arrival" "$(curl -s 
 is "the launcher is empty" "$(api GET /api/session | J "len(d['apps'])")" 0
 
 # ------------------------------------------------------------------ 3. the move
-step "3. deploy/install.sh: Packrat 0.3 moves in behind Burrow"
+step "3. deploy/install.sh: Packrat $NV moves in behind Burrow"
 (cd "$REPO" && deploy/install.sh "$NEW_BIN") >"$LOG" 2>&1; rc=$?
 is "install.sh exits 0" "$rc" 0
 if [[ $rc != 0 ]]; then show_log "install.sh" 80; journalctl -u packrat -n 30; exit 1; fi
 out=$(cat "$LOG")
 has "it found the old installation" "$out" 'this machine has a Packrat 0.2 installation: moving it behind Burrow'
 has "it says every table arrived" "$out" "all $NT tables arrived with their rows"
-has "it reports the new version" "$out" '^packrat 0\.3\.0 .* is running, behind Burrow'
+has "it reports the new version" "$out" "^packrat ${NV//./\\.} .* is running, behind Burrow"
 ck "packrat.service is running" systemctl is-active packrat
 ck "the portal answers (it was restarted for its new group)" wait_for "$P/api/version"
 
 echo "  -- the data"
 after=$(counts burrow packrat)
-is "every table arrived with every row (table|rows, old and new)" "$(old_tables <<<"$after")" "$(old_tables <<<"$before")"
+is "every table arrived with every row (table|rows, old and new; the library apart)" "$(same_tables <<<"$after")" "$(same_tables <<<"$before")"
 is "the old database is untouched (a dump of it is the same, byte for byte)" "$(old_db_sum)" "$before_sum"
 is "and still has its rows" "$(counts packrat public)" "$before"
 is "the scratch copy is gone" "$(pg -c "SELECT count(*) FROM pg_database WHERE datname = 'packrat_burrow_move'")" 0
 is "the tables are in schema packrat, owned by role packrat" "$(pg -d burrow -c "SELECT DISTINCT schemaname || '/' || tableowner FROM pg_tables WHERE schemaname NOT IN ('core', 'pg_catalog', 'information_schema')")" "packrat/packrat"
 is "nothing of Packrat's landed in public" "$(pg -d burrow -c "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public'")" 0
-if [[ $OV == 0.2.0 ]]; then
-    is "the schema is at the version it was" "$(pg -d burrow -c 'SELECT max(version) FROM packrat.schema_migrations')" "$old_schema"
-    hasnt "so the service had nothing to migrate" "$(last_start)" 'applied schema migration|backing the schema up'
+# The schema that arrived was behind (0.2's by one version, 0.1's by three):
+# the new service, as its own user and database role, dumped it (unless told
+# not to) and then upgraded it.
+is "the service upgraded the schema it was given" "$(pg -d burrow -c 'SELECT max(version) FROM packrat.schema_migrations')" "$NS"
+is "and says which migrations it applied" "$(last_start | grep -c 'applied schema migration 00[0-9][0-9]_')" "$((NS - old_schema))"
+has "0005 among them" "$(last_start)" 'applied schema migration 0005_storage_items\.sql'
+if [[ $VARIANT == configured ]]; then
+    hasnt "without a dump first (PACKRAT_NO_BACKUP)" "$(last_start)" 'backed up to'
 else
-    # The schema that arrived was two versions behind: the new service, as
-    # its own user and database role, dumped it and then upgraded it.
-    is "the service upgraded the schema it was given" "$(pg -d burrow -c 'SELECT max(version) FROM packrat.schema_migrations')" 4
-    has "after dumping it, as itself" "$(last_start)" 'schema packrat backed up to /var/lib/packrat/backups/packrat-pre-migration-[0-9]+-[0-9]+-v2\.dump'
-    is "and says which migrations it applied" "$(last_start | grep -c 'applied schema migration 000[34]_')" 2
-    pre=$(ls /var/lib/packrat/backups/packrat-pre-migration-*-v2.dump 2>/dev/null | head -n1)
+    has "after dumping it, as itself" "$(last_start)" "schema packrat backed up to /var/lib/packrat/backups/packrat-pre-migration-[0-9]+-[0-9]+-v$old_schema\\.dump"
+    pre=$(ls /var/lib/packrat/backups/packrat-pre-migration-*-v"$old_schema".dump 2>/dev/null | head -n1)
     is "that dump is the service's alone" "$(mode "$pre")" "packrat:packrat 600"
-    has "holds the schema as it arrived" "$(pg_restore -l "$pre" 2>&1)" 'TABLE DATA packrat list_contents'
+    has "holds the schema as it arrived" "$(pg_restore -l "$pre" 2>&1)" 'TABLE DATA packrat storage_locations'
     hasnt "and nothing of Burrow's" "$(pg_restore -l "$pre" 2>&1)" ' core '
-    is "the new table is there" "$(pg -d burrow -c "SELECT to_regclass('packrat.compartments') IS NOT NULL")" t
 fi
+is "the new tables are there, the old one gone" "$(pg -d burrow -c "SELECT to_regclass('packrat.compartments') IS NOT NULL, to_regclass('packrat.item_storage') IS NOT NULL, to_regclass('packrat.storage_locations') IS NULL")" "t|t|t"
 is "role packrat's search path in database burrow" "$(pg -c "SELECT setconfig FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole WHERE r.rolname = 'packrat'")" "{\"search_path=packrat, core\"}"
 dump=$(ls /var/lib/packrat/backups/packrat-pre-burrow-*.dump 2>/dev/null | head -n1)
 ck "the way back is kept: a dump of the old database" test -n "$dump"
@@ -256,7 +318,7 @@ is "the unit runs as" "$(ps -o user= -p "$(cat /run/fake-systemd/pid/packrat.ser
 is "the socket's directory" "$(mode /run/packrat)" "packrat:packrat 750"
 is "the socket" "$(mode /run/packrat/packrat.sock)" "packrat:packrat 660"
 has "user burrow is in group packrat" "$(id -nG burrow)" '(^| )packrat( |$)'
-has "the service says where it listens" "$(last_start)" 'packrat 0\.3\.0 \(rehearsal\) listening on unix:/run/packrat/packrat\.sock \(schema packrat\)'
+has "the service says where it listens" "$(last_start)" "packrat ${NV//./\\.} "'\(rehearsal\) listening on unix:/run/packrat/packrat\.sock \(schema packrat\)'
 ck "the old port is closed" closed
 is "the old binary is kept for the way back" "$(/usr/local/bin/packrat.pre-burrow -version 2>/dev/null | cut -d' ' -f1-2)" "packrat $OV"
 ck "and is not what a failed start would fall back on" test ! -e /usr/local/bin/packrat.prev
@@ -277,7 +339,7 @@ ck "the current example is beside it" cmp -s "$REPO/deploy/packrat.env.example" 
 
 echo "  -- through the portal, with a session"
 is "the launcher lists Packrat, and it answers" "$(on_launcher)" "[True]"
-is "as version" "$(api GET /api/session | J "[(a['title'], a['version'], a['href']) for a in d['apps']]")" "[('Packrat', '0.3.0', '/packrat/')]"
+is "as version" "$(api GET /api/session | J "[(a['title'], a['version'], a['href']) for a in d['apps']]")" "[('Packrat', '$NV', '/packrat/')]"
 is "GET /packrat/api/me is the logged-in user" "$(api GET /packrat/api/me | J "(d['user']['id'], d['user']['name'], d['user']['is_admin'])")" "($uid, 'Robin', True)"
 page=$(api GET /packrat/)
 has "the page" "$page" '<title>Packrat</title>'
@@ -288,7 +350,18 @@ for f in _ui/css/tokens.css _ui/css/base.css _ui/js/shell.js _ui/js/refedit.js c
 done
 has "the shared files are served as what they are" "$(curl -sk -b "$JAR" -D - -o /dev/null "$P/packrat/_ui/js/shell.js")" '[Cc]ontent-[Tt]ype: (text|application)/javascript'
 is "the lists are the ones $OV had" "$(api GET /packrat/api/lists | n_lists)" "$(n_lists <<<"$old_lists")"
-is "the library and the statuses too" "$(api GET /packrat/api/ref | n_ref)" "$(n_ref <<<"$old_ref")"
+is "the statuses too" "$(api GET /packrat/api/ref | n_ref)" "$(n_ref <<<"$old_ref")"
+new_ref=$(api GET /packrat/api/ref)
+is "the library: every storage location is an item, and every item is stored where it was" "$(storage_check "$old_ref" "$new_ref")" ok
+is "the unused location is a container of its own, in the category made for them" \
+    "$(J "[(i['is_container'], [c['name'] for c in d['item_categories'] if c['id'] == i['item_category_id']], i['stored_in'], i['stored_count']) for i in d['items'] if i['name'] == 'Rehearsal Attic']" <<<"$new_ref")" \
+    "[(True, ['Storage Locations'], [], 0)]"
+is "the item with a location's name is that place now, a container, still kept in the driveway" \
+    "$(J "[(i['is_container'], [p['name'] for p in d['items'] if p['id'] in i['stored_in']], i['stored_count'] > 0) for i in d['items'] if i['name'].lower() == 'hall closet']" <<<"$new_ref")" \
+    "[(True, ['Driveway'], True)]"
+is "and what was kept in the hall closet is stored in it" \
+    "$(J "sorted(i['name'] for i in d['items'] if [p for p in d['items'] if p['name'] == 'hall closet'][0]['id'] in i['stored_in'])[:2]" <<<"$new_ref")" \
+    "['Blue Backpack', 'Daypack']"
 is "and the list made through $OV, entry and all" "$(api GET "/packrat/api/lists/$old_list_id" | n_list)" "$(n_list <<<"$old_list")"
 has "(something was compared)" "$(n_lists <<<"$old_lists")$(n_list <<<"$old_list")" 'rehearsal.*forget'
 new_id=$(api POST /packrat/api/lists '{"name":"Made behind Burrow","is_template":false,"sources":[]}' | J "d['id']")
@@ -303,7 +376,7 @@ is "a forged identity is not passed on" "$(code "$P/packrat/api/lists" -H 'X-Bur
 is "a bearer token opens nothing" "$(code "$P/packrat/api/lists" -H 'Authorization: Bearer 0123456789abcdef0123456789abcdef')" 401
 is "the socket is closed to everyone else on the machine" "$(runuser -u postgres -- curl -s -o /dev/null -w '%{http_code}' --unix-socket /run/packrat/packrat.sock http://x/api/lists -H 'X-Burrow-Auth: session' -H "X-Burrow-User: $uid" 2>/dev/null)" 000
 is "on the socket itself, a request that names nobody is nobody's" "$(code --unix-socket /run/packrat/packrat.sock http://x/api/lists)" 401
-is "but the version is anyone's (the portal asks for it)" "$(curl -s --unix-socket /run/packrat/packrat.sock http://x/api/version | J "d['version']")" 0.3.0
+is "but the version is anyone's (the portal asks for it)" "$(curl -s --unix-socket /run/packrat/packrat.sock http://x/api/version | J "d['version']")" "$NV"
 
 # ------------------------------------------------------------------ 4. again
 step "4. both installers a second time"

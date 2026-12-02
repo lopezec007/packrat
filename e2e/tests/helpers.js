@@ -97,9 +97,11 @@ export const test = base.extend({
     };
     await use(api);
     for (const id of made.lists) await request.delete(`/api/lists/${id}`);
-    // Items before the categories and locations they use.
-    const order = { compartments: 0, items: 1, statuses: 2, item_categories: 3, storage_locations: 3 };
-    for (const [table, id] of made.rows.sort((a, b) => order[a[0]] - order[b[0]])) await request.delete(`/api/ref/${table}/${id}`);
+    // Items before the categories they use; the items made last first (a place
+    // cannot go while something made after it is still stored in it).
+    const order = { compartments: 0, items: 1, statuses: 2, item_categories: 3 };
+    const rows = made.rows.map((r, i) => [...r, i]).sort((a, b) => order[a[0]] - order[b[0]] || b[2] - a[2]);
+    for (const [table, id] of rows) await request.delete(`/api/ref/${table}/${id}`);
   },
 });
 
@@ -119,7 +121,7 @@ export const rowNames = (page) => page.locator('.pack .row.entry:not(.new)').eva
 /** The name of the selected entry ('' when nothing is selected). */
 export const selectedName = (page) => page.evaluate(() => document.querySelector('.pack .row.selected')?.dataset.name ?? '');
 /** A compartment's section inside its container's box, by the container's and the compartment's names. */
-export const compartment = (page, container, name) => box(page, container).locator(`:scope > .pk-body > .pk-boxes > .pk-comp[data-name="${name}"]`);
+export const compartment = (page, container, name) => box(page, container).locator(`:scope > .pk-body > .pk-boxes > .pk-col > .pk-comp[data-name="${name}"]`);
 /** Choose an entry of the list's ⋯ menu. */
 export async function listMenu(page, label) {
   await page.locator('#btn-list-menu').click();

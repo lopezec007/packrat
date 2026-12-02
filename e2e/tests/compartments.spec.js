@@ -20,7 +20,7 @@ const DAY = [
 
 test('a container is given compartments in the Library', async ({ page, pack }) => {
   const name = `Duffel ${uid()}`;
-  const item = await pack.createRef('items', { name, item_category_id: pack.ref.item_categories[0].id, storage_location_id: pack.ref.storage_locations[0].id, is_container: true });
+  const item = await pack.createRef('items', { name, item_category_id: pack.ref.item_categories[0].id, stored_in: [pack.itemId('Hall Closet')], is_container: true });
   await page.goto('/#/library');
   await page.locator('.filter-box').fill(name);
   // Only a container has them.
@@ -162,7 +162,7 @@ test('entries are added to a compartment and moved between compartments', async 
 
 test('deleting a compartment leaves what was in it in the container', async ({ page, pack }) => {
   const name = `Pannier ${uid()}`;
-  const item = await pack.createRef('items', { name, item_category_id: pack.ref.item_categories[0].id, storage_location_id: pack.ref.storage_locations[0].id, is_container: true });
+  const item = await pack.createRef('items', { name, item_category_id: pack.ref.item_categories[0].id, stored_in: [pack.itemId('Hall Closet')], is_container: true });
   const pocket = await pack.createRef('compartments', { item_id: item.id, name: 'Pocket' });
   const list = await pack.list('Comp');
   for (const data of [{ item_id: item.id }, { item_id: pack.itemId('Comb'), container_id: item.id, compartment_id: pocket.id }]) {

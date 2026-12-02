@@ -20,6 +20,8 @@ const inside = (inner, outer) => inner.x >= outer.x - 0.5 && inner.y >= outer.y 
 
 test('containers are boxes within boxes, and the items in each are listed inside it with all their fields', async ({ page, pack }) => {
   const list = await pack.list('Boxes', [...TRIP, ['Camp Bin', 'Car'], ['Headlamp', 'Camp Bin']]);
+  // Wide enough for the car's column of the page to hold two columns of cards (list/masonry.js).
+  await page.setViewportSize({ width: 1900, height: 900 });
   await openList(page, list);
   // In reading order: a container's heading, the containers inside it, then the items packed straight into it.
   expect(await rowNames(page)).toEqual(['Car', 'Blue Backpack', 'Hygiene Kit', 'Comb', 'Toothbrush', 'Socks', 'Camp Bin', 'Headlamp', 'Camp Chair', 'Sun Hat']);
@@ -124,6 +126,8 @@ test('a caret closes and opens one container; the title bar closes and opens the
 test('the arrow keys move the selection to the nearest entry in that direction', async ({ page, pack }) => {
   const entries = [...TRIP, ['Camp Bin', 'Car'], ['Headlamp', 'Camp Bin'], ['Mess Kit', 'Camp Bin']];
   const list = await pack.list('Arrows', entries);
+  // Wide enough for the car's column of the page to hold two columns of cards (list/masonry.js).
+  await page.setViewportSize({ width: 1900, height: 900 });
   await openList(page, list);
   expect(await selectedName(page)).toBe('');
   await page.keyboard.press('ArrowDown'); // nothing selected yet: the first entry

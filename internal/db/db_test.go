@@ -39,7 +39,7 @@ func TestMigrateFromScratch(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"0001_schema.sql", "0002_seed.sql", "0003_compartments.sql", "0004_status_rank.sql"}
+	want := []string{"0001_schema.sql", "0002_seed.sql", "0003_compartments.sql", "0004_status_rank.sql", "0005_storage_items.sql"}
 	if len(names) < len(want) || !reflect.DeepEqual(names[:len(want)], want) {
 		t.Fatalf("applied migrations %v, want %v first", names, want)
 	}
@@ -51,12 +51,17 @@ func TestMigrateFromScratch(t *testing.T) {
 
 	// The tables are there: the statuses seeded, the rest empty.
 	for table, want := range map[string]int{
-		"Lists": 0, "Item_Categories": 0, "Storage_Locations": 0, "Items": 0, "Statuses": 3, "Compartments": 0, "List_Contents": 0,
+		"Lists": 0, "Item_Categories": 0, "Items": 0, "Item_Storage": 0, "Statuses": 3, "Compartments": 0, "List_Contents": 0,
 	} {
 		var n int
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM `+table).Scan(&n); err != nil || n != want {
 			t.Errorf("%s: %d rows, %v; want %d", table, n, err, want)
 		}
+	}
+	// Storage locations are items since 0005: their table is gone, and no category was made for them.
+	var gone *string
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('storage_locations')::text`).Scan(&gone); err != nil || gone != nil {
+		t.Errorf("Storage_Locations is still there: %v, %v", gone, err)
 	}
 	// The seeded statuses are ranked from the worst to the best (0004).
 	if got, want := statusesByRank(t, pool), []string{"1 Missing", "2 In Storage Location", "3 Packed"}; !reflect.DeepEqual(got, want) {
@@ -136,9 +141,8 @@ func TestCompartmentConstraints(t *testing.T) {
 	// Items: 1 bag, 2 kit, 3 crate (containers), 4 socks. Compartments: 1 the
 	// bag's lid, 2 the bag's pocket, 3 the kit's mesh, 4 the crate's tray.
 	must(`INSERT INTO Item_Categories (Name) VALUES ('Gear')`)
-	must(`INSERT INTO Storage_Locations (Name) VALUES ('Garage')`)
-	must(`INSERT INTO Items (Item_Category_ID, Name, Storage_Location_ID, Is_Container) VALUES
-		(1, 'bag', 1, true), (1, 'kit', 1, true), (1, 'crate', 1, true), (1, 'socks', 1, false)`)
+	must(`INSERT INTO Items (Item_Category_ID, Name, Is_Container) VALUES
+		(1, 'bag', true), (1, 'kit', true), (1, 'crate', true), (1, 'socks', false)`)
 	must(`INSERT INTO Compartments (Item_ID, Name) VALUES (1, 'lid'), (1, 'pocket'), (2, 'mesh'), (3, 'tray')`)
 	must(`INSERT INTO Lists (Name, Is_Template) VALUES ('Trip', false)`)
 	const insert = `INSERT INTO List_Contents (List_ID, Container_ID, Compartment_ID, Item_ID, Quantity, Status_ID) VALUES (1, $1, $2, $3, 1, 1)`

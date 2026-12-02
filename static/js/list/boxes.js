@@ -2,8 +2,8 @@
 // in the colour of the container's own status (which is its own: it does not
 // follow what is inside), with a heading that carries the container's fields
 // and a chip for each status found among the entries directly inside it.
-// Inside it sit the boxes of the containers it holds, side by side while
-// there is room, and under them the items packed straight into it, as a list
+// Inside it sit the boxes of the containers it holds, as a masonry of cards
+// (list/masonry.js), and under them the items packed straight into it, as a list
 // with all their fields: quantity and unit, category, where the item is
 // stored, status and notes. A container's compartments are drawn as plain
 // boxes of their own inside it, ahead of what is in no compartment. Every
@@ -15,9 +15,15 @@
 //   const v = boxesView(st, act);     st and act are the controller's (pages/list.js)
 //   v.el, v.render(), v.showSelection(reveal), v.updateRow(id), v.key(event), v.focusDraft(), v.destroy()
 //
+// The cards of one parent (the boxes and compartments inside a container,
+// or the top level) all have one width, in as many columns as fit, each
+// card directly under the one before it in its column; the first column
+// holds the first cards in reading order, the next column the next ones
+// (list/masonry.js says how they are chosen and when they stay put).
+//
 // A row lays its fields out in one line when its box is wide enough and in
-// two when it is not (css/list.css), so narrow boxes can sit side by side.
-// st.showMeta turns the category and storage location off.
+// two when it is not (css/list.css).
+// st.showMeta turns the category and storage location (the places an item is stored in) off.
 //
 // Quantity, unit and notes are live controls that save when they change.
 // While one has the focus the arrow keys and status keys belong to it; Enter
@@ -37,22 +43,17 @@
 // with an empty tick box in place of each status chip (.print-check) and the
 // text boxes' values as plain text that can wrap (.print-text).
 
-import { ref, nameOf, statuses, defaultStatus, statusColor, compartmentsOf } from '../state.js';
+import { ref, nameOf, statuses, defaultStatus, statusColor, compartmentsOf, placesText } from '../state.js';
 import { el, toast, plural, byText, fold, contrastText } from '../util.js';
 import { icon } from '../icons.js';
 import { combo } from '../widgets.js';
 import { statusChip, statusById } from '../status.js';
 import { newItemDialog } from './additem.js';
-
-// How wide a box asks to be: one with only items in it asks for BOX_W; one
-// that holds other boxes for enough to set them side by side. The page gives
-// each line of boxes what is there (css/list.css reads --want).
-const BOX_W = 400;
-const BOX_GAP = 8;
-const BOX_PAD = 18;
+import { masonry } from './masonry.js';
 
 export function boxesView(st, act) {
   const root = el('div', { class: 'pack', role: 'tree' });
+  const cards = masonry();
   let rowEls = new Map(); // entry id -> its row element (a container's heading is its row)
   let draft = null;       // the add-entry row's handle, while it is open
   let lastStatus = null;  // the status the last entry was added with: the next one starts there
@@ -173,7 +174,7 @@ export function boxesView(st, act) {
     const chip = statusChip(status, { title: `Status of ${n.name}: click to change it, or select the row and press a status’s key`, onClick: (e) => { e.stopPropagation(); act.select(n.id, { reveal: false }); act.openStatusMenu(chip, n); } });
 
     const category = nameOf('item_categories', n.item?.item_category_id);
-    const location = nameOf('storage_locations', n.item?.storage_location_id);
+    const location = placesText(n.item);
     const actions = el('div', { class: 'actions' },
       container ? el('button', { type: 'button', class: 'add-inside', title: `Add an item inside ${n.name}`, 'aria-label': `Add an item inside ${n.name}`, onClick: (e) => { e.stopPropagation(); act.select(n.id, { reveal: false }); act.startAdd(row.item_id); } }, icon('add-inside', { size: 14 })) : null,
       el('button', { type: 'button', class: 'move', title: 'Move into another container…', 'aria-label': `Move ${n.name}`, 'aria-haspopup': 'menu', onClick: (e) => { e.stopPropagation(); act.select(n.id, { reveal: false }); act.openMoveMenu(e.currentTarget, n); } }, icon('move', { size: 14 })),
@@ -190,7 +191,7 @@ export function boxesView(st, act) {
       el('div', { class: 'qty ed' }, qty, unit, qtyText),
       el('div', { class: 'meta' },
         el('span', { class: 'category', title: `Category: ${category}` }, category),
-        el('span', { class: 'location', title: `Stored in: ${location}` }, location)),
+        el('span', { class: 'location', title: `Stored in: ${location || 'nowhere'}` }, location)),
       // (On paper the chip gives way to a box to tick.)
       el('div', { class: 'status' }, chip, el('span', { class: 'print-check', 'aria-hidden': 'true' })),
       el('div', { class: 'notes ed' }, notes, notesText),
@@ -249,7 +250,7 @@ export function boxesView(st, act) {
     function describe() {
       const it = ref.by.items.get(picker.value);
       category.textContent = it ? nameOf('item_categories', it.item_category_id) : '';
-      location.textContent = it ? nameOf('storage_locations', it.storage_location_id) : '';
+      location.textContent = it ? placesText(it) : '';
     }
 
     async function save() {
@@ -307,28 +308,9 @@ export function boxesView(st, act) {
 
   // ---------------------------------------------------------------- boxes
 
-  /** The width a group of entries asks for: BOX_W for items alone, more to set the boxes among them side by side. */
-  function wantOf(kids) {
-    const boxes = kids.filter(isContainer);
-    if (!boxes.length) return BOX_W;
-    return Math.max(BOX_W, boxes.reduce((sum, b) => sum + want(b), 0) + BOX_GAP * (boxes.length - 1) + BOX_PAD);
-  }
-
   /** The compartments of a container that are drawn: all of them, or while a filter is on only those with a match in them. */
   const sectionsOf = (n, kids) => compartmentsOf(n.row.item_id)
     .filter((c) => !st.filtering || kids.some((k) => k.compartment === c.id) || isAdding(n.row.item_id, c.id));
-
-  /** The width a container's box asks for (see BOX_W). */
-  function want(n) {
-    if (!isOpen(n) && !sectionsOpen(n)) return BOX_W;
-    const kids = n.children.filter((c) => c.show);
-    const sections = sectionsOf(n, kids);
-    const widths = sections.map((c) => wantOf(kids.filter((k) => k.compartment === c.id)));
-    const loose = kids.filter((k) => k.compartment == null && isContainer(k));
-    const count = sections.length + loose.length;
-    if (!count) return BOX_W;
-    return Math.max(BOX_W, widths.reduce((a, w) => a + w, 0) + loose.reduce((sum, b) => sum + want(b), 0) + BOX_GAP * (count - 1) + BOX_PAD);
-  }
 
   /** Is the add-entry row open in this place? */
   const isAdding = (container, compartment = null) => !!st.adding && st.adding.container === container && (st.adding.compartment ?? null) === compartment;
@@ -346,7 +328,7 @@ export function boxesView(st, act) {
     const boxes = kids.filter(isContainer), items = kids.filter((k) => !isContainer(k));
     const adding = isAdding(n.row.item_id, c.id);
     if (adding) draft = draftFor(n.row.item_id, c.id);
-    return el('section', { class: 'pk-comp', style: `--want: ${wantOf(kids)}px`, 'aria-label': `${c.name} of ${n.name}`, dataset: { compartment: c.id, name: c.name, container: n.row.item_id } },
+    return el('section', { class: 'pk-comp', 'aria-label': `${c.name} of ${n.name}`, dataset: { compartment: c.id, name: c.name, container: n.row.item_id, key: `k${c.id}` } },
       el('div', { class: 'pk-comp-head' },
         el('span', { class: 'pk-comp-name', title: `A compartment of ${n.name}` }, c.name),
         kids.length ? null : el('span', { class: 'pk-comp-empty' }, 'empty'),
@@ -355,7 +337,7 @@ export function boxesView(st, act) {
           onClick: (e) => { e.stopPropagation(); act.startAdd(n.row.item_id, c.id); },
         }, icon('plus', { size: 12 }))),
       adding ? list([], draft.el) : null,
-      boxes.length ? el('div', { class: 'pk-boxes' }, boxes.map((b) => box(b, draftFor))) : null,
+      boxes.length ? el('div', { class: 'pk-boxes', dataset: { parent: `k${c.id}` } }, boxes.map((b) => box(b, draftFor))) : null,
       items.length ? list(items) : null);
   }
 
@@ -375,18 +357,19 @@ export function boxesView(st, act) {
     const head = entryRow(n);
     const body = el('div', { class: 'pk-body' },
       adding ? list([], draft.el) : null,
-      sections.length || boxes.length ? el('div', { class: 'pk-boxes' },
+      sections.length || boxes.length ? el('div', { class: 'pk-boxes', dataset: { parent: `c${n.row.item_id}` } },
         sections.map((c) => section(n, c, kids.filter((k) => k.compartment === c.id), draftFor)),
         boxes.map((b) => box(b, draftFor))) : null,
       items.length ? list(items) : null);
     return el('section', {
-      class: `pk-box${body.childElementCount ? '' : ' closed'}`, style: `--c: ${statusColor(n.row.status_id)}; --want: ${want(n)}px`,
+      class: `pk-box${body.childElementCount ? '' : ' closed'}`, style: `--c: ${statusColor(n.row.status_id)}`,
       // level: how deep the container is, for the framing (0 = the outermost; 3 stands for anything deeper).
-      'aria-label': n.name, dataset: { box: n.id, container: n.row.item_id, level: Math.min(n.depth, 3) },
+      'aria-label': n.name, dataset: { box: n.id, container: n.row.item_id, level: Math.min(n.depth, 3), key: `b${n.id}` },
     }, head, body.childElementCount ? body : null);
   }
 
-  function render() {
+  /** Draw the list. {rebalance}: work every parent's columns out afresh (see list/masonry.js). */
+  function render({ rebalance = false } = {}) {
     rowEls = new Map();
     // The add-entry row outlives a redraw (what was typed into it stays), as long as it is for the same place.
     const kept = draft && st.adding && draft.container === st.adding.container && draft.compartment === (st.adding.compartment ?? null) ? draft : null;
@@ -396,16 +379,18 @@ export function boxesView(st, act) {
 
     const top = st.tree.roots.filter((n) => n.show);
     const boxes = top.filter(isContainer), loose = top.filter((n) => !isContainer(n));
-    const outer = el('div', { class: 'pk-boxes top' });
-    // Adding at the top level: the row comes first, where it is in view.
+    const outer = el('div', { class: 'pk-boxes top', dataset: { parent: 'top' } });
+    // Adding at the top level: the row comes first, where it is in view, across the whole width (above the
+    // cards rather than one of them, so that opening it does not rearrange them).
+    let adding = null;
     if (st.adding && st.adding.container == null) {
       draft = draftFor(null);
-      outer.append(el('section', { class: 'pk-box loose adding', style: '--want: 100%' }, list([], draft.el)));
+      adding = el('section', { class: 'pk-box loose adding' }, list([], draft.el));
     }
     outer.append(...boxes.map((b) => box(b, draftFor)));
     // What is on the list without being in anything.
     if (loose.length) {
-      outer.append(el('section', { class: 'pk-box loose', style: `--want: ${BOX_W}px`, 'aria-label': 'Not in a container', dataset: { container: '' } },
+      outer.append(el('section', { class: 'pk-box loose', 'aria-label': 'Not in a container', dataset: { container: '', key: 'loose' } },
         boxes.length ? el('div', { class: 'pk-loose-head' }, 'Not in a container') : null, list(loose)));
     }
 
@@ -420,7 +405,9 @@ export function boxesView(st, act) {
       root.replaceChildren(el('div', { class: 'empty list-empty' }, 'No entries match the filter.'));
     } else {
       // (The strip is somewhere to drop for the top level; it only shows while something is being dragged.)
-      root.replaceChildren(outer, el('div', { class: 'pk-top-drop', 'aria-hidden': 'true' }, 'Drop here for the top level of the list'));
+      root.replaceChildren(...(adding ? [adding] : []), outer, el('div', { class: 'pk-top-drop', 'aria-hidden': 'true' }, 'Drop here for the top level of the list'));
+      cards.layout(root, { rebalance });
+      laidOutAt = root.clientWidth;
     }
     if (focused && focused.isConnected) focused.focus();
   }
@@ -601,5 +588,24 @@ export function boxesView(st, act) {
     }
   }
 
-  return { el: root, render, showSelection, updateRow, key, focusDraft, destroy() {} };
+  // ---------------------------------------------------------------- a new width
+
+  // A window made wider or narrower changes how many cards fit side by side: the columns are worked out
+  // again (on the next frame, after the browser has settled on the new width; the focus stays where it was).
+  let laidOutAt = 0;
+  let frame = 0;
+  const resized = new ResizeObserver(() => {
+    if (frame || !root.isConnected || root.clientWidth === laidOutAt) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (!root.isConnected || root.clientWidth === laidOutAt) return;
+      const focused = root.contains(document.activeElement) ? document.activeElement : null;
+      laidOutAt = root.clientWidth;
+      cards.layout(root, { rebalance: true });
+      if (focused && focused.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
+    });
+  });
+  resized.observe(root);
+
+  return { el: root, render, showSelection, updateRow, key, focusDraft, destroy() { resized.disconnect(); cancelAnimationFrame(frame); } };
 }

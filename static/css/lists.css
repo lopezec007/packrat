@@ -43,6 +43,7 @@
 .source-opt .badge { flex: 0 0 auto; cursor: help; }
 .new-list-summary { margin: 0; line-height: 1.45; min-height: 2.9em; }
 .modal.new-item { width: min(520px, 100%); }
+.modal.new-item .places-btn { width: 100%; }
 .modal .hint { margin: 0; }
 .modal select { cursor: pointer; }
 .modal input[type="text"] { width: 100%; }

@@ -184,3 +184,141 @@ func TestStatusRankMigrationRanksTheStatusesThereAre(t *testing.T) {
 		}
 	}
 }
+
+// 0005_storage_items.sql on a library that has been in use: every storage
+// location becomes an item (an existing one of the same name in any case,
+// marked as a container, or a new container in the category "Storage
+// Locations"), every item is stored in the item its location became, and the
+// old column and table are gone. Nothing on a list changes.
+func TestStorageMigrationMakesPlacesItems(t *testing.T) {
+	const before = 4 // the migrations applied first: 0005 is the next
+	migs := migrationFiles(t)
+	if len(migs) <= before || migs[before] != "0005_storage_items.sql" {
+		t.Fatalf("migration %d should be 0005_storage_items.sql: %v", before+1, migs)
+	}
+	library := []string{
+		`INSERT INTO Item_Categories (Name) VALUES ('Gear'), ('Clothing')`,
+		// 1 Garage (an item "GARAGE" has its name in other letters), 2 Hall Bathroom (no item has its
+		// name), 3 Attic (nothing is kept there, and no item has its name), 4 Bin (an item has exactly
+		// its name, and is kept there itself), 5 Shelf (two items "shelf" and "Shelf" have its name).
+		`INSERT INTO Storage_Locations (Name) VALUES ('Garage'), ('Hall Bathroom'), ('Attic'), ('Bin'), ('Shelf')`,
+		`INSERT INTO Items (Item_Category_ID, Name, Storage_Location_ID, Is_Container)
+		SELECT (SELECT ID FROM Item_Categories WHERE Name = v.Category), v.Name, v.Location, v.Container
+		FROM (VALUES (1, 'Clothing', 'Socks', 2, false), (2, 'Gear', 'GARAGE', 2, false), (3, 'Gear', 'Bin', 4, false), (4, 'Gear', 'shelf', 1, false),
+					 (5, 'Gear', 'Shelf', 1, true), (6, 'Gear', 'Tent', 5, false), (7, 'Clothing', 'Hat', 4, false)) v (N, Category, Name, Location, Container)
+		ORDER BY v.N`,
+		// A list: the shelf at the top level holding the bin and the tent, the bin at the top level too
+		// (an item that is on a list twice and becomes a place), socks at the top level.
+		`INSERT INTO Lists (Name, Is_Template) VALUES ('Trip', false)`,
+		`INSERT INTO List_Contents (List_ID, Container_ID, Item_ID, Quantity, Status_ID, Notes) VALUES
+			(1, NULL, 5, 1, 1, NULL), (1, 5, 3, 1, 2, 'on the shelf'), (1, 5, 6, 1, 1, NULL), (1, NULL, 3, 2, 3, NULL), (1, NULL, 1, 3, 1, 'wool')`,
+	}
+	cases := []struct {
+		name       string
+		setup      []string
+		categories []string // afterwards, by ID
+		items      []string // afterwards, by ID: "name (category)", "+" when a container
+		storage    []string // afterwards: "item in place", by item ID then place name
+	}{
+		{"a library in use", library,
+			[]string{"Gear", "Clothing", "Storage Locations"},
+			[]string{"Socks (Clothing)", "GARAGE (Gear) +", "Bin (Gear) +", "shelf (Gear)", "Shelf (Gear) +", "Tent (Gear)", "Hat (Clothing)",
+				"Hall Bathroom (Storage Locations) +", "Attic (Storage Locations) +"},
+			[]string{"Socks in Hall Bathroom", "GARAGE in Hall Bathroom", "shelf in GARAGE", "Shelf in GARAGE", "Tent in Shelf", "Hat in Bin"}},
+		{"a category of that name already", append([]string{`INSERT INTO Item_Categories (Name) VALUES ('storage locations')`}, library...),
+			[]string{"storage locations", "Gear", "Clothing"},
+			[]string{"Socks (Clothing)", "GARAGE (Gear) +", "Bin (Gear) +", "shelf (Gear)", "Shelf (Gear) +", "Tent (Gear)", "Hat (Clothing)",
+				"Hall Bathroom (storage locations) +", "Attic (storage locations) +"},
+			[]string{"Socks in Hall Bathroom", "GARAGE in Hall Bathroom", "shelf in GARAGE", "Shelf in GARAGE", "Tent in Shelf", "Hat in Bin"}},
+		{"every place already an item",
+			[]string{
+				`INSERT INTO Item_Categories (Name) VALUES ('Gear')`,
+				`INSERT INTO Storage_Locations (Name) VALUES ('Garage')`,
+				`INSERT INTO Items (Item_Category_ID, Name, Storage_Location_ID, Is_Container) VALUES (1, 'Garage', 1, true), (1, 'Rake', 1, false)`,
+			},
+			[]string{"Gear"},
+			[]string{"Garage (Gear) +", "Rake (Gear)"},
+			[]string{"Rake in Garage"}},
+		{"items named like each other's locations, in a circle",
+			[]string{
+				`INSERT INTO Item_Categories (Name) VALUES ('Gear')`,
+				// Bin is kept in the garage, Garage in the shelf, Shelf in the bin; the rake in the garage.
+				`INSERT INTO Storage_Locations (Name) VALUES ('Garage'), ('Shelf'), ('Bin')`,
+				`INSERT INTO Items (Item_Category_ID, Name, Storage_Location_ID, Is_Container) VALUES
+					(1, 'Bin', 1, true), (1, 'Garage', 2, false), (1, 'Shelf', 3, false), (1, 'Rake', 1, false)`,
+			},
+			[]string{"Gear"},
+			[]string{"Bin (Gear) +", "Garage (Gear) +", "Shelf (Gear) +", "Rake (Gear)"},
+			[]string{"Rake in Garage"}},
+		{"nothing at all", nil, []string{}, []string{}, []string{}},
+	}
+	ctx := context.Background()
+	for _, c := range cases {
+		pool := scratchSchema(t)
+		migrateTo(t, pool, before)
+		for _, sql := range c.setup {
+			if _, err := pool.Exec(ctx, sql); err != nil {
+				t.Fatalf("%s: %s: %v", c.name, sql, err)
+			}
+		}
+		entries := func() []string {
+			return strings1(t, pool, `SELECT ID || ': ' || coalesce(Container_ID::text, '-') || ' ' || Item_ID || ' x' || Quantity || ' @' || Status_ID || ' ' || coalesce(Notes, '')
+				FROM List_Contents ORDER BY ID`)
+		}
+		lists := entries()
+
+		applied, err := db.Migrate(ctx, pool)
+		if err != nil || !reflect.DeepEqual(applied, migs[before:]) {
+			t.Fatalf("%s: Migrate applied %v, %v; want %v", c.name, applied, err, migs[before:])
+		}
+
+		if got := strings1(t, pool, `SELECT Name FROM Item_Categories ORDER BY ID`); !reflect.DeepEqual(got, c.categories) {
+			t.Errorf("%s: categories %q, want %q", c.name, got, c.categories)
+		}
+		if got := strings1(t, pool, `
+			SELECT i.Name || ' (' || c.Name || ')' || CASE WHEN i.Is_Container THEN ' +' ELSE '' END
+			FROM Items i JOIN Item_Categories c ON c.ID = i.Item_Category_ID ORDER BY i.ID`); !reflect.DeepEqual(got, c.items) {
+			t.Errorf("%s: items %q, want %q", c.name, got, c.items)
+		}
+		if got := strings1(t, pool, `
+			SELECT i.Name || ' in ' || p.Name FROM Item_Storage s JOIN Items i ON i.ID = s.Item_ID JOIN Items p ON p.ID = s.Container_ID
+			ORDER BY i.ID, p.Name`); !reflect.DeepEqual(got, c.storage) {
+			t.Errorf("%s: storage %q, want %q", c.name, got, c.storage)
+		}
+		if got := entries(); !reflect.DeepEqual(got, lists) {
+			t.Errorf("%s: the list entries changed:\n got  %q\n want %q", c.name, got, lists)
+		}
+		// The old table, column and index are gone.
+		gone := strings1(t, pool, `
+			SELECT coalesce(to_regclass('storage_locations')::text, '') || coalesce(to_regclass('ix_items_storage_location_id')::text, '')
+			    || (SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'items' AND column_name = 'storage_location_id')`)
+		if !reflect.DeepEqual(gone, []string{"0"}) {
+			t.Errorf("%s: what should be gone: %q", c.name, gone)
+		}
+		if again, err := db.Migrate(ctx, pool); err != nil || len(again) != 0 {
+			t.Errorf("%s: a second Migrate applied %v, %v", c.name, again, err)
+		}
+	}
+}
+
+// strings1 runs a query whose rows are one text column each.
+func strings1(t *testing.T, pool *pgxpool.Pool, sql string) []string {
+	t.Helper()
+	rows, err := pool.Query(context.Background(), sql)
+	if err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}

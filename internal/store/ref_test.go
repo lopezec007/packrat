@@ -140,10 +140,10 @@ func TestSeedsAndListAll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all) != len(store.RefTables) || len(all) != 5 {
+	if len(all) != len(store.RefTables) || len(all) != 4 {
 		t.Fatalf("got %d tables, want %d", len(all), len(store.RefTables))
 	}
-	for _, table := range []string{"item_categories", "storage_locations", "items", "compartments"} {
+	for _, table := range []string{"item_categories", "items", "compartments"} {
 		if rows, ok := all[table]; !ok || rows == nil || len(rows) != 0 {
 			t.Errorf("%s should start as an empty, non-nil list: %v", table, rows)
 		}
@@ -164,7 +164,7 @@ func TestSeedsAndListAll(t *testing.T) {
 // ---------------------------------------------------------------- create, list, update, delete
 
 func TestRefNameTablesCRUD(t *testing.T) {
-	for _, table := range []string{"item_categories", "storage_locations"} {
+	for _, table := range []string{"item_categories"} {
 		st := testdb.New(t)
 		ctx := context.Background()
 		tbl := store.RefTableByKey(table)
@@ -262,32 +262,55 @@ func TestItemCRUD(t *testing.T) {
 	items := store.RefTableByKey("items")
 	clothing := rowID(mustCreate(t, st, "item_categories", `{"name": "Clothing"}`))
 	camp := rowID(mustCreate(t, st, "item_categories", `{"name": "Camp"}`))
-	closet := rowID(mustCreate(t, st, "storage_locations", `{"name": "Closet"}`))
-	garage := rowID(mustCreate(t, st, "storage_locations", `{"name": "Garage"}`))
+	// Places to store things are items too: containers.
+	garage := rowID(mustCreate(t, st, "items", mustJSON(t, map[string]any{"name": "Garage", "item_category_id": camp, "is_container": true})))
+	closet := rowID(mustCreate(t, st, "items", mustJSON(t, map[string]any{"name": "Closet", "item_category_id": camp, "is_container": true})))
+	if row := rowNamed(mustList(t, st, "items"), "Garage"); len(storedIn(t, row)) != 0 || num(row["stored_count"]) != 0 {
+		t.Fatalf("an item stored nowhere (stored_in absent): %v", row)
+	}
 
-	socks := mustCreate(t, st, "items", mustJSON(t, map[string]any{"name": " Socks ", "item_category_id": clothing, "storage_location_id": closet}))
-	want := store.Row{"id": int32(1), "item_category_id": int16(clothing), "name": "Socks", "storage_location_id": int16(closet),
-		"is_container": false, "list_count": int32(0)}
+	socks := mustCreate(t, st, "items", mustJSON(t, map[string]any{"name": " Socks ", "item_category_id": clothing, "stored_in": []int64{closet}}))
+	want := store.Row{"id": int32(3), "item_category_id": int16(clothing), "name": "Socks", "stored_in": []int64{closet},
+		"is_container": false, "list_count": int32(0), "stored_count": int32(0)}
+	socks["stored_in"] = storedIn(t, socks)
 	if !reflect.DeepEqual(socks, want) {
 		t.Fatalf("created %v, want %v (is_container defaults to false)", socks, want)
 	}
-	bin := mustCreate(t, st, "items", mustJSON(t, map[string]any{"name": "bin, Large", "item_category_id": camp, "storage_location_id": garage, "is_container": true}))
-	if bin["is_container"] != true {
+	bin := mustCreate(t, st, "items", mustJSON(t, map[string]any{"name": "bin, Large", "item_category_id": camp, "stored_in": []int64{garage}, "is_container": true}))
+	if bin["is_container"] != true || !reflect.DeepEqual(storedIn(t, bin), []int64{garage}) {
 		t.Fatalf("container %v", bin)
 	}
-	mustCreate(t, st, "items", mustJSON(t, map[string]any{"name": "Lantern, Gas", "item_category_id": camp, "storage_location_id": garage}))
-	if got := rowNames(mustList(t, st, "items")); !reflect.DeepEqual(got, []string{"bin, Large", "Lantern, Gas", "Socks"}) {
+	mustCreate(t, st, "items", mustJSON(t, map[string]any{"name": "Lantern, Gas", "item_category_id": camp, "stored_in": []int64{garage, garage}}))
+	if got := rowNames(mustList(t, st, "items")); !reflect.DeepEqual(got, []string{"bin, Large", "Closet", "Garage", "Lantern, Gas", "Socks"}) {
 		t.Fatalf("listed %v", got)
+	}
+	if got := num(rowNamed(mustList(t, st, "items"), "Garage")["stored_count"]); got != 2 {
+		t.Fatalf("Garage has %d items stored in it, want 2", got)
 	}
 
 	// Each column on its own; the others stay.
 	got := mustUpdate(t, st, "items", rowID(socks), mustJSON(t, map[string]any{"item_category_id": camp}))
-	if num(got["item_category_id"]) != camp || num(got["storage_location_id"]) != closet || got["name"] != "Socks" || got["is_container"] != false {
+	if num(got["item_category_id"]) != camp || !reflect.DeepEqual(storedIn(t, got), []int64{closet}) || got["name"] != "Socks" || got["is_container"] != false {
 		t.Fatalf("moved category %v", got)
 	}
-	got = mustUpdate(t, st, "items", rowID(socks), mustJSON(t, map[string]any{"storage_location_id": garage, "name": "Socks, Wool"}))
-	if num(got["item_category_id"]) != camp || num(got["storage_location_id"]) != garage || got["name"] != "Socks, Wool" {
-		t.Fatalf("moved location %v", got)
+	got = mustUpdate(t, st, "items", rowID(socks), mustJSON(t, map[string]any{"stored_in": []int64{garage}, "name": "Socks, Wool"}))
+	if num(got["item_category_id"]) != camp || !reflect.DeepEqual(storedIn(t, got), []int64{garage}) || got["name"] != "Socks, Wool" {
+		t.Fatalf("moved place %v", got)
+	}
+	// Several places (listed by name), none (null or an empty list), and back.
+	if got = mustUpdate(t, st, "items", rowID(socks), mustJSON(t, map[string]any{"stored_in": []int64{garage, closet, rowID(bin)}})); !reflect.DeepEqual(storedIn(t, got), []int64{rowID(bin), closet, garage}) {
+		t.Fatalf("three places %v", got)
+	}
+	if got = mustUpdate(t, st, "items", rowID(socks), `{"stored_in": null}`); len(storedIn(t, got)) != 0 {
+		t.Fatalf("no places (null) %v", got)
+	}
+	mustUpdate(t, st, "items", rowID(socks), mustJSON(t, map[string]any{"stored_in": []int64{closet}}))
+	if got = mustUpdate(t, st, "items", rowID(socks), `{"stored_in": []}`); len(storedIn(t, got)) != 0 {
+		t.Fatalf("no places ([]) %v", got)
+	}
+	// Sent back with the computed stored_count, a row is taken as it is.
+	if got = mustUpdate(t, st, "items", rowID(bin), mustJSON(t, map[string]any{"name": "bin, Large", "stored_in": []int64{garage}, "stored_count": 9})); num(got["stored_count"]) != 0 {
+		t.Fatalf("echoed row %v", got)
 	}
 	if got = mustUpdate(t, st, "items", rowID(socks), `{"is_container": true}`); got["is_container"] != true || got["name"] != "Socks, Wool" {
 		t.Fatalf("made a container %v", got)
@@ -320,8 +343,7 @@ func TestRefValidation(t *testing.T) {
 	st := testdb.New(t)
 	ctx := context.Background()
 	cat := rowID(mustCreate(t, st, "item_categories", `{"name": "Clothing"}`))
-	loc := rowID(mustCreate(t, st, "storage_locations", `{"name": "Closet"}`))
-	item := rowID(mustCreate(t, st, "items", `{"name": "Socks", "item_category_id": 1, "storage_location_id": 1}`))
+	item := rowID(mustCreate(t, st, "items", `{"name": "Socks", "item_category_id": 1}`))
 	long := strings.Repeat("n", 128)
 
 	cases := []struct {
@@ -329,46 +351,47 @@ func TestRefValidation(t *testing.T) {
 	}{
 		// Required fields.
 		{"item_categories", `{}`, "name is required"},
-		{"storage_locations", `{}`, "name is required"},
 		{"statuses", `{"color": "#112233", "shortcut": "x"}`, "name is required"},
 		{"statuses", `{"name": "Worn", "shortcut": "x"}`, "color is required"},
 		{"statuses", `{"name": "Worn", "color": "#112233"}`, "shortcut is required"},
-		{"items", `{"item_category_id": 1, "storage_location_id": 1}`, "name is required"},
-		{"items", `{"name": "Comb", "storage_location_id": 1}`, "item_category_id is required"},
-		{"items", `{"name": "Comb", "item_category_id": 1}`, "storage_location_id is required"},
+		{"items", `{"item_category_id": 1}`, "name is required"},
+		{"items", `{"name": "Comb"}`, "item_category_id is required"},
 		// Blank and null count as missing.
 		{"item_categories", `{"name": ""}`, "name is required"},
 		{"item_categories", `{"name": "   "}`, "name is required"},
 		{"item_categories", `{"name": null}`, "name is required"},
 		{"statuses", `{"name": "Worn", "color": "", "shortcut": "x"}`, "color is required"},
 		{"statuses", `{"name": "Worn", "color": "#112233", "shortcut": null}`, "shortcut is required"},
-		{"items", `{"name": "Comb", "item_category_id": null, "storage_location_id": 1}`, "item_category_id is required"},
-		{"items", `{"name": "Comb", "item_category_id": 1, "storage_location_id": 1, "is_container": null}`, "is_container is required"},
+		{"items", `{"name": "Comb", "item_category_id": null}`, "item_category_id is required"},
+		{"items", `{"name": "Comb", "item_category_id": 1, "is_container": null}`, "is_container is required"},
 		// The wrong JSON type.
 		{"item_categories", `{"name": 5}`, "name must be text"},
-		{"storage_locations", `{"name": ["Closet"]}`, "name must be text"},
 		{"statuses", `{"name": "Worn", "color": 112233, "shortcut": "x"}`, "color must be text"},
 		{"statuses", `{"name": "Worn", "color": "#112233", "shortcut": 7}`, "shortcut must be text"},
-		{"items", `{"name": "Comb", "item_category_id": "1", "storage_location_id": 1}`, "item_category_id must be a whole number"},
-		{"items", `{"name": "Comb", "item_category_id": 1.5, "storage_location_id": 1}`, "item_category_id must be a whole number"},
-		{"items", `{"name": "Comb", "item_category_id": 1, "storage_location_id": true}`, "storage_location_id must be a whole number"},
-		{"items", `{"name": "Comb", "item_category_id": 1, "storage_location_id": 1, "is_container": "yes"}`, "is_container must be true or false"},
-		{"items", `{"name": "Comb", "item_category_id": 1, "storage_location_id": 1, "is_container": 1}`, "is_container must be true or false"},
+		{"items", `{"name": "Comb", "item_category_id": "1"}`, "item_category_id must be a whole number"},
+		{"items", `{"name": "Comb", "item_category_id": 1.5}`, "item_category_id must be a whole number"},
+		{"items", `{"name": "Comb", "item_category_id": 1, "stored_in": 1}`, "stored_in must be a list of ids"},
+		{"items", `{"name": "Comb", "item_category_id": 1, "stored_in": ["1"]}`, "stored_in must be a list of ids"},
+		{"items", `{"name": "Comb", "item_category_id": 1, "stored_in": [1.5]}`, "stored_in must be a list of ids"},
+		{"items", `{"name": "Comb", "item_category_id": 1, "is_container": "yes"}`, "is_container must be true or false"},
+		{"items", `{"name": "Comb", "item_category_id": 1, "is_container": 1}`, "is_container must be true or false"},
 		// Unknown fields.
 		{"item_categories", `{"name": "Camp", "colour": "red"}`, `unknown field "colour" for item_categories`},
-		{"storage_locations", `{"name": "Attic", "Name": "Attic"}`, `unknown field "Name"`},
+		{"item_categories", `{"name": "Attic", "Name": "Attic"}`, `unknown field "Name"`},
 		{"statuses", `{"name": "Worn", "color": "#112233", "shortcut": "x", "key": "x"}`, `unknown field "key" for statuses`},
-		{"items", `{"name": "Comb", "item_category_id": 1, "storage_location_id": 1, "category": "Clothing"}`, `unknown field "category" for items`},
+		{"items", `{"name": "Comb", "item_category_id": 1, "category": "Clothing"}`, `unknown field "category" for items`},
+		// The column there was before 0.4.0.
+		{"items", `{"name": "Comb", "item_category_id": 1, "storage_location_id": 1}`, `unknown field "storage_location_id" for items`},
 		// Too long.
 		{"item_categories", `{"name": "` + long + `"}`, "name is too long (at most 127 characters)"},
-		{"storage_locations", `{"name": "` + long + `"}`, "name is too long"},
 		{"statuses", `{"name": "` + long + `", "color": "#112233", "shortcut": "x"}`, "name is too long"},
-		{"items", `{"name": "` + long + `", "item_category_id": 1, "storage_location_id": 1}`, "name is too long"},
-		// A category or location that is not there, or could not be.
-		{"items", `{"name": "Comb", "item_category_id": 99, "storage_location_id": 1}`, "does not exist"},
-		{"items", `{"name": "Comb", "item_category_id": 1, "storage_location_id": 99}`, "does not exist"},
-		{"items", `{"name": "Comb", "item_category_id": 40000, "storage_location_id": 1}`, "item_category_id is out of range"},
-		{"items", `{"name": "Comb", "item_category_id": 1, "storage_location_id": -40000}`, "storage_location_id is out of range"},
+		{"items", `{"name": "` + long + `", "item_category_id": 1}`, "name is too long"},
+		// A category or place that is not there, or could not be; a place that is not a container.
+		{"items", `{"name": "Comb", "item_category_id": 99}`, "does not exist"},
+		{"items", `{"name": "Comb", "item_category_id": 40000}`, "item_category_id is out of range"},
+		{"items", `{"name": "Comb", "item_category_id": 1, "stored_in": [99]}`, "stored_in: there is no item 99"},
+		{"items", `{"name": "Comb", "item_category_id": 1, "stored_in": [3000000000]}`, "stored_in: there is no item 3000000000"},
+		{"items", `{"name": "Comb", "item_category_id": 1, "stored_in": [1]}`, `"Socks" is not a container`},
 		// Text PostgreSQL cannot store.
 		{"item_categories", `{"name": "Cam\u0000p"}`, "item category"},
 	}
@@ -385,12 +408,13 @@ func TestRefValidation(t *testing.T) {
 	}{
 		{"item_categories", cat, `{"name": ""}`, "name is required"},
 		{"item_categories", cat, `{"name": null}`, "name is required"},
-		{"storage_locations", loc, `{"name": "` + long + `"}`, "name is too long"},
-		{"storage_locations", loc, `{"nmae": "Closet"}`, `unknown field "nmae"`},
+		{"item_categories", cat, `{"name": "` + long + `"}`, "name is too long"},
+		{"item_categories", cat, `{"nmae": "Closet"}`, `unknown field "nmae"`},
 		{"statuses", 1, `{"color": null}`, "color is required"},
 		{"statuses", 1, `{"shortcut": ""}`, "shortcut is required"},
 		{"items", item, `{"item_category_id": 99}`, "does not exist"},
-		{"items", item, `{"storage_location_id": 40000}`, "storage_location_id is out of range"},
+		{"items", item, `{"stored_in": [40000]}`, "stored_in: there is no item 40000"},
+		{"items", item, mustJSON(t, map[string]any{"stored_in": []int64{item}}), `"Socks" cannot be stored in itself`},
 		{"items", item, `{"is_container": "true"}`, "is_container must be true or false"},
 		{"items", item, `{"name": 7}`, "name must be text"},
 		// A bad field is refused even for a row that is not there.
@@ -407,7 +431,7 @@ func TestRefValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for table, names := range map[string][]string{
-		"item_categories": {"Clothing"}, "storage_locations": {"Closet"}, "items": {"Socks"},
+		"item_categories": {"Clothing"}, "items": {"Socks"},
 		"statuses": {"In Storage Location", "Packed", "Missing"},
 	} {
 		if got := rowNames(all[table]); !reflect.DeepEqual(got, names) {
@@ -431,7 +455,7 @@ func TestRefNameLength(t *testing.T) {
 	_, err := st.CreateRef(context.Background(), store.RefTableByKey("item_categories"), fields(t, mustJSON(t, map[string]any{"name": strings.Repeat("é", 128)})))
 	wantValidation(t, "128 characters", err, "name is too long")
 	// Surrounding blanks do not count.
-	mustCreate(t, st, "storage_locations", mustJSON(t, map[string]any{"name": "  " + strings.Repeat("x", 127) + "  "}))
+	mustCreate(t, st, "item_categories", mustJSON(t, map[string]any{"name": "  " + strings.Repeat("x", 127) + "  "}))
 }
 
 // ---------------------------------------------------------------- conflicts
@@ -441,10 +465,8 @@ func TestRefDuplicateNames(t *testing.T) {
 	ctx := context.Background()
 	mustCreate(t, st, "item_categories", `{"name": "Clothing"}`)
 	mustCreate(t, st, "item_categories", `{"name": "Camp"}`)
-	mustCreate(t, st, "storage_locations", `{"name": "Closet"}`)
-	mustCreate(t, st, "storage_locations", `{"name": "Garage"}`)
-	mustCreate(t, st, "items", `{"name": "Socks", "item_category_id": 1, "storage_location_id": 1}`)
-	mustCreate(t, st, "items", `{"name": "Comb", "item_category_id": 1, "storage_location_id": 1}`)
+	mustCreate(t, st, "items", `{"name": "Socks", "item_category_id": 1}`)
+	mustCreate(t, st, "items", `{"name": "Comb", "item_category_id": 1}`)
 
 	cases := []struct {
 		table, body string
@@ -452,10 +474,9 @@ func TestRefDuplicateNames(t *testing.T) {
 		mention     string
 	}{
 		{"item_categories", `{"name": "Clothing"}`, 2, "there is already an item category with that name"},
-		{"storage_locations", `{"name": " Closet "}`, 2, "there is already a storage location with that name"},
 		{"statuses", `{"name": "Packed", "color": "#112233", "shortcut": "x"}`, 1, "there is already a status with that name"},
 		// Item names are unique whatever the category.
-		{"items", `{"name": "Socks", "item_category_id": 2, "storage_location_id": 2}`, 2,
+		{"items", `{"name": "Socks", "item_category_id": 2}`, 2,
 			"there is already an item with that name (item names are unique across all categories)"},
 	}
 	for _, c := range cases {
@@ -476,28 +497,27 @@ func TestRefDeleteInUse(t *testing.T) {
 	fx := newFx(t)
 	ctx := context.Background()
 	st := fx.st
-	categories, locations := store.RefTableByKey("item_categories"), store.RefTableByKey("storage_locations")
+	categories := store.RefTableByKey("item_categories")
 	items, statuses := store.RefTableByKey("items"), store.RefTableByKey("statuses")
 
-	// A category or location with items in it.
+	// A category with items in it.
 	wantConflict(t, "category in use", st.DeleteRef(ctx, categories, fx.category),
 		"this item category still has items in the library: move them to another category first")
-	wantConflict(t, "location in use", st.DeleteRef(ctx, locations, fx.location),
-		"this storage location still has items in the library: move them to another location first")
 	otherCat := rowID(mustCreate(t, st, "item_categories", `{"name": "Other"}`))
-	otherLoc := rowID(mustCreate(t, st, "storage_locations", `{"name": "Other"}`))
 	for _, r := range mustList(t, st, "items") {
 		mustUpdate(t, st, "items", rowID(r), mustJSON(t, map[string]any{"item_category_id": otherCat}))
 	}
 	if err := st.DeleteRef(ctx, categories, fx.category); err != nil {
 		t.Errorf("category once its items have moved: %v", err)
 	}
-	wantConflict(t, "location still in use", st.DeleteRef(ctx, locations, fx.location), "still has items")
-	for _, r := range mustList(t, st, "items") {
-		mustUpdate(t, st, "items", rowID(r), mustJSON(t, map[string]any{"storage_location_id": otherLoc}))
-	}
-	if err := st.DeleteRef(ctx, locations, fx.location); err != nil {
-		t.Errorf("location once its items have moved: %v", err)
+
+	// A place with items stored in it (storage_test.go has the rest).
+	mustUpdate(t, st, "items", fx.socks, mustJSON(t, map[string]any{"stored_in": []int64{fx.crate}}))
+	wantConflict(t, "place in use", st.DeleteRef(ctx, items, fx.crate),
+		`1 item is stored in this item ("socks"): store them somewhere else first, before it can be deleted`)
+	mustUpdate(t, st, "items", fx.socks, `{"stored_in": []}`)
+	if err := st.DeleteRef(ctx, items, fx.crate); err != nil {
+		t.Errorf("place once nothing is stored in it: %v", err)
 	}
 
 	// An item on a list, a container holding things on a list, a status in use.
@@ -505,7 +525,7 @@ func TestRefDeleteInUse(t *testing.T) {
 	wantConflict(t, "item on a list", st.DeleteRef(ctx, items, fx.socks), "this item is on a list: take it off every list before deleting it")
 	wantConflict(t, "container on a list", st.DeleteRef(ctx, items, fx.bag), "take it off every list before deleting it")
 	wantConflict(t, "status in use", st.DeleteRef(ctx, statuses, fx.packed), "this status is in use on a list: give those entries another status first")
-	if len(mustList(t, st, "items")) != 8 || len(mustList(t, st, "statuses")) != 3 {
+	if len(mustList(t, st, "items")) != 7 || len(mustList(t, st, "statuses")) != 3 {
 		t.Fatal("a refused delete removed something")
 	}
 	// An item on no list and a status no row has can go.
@@ -701,22 +721,21 @@ func TestRefComputedColumns(t *testing.T) {
 		return num(row[key])
 	}
 
-	// item_count: the items in a category, at a location.
+	// item_count: the items in a category; stored_count: the items stored in an item.
 	mustCreate(t, st, "item_categories", `{"name": "Empty"}`)
-	mustCreate(t, st, "storage_locations", `{"name": "Attic"}`)
 	if a, b := count("item_categories", "Gear", "item_count"), count("item_categories", "Empty", "item_count"); a != 8 || b != 0 {
 		t.Fatalf("category item_count %d and %d, want 8 and 0", a, b)
 	}
-	if a, b := count("storage_locations", "Garage", "item_count"), count("storage_locations", "Attic", "item_count"); a != 8 || b != 0 {
-		t.Fatalf("location item_count %d and %d, want 8 and 0", a, b)
+	if a, b := count("items", "crate", "stored_count"), count("items", "car", "stored_count"); a != 0 || b != 0 {
+		t.Fatalf("stored_count %d and %d, want 0 and 0", a, b)
 	}
-	mustUpdate(t, st, "items", fx.socks, `{"item_category_id": 2, "storage_location_id": 2}`)
-	mustCreate(t, st, "items", `{"name": "Hat", "item_category_id": 2, "storage_location_id": 1}`)
+	mustUpdate(t, st, "items", fx.socks, mustJSON(t, map[string]any{"item_category_id": 2, "stored_in": []int64{fx.crate}}))
+	mustCreate(t, st, "items", mustJSON(t, map[string]any{"name": "Hat", "item_category_id": 2, "stored_in": []int64{fx.crate, fx.car}}))
 	if a, b := count("item_categories", "Gear", "item_count"), count("item_categories", "Empty", "item_count"); a != 7 || b != 2 {
 		t.Fatalf("category item_count after a move %d and %d, want 7 and 2", a, b)
 	}
-	if a, b := count("storage_locations", "Garage", "item_count"), count("storage_locations", "Attic", "item_count"); a != 8 || b != 1 {
-		t.Fatalf("location item_count after a move %d and %d, want 8 and 1", a, b)
+	if a, b, c := count("items", "crate", "stored_count"), count("items", "car", "stored_count"), count("items", "Hat", "stored_count"); a != 2 || b != 1 || c != 0 {
+		t.Fatalf("stored_count after storing %d, %d and %d, want 2, 1 and 0", a, b, c)
 	}
 
 	// list_count: the lists an item is on, however often it is on each;

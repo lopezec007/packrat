@@ -14,8 +14,8 @@ portal's shared front end, the same as in the other apps.
 | Page | What it is |
 |---|---|
 | **Lists** | Every list, ordinary ones apart from the templates, with how its entries split between the statuses. Make a list from scratch or by combining other lists; rename, copy, delete. |
-| **A list** | The list as boxes within boxes: every container is a box, the containers inside it sit side by side in it, and the items packed into it are listed inside with all their fields (quantity, unit, category, where it is stored, status, notes). Entries and boxes are tinted by status. Containers open and close, one at a time or all at once. The arrow keys move the selection and a status's key assigns it. Add items, set quantities and notes, move things between containers. |
-| **Library** | The master list of items, each with a category, the place it is stored when not in use, whether it is a container, and a container's compartments; and the categories and storage locations themselves. |
+| **A list** | The list as boxes within boxes: every container is a box, the containers inside it sit in columns in it, and the items packed into it are listed inside with all their fields (quantity, unit, category, where it is stored, status, notes). Entries and boxes are tinted by status. Containers open and close, one at a time or all at once. The arrow keys move the selection and a status's key assigns it. Add items, set quantities and notes, move things between containers. |
+| **Library** | The master list of items, each with a category, the places it is stored in when not in use (other items: a closet, a shelf, a bin), whether it is a container, and a container's compartments; and the categories themselves. |
 | **Settings** (gear) | The statuses: name, colour and shortcut key, ranked from the worst to the best. A reference of the keys a list answers to. |
 
 The specification this was built from is [spec.md](spec.md); what was decided
@@ -228,8 +228,19 @@ directory is readable by the service user only.
 ## Using it
 
 **The library** holds each thing you own once: its name (unique across the
-library), category, storage location, and whether it is a *container*,
+library), category, where it is stored, and whether it is a *container*,
 something other items can be packed inside.
+
+**Where things are stored** is other items: the places are containers in
+the library like any other ("Hall Closet", "Garage Shelf A"), and an item is
+stored in any number of them, or in none: a headlamp that lives in the desk
+drawer and has a spare in the camp bin is stored in both. A place can be
+stored in another (the shelf in the garage), but nothing in itself or in a
+circle. A list shows each entry's places on its line. A place cannot be
+deleted, nor stop being a container, while things are stored in it: store
+them somewhere else first. (Up to 0.3 the places were a table of their own,
+and every item had exactly one: see Database for the upgrade.) This is the
+library only: on a list an entry is still in one container.
 
 **A list** places items from the library: how many, in what unit if not a
 simple count, with what status, and inside which container. Containers nest
@@ -321,6 +332,16 @@ the list. With none the order is by name. Entries are sorted within their
 container and compartment, and the containers among them come first (they
 are drawn as boxes ahead of the items).
 
+**The boxes** of one container (and the top level of the list) are laid
+out in columns of one width, as many as fit, each box directly under the
+one above it in its column. They run in reading order: down the first
+column, then the next, so the first boxes are at the top left; the
+arrangement that makes the container shortest is chosen. A box that grows
+(an entry added, notes typed) stays in its column; the columns are worked
+out again when boxes come or go, the sort or filter changes, the window is
+resized, or every container is opened or closed. On a phone it is one
+column.
+
 **Showing less.** The ⋯ menu hides each entry's category and storage
 location, which makes an entry a single line (its notes take a second one
 only when there are some).
@@ -330,7 +351,8 @@ is on screen: the same boxes, with closed containers closed and the filter
 applied. Each status chip is replaced by an empty box to tick; the status
 colours are left out, and the controls with them. Paper is set small and
 close: an entry is one line (its notes, in full, on a line under it when it
-has some), boxes sit side by side where they fit, and a list of entries in
+has some), the boxes of a container run in columns (two across the page
+at the top level), in the same order as on screen, and a list of entries in
 a wide box runs in columns. A top-level container is kept whole on one page
 unless it is too big for one, and so is each container inside it.
 
@@ -381,11 +403,13 @@ the place to change it is named.
     it too or keep it (moving it up one level). Removing a plain entry is
     immediate, with an Undo.
 11. **Deleting is refused while something is in use**: an item that is on a
-    list, a category or storage location that has items, a status that
-    entries have. Deleting a list deletes its entries and leaves the library
-    alone.
-12. **Statuses live under Settings**; categories and storage locations sit
-    with the items on the Library page ("one page to manage this").
+    list or that other items are stored in, a category that has items, a
+    status that entries have. Deleting a list deletes its entries and leaves
+    the library alone. Deleting an item takes it out of the places it was
+    stored in.
+12. **Statuses live under Settings**; categories sit with the items on the
+    Library page ("one page to manage this"), and so do the places things
+    are stored in, which are items.
 13. **A system user, database role and schema named `packrat`**, peer
     authentication over the local socket, a unix socket for the portal: the
     same arrangement as Squirrel. (Up to 0.2: a database of its own and
@@ -404,7 +428,7 @@ the place to change it is named.
 16. **"Add item" always adds at the top level** (0.2.0); adding inside a
     container is the button on its heading.
 17. **In the Library, Enter saves a new row and opens the next**, which
-    starts with the last one's category and storage location; the tick
+    starts with the last one's category and places; the tick
     button saves just the one. The same goes for the other editable tables.
 
 18. **Statuses are ranked** (0.2.0) from the worst to the best, in a new
@@ -420,8 +444,14 @@ the place to change it is named.
     only ever set by hand.
 20. **A printed list has empty tick boxes**, whatever the entries' statuses:
     there is no status that means "done", and paper is for ticking off.
-21. **Boxes are as tall as their contents**; side by side, a short one leaves
-    its neighbour's extra height empty rather than stretching to match.
+21. **Boxes are as tall as their contents**, in columns of one width per
+    container (a masonry, 0.4.0): the next box in a column starts right
+    under the one above it. Boxes need about 400 pixels (200 on paper);
+    with fewer boxes than columns fit, the number of columns that makes the
+    container shortest is used, so one big container gets the full width.
+    The order is column by column, so it reads (and Tab goes) down the first
+    column before the second. The columns are kept while only a box's size
+    changes, so nothing jumps under the pointer.
 22. **Dragging is for a mouse.** On a touch screen the move menu does the
     same; entries are not reordered by dragging (there is no manual order).
 
@@ -436,6 +466,13 @@ the place to change it is named.
     people in; Packrat asks it who is there only to show the name in the
     title bar. Nothing in the database says who made or changed what, and
     there is no API for programs.
+26. **Storage locations are items** (0.4.0): containers, and an item can be
+    stored in any number of them, or in none (which an item made before
+    0.4.0 never was). Places made from the old storage locations are in a
+    category of their own, "Storage Locations"; move them to another
+    category as you like. A place's own places say where it is (a bin on a
+    shelf); the Library offers, for an item, only the containers it would
+    not make a circle with.
 
 Not done, deliberately: reordering compartments, selecting several entries at
 once, and any import or export.
@@ -446,9 +483,25 @@ PostgreSQL 15 or later (Debian 13 ships 17). The schema is
 [internal/db/migrations/0001_schema.sql](internal/db/migrations/0001_schema.sql),
 table for table as in spec.md; `0002_seed.sql` adds the three starting
 statuses; `0003_compartments.sql` adds compartments and `0004_status_rank.sql`
-the statuses' rank (both 0.2.0). Migrations are applied on start, each in its own transaction, and
+the statuses' rank (both 0.2.0); `0005_storage_items.sql` makes the storage
+locations items (0.4.0, below). Migrations are applied on start, each in its own transaction, and
 recorded in `Schema_Migrations`. A released migration is never edited: schema
 changes are new files.
+
+**Upgrading to 0.4.0** runs `0005_storage_items.sql` once, on the first
+start (after the usual dump of the schema, see Backup and restore). For
+every storage location: if an item has its name (in any mix of upper and
+lower case; the one written the same way first, then the oldest), that item
+becomes the place and is marked a container; otherwise a new container item
+of that name is made, in the category "Storage Locations" (made if there is
+none of that name). A location nothing was kept in becomes an item all the
+same. Then every item is stored in the item its location became (an item
+that became its own location is stored nowhere, and so are items that the
+names would put in a circle: an item "Bin" kept in "Garage" while an item
+"Garage" is kept in "Bin"), and
+`Items.Storage_Location_ID`, its index and `Storage_Locations` go. Lists,
+entries, statuses and the other items' names, categories and container flags
+do not change. The way back is the dump: 0.3 cannot read the new schema.
 
 Since 0.3.0 the tables are the schema `packrat` of Burrow's database
 (`burrow`) rather than a database of their own; the tables themselves did
@@ -483,10 +536,13 @@ Additions (marked `[+]`):
 | `Schema_Migrations` table | Records which migrations have been applied. |
 | `Statuses.Rank` (smallint, unique, deferrable) | 0.2.0: orders the statuses from the worst (1) to the best: the order they are shown and sorted in. |
 | `Compartments` (`ID`, `Item_ID` → `Items`, `Name`; unique per item) and `List_Contents.Compartment_ID` | 0.2.0: a container's compartments, and which one an entry is in (optional). `UN_List_Contents` is unchanged. A two-column foreign key (`Compartment_ID`, `Container_ID`) → `Compartments (ID, Item_ID)` makes sure the compartment is one of the entry's container, and a CHECK that a compartment needs a container. |
+| `Item_Storage` (`Item_ID`, `Container_ID`, `Is_Container`) in place of `Storage_Locations` and `Items.Storage_Location_ID` | 0.4.0: where each item is stored, many to many. `PK_Item_Storage (Item_ID, Container_ID)`; `FK_Item_Storage_Item_ID` → `Items` (`ON DELETE CASCADE`: an item's places go with it); `FK_Item_Storage_Container_ID` (`Container_ID`, `Is_Container`) → `Items (ID, Is_Container)` (through the new `UN_Items_Container`) with `CK_Item_Storage_Is_Container` (always true), so a place is a container and cannot stop being one, nor be deleted, while something is stored in it; `CK_Item_Storage_Container`: nothing is stored in itself; `IX_Item_Storage_Container_ID`. |
 
 The rules of assumption 2 span rows and tables, so they are enforced by the
 store rather than by constraints; anything that writes to `List_Contents`
-directly must keep them itself.
+directly must keep them itself. So is "no circles" among the places things
+are stored in (internal/store/storage.go, which locks `Item_Storage` while
+it checks).
 
 ## Development
 
@@ -559,7 +615,8 @@ main.go                    flags, embedded UI, the listener (a unix socket behin
 internal/db/               Packrat's migrations (migrations/*.sql), over Burrow's db package
                            (connection pool, migration runner, pre-migration backup)
 internal/store/            data access
-    ref.go                 categories, storage locations, statuses, items, compartments (one generic implementation)
+    ref.go                 categories, statuses, items, compartments (one generic implementation)
+    storage.go             where items are stored (items.stored_in): containers only, no circles
     lists.go               lists: create (empty or from other lists), rename, delete
     contents.go            a list's entries, and the rules that keep them a tree
     merge.go               combining lists into a new one: their union (pure functions)
@@ -580,7 +637,9 @@ static/                    the UI's own files (embedded); the shared front end i
     js/list/model.js       entries -> tree (by container and compartment), filtering
     js/list/sort.js        the multi-column sort and its menu
     js/compartments.js     the editor for a container's compartments
+    js/places.js           the "Stored in" picker (a multi-select of the containers)
     js/list/boxes.js       the view of a list: boxes within boxes, movement by position
+    js/list/masonry.js     the boxes of each container in columns of one width
     css/                   app.css (status chips), lists.css, list.css (the boxes; print), config.css
 e2e/                       Playwright tests; prefix-proxy.js stands in for the portal
 ```

@@ -1,8 +1,10 @@
 package store
 
 // Generic create/read/update/delete for the library and settings tables:
-// Item_Categories, Storage_Locations, Statuses, Items and Compartments (every
-// table except Lists and List_Contents, which have their own files).
+// Item_Categories, Statuses, Items and Compartments (every table except
+// Lists and List_Contents, which have their own files; Item_Storage, the
+// places an item is stored in, is read and written with the item:
+// storage.go).
 //
 // Each table is described once in RefTables below; the SQL is generated from
 // that description. Rows travel as JSON objects whose keys are the column
@@ -58,12 +60,25 @@ type InsertExpr struct {
 	Expr string // SQL
 }
 
+// SetField is a field that holds a set of other rows' IDs, kept in a table
+// of its own (a many-to-many link) rather than in a column of the row. It
+// goes out as a JSON array of numbers and comes in as one (null = empty);
+// absent on create, it is empty.
+type SetField struct {
+	Key  string // JSON key: "stored_in"
+	Expr string // SQL expression reading it as an int[] (over the table's columns)
+	// Write replaces the row's set with ids (no repeats), in the transaction
+	// that creates or changes the row; it checks them first.
+	Write func(ctx context.Context, tx pgx.Tx, id int64, ids []int64) error
+}
+
 // RefTable describes one reference table.
 type RefTable struct {
 	Key         string // JSON/URL name: "item_categories"
 	Table       string // SQL name: "Item_Categories"
 	What        string // singular noun for messages: "item category"
 	Cols        []Col  // every column except ID
+	Sets        []SetField
 	InsertExprs []InsertExpr
 	Extras      []Extra
 	OrderBy     string
@@ -80,11 +95,6 @@ var RefTables = []RefTable{
 		Cols: []Col{nameCol()},
 		Extras: []Extra{
 			{Key: "item_count", Expr: "(SELECT count(*) FROM Items i WHERE i.Item_Category_ID = Item_Categories.ID)::int"},
-		}},
-	{Key: "storage_locations", Table: "Storage_Locations", What: "storage location", OrderBy: "lower(Name)",
-		Cols: []Col{nameCol()},
-		Extras: []Extra{
-			{Key: "item_count", Expr: "(SELECT count(*) FROM Items i WHERE i.Storage_Location_ID = Storage_Locations.ID)::int"},
 		}},
 	// Statuses are listed in the order they were created in: the first is the
 	// status a newly added item starts with (see defaultStatusID). Their rank
@@ -106,12 +116,18 @@ var RefTables = []RefTable{
 		Cols: []Col{
 			{Name: "Item_Category_ID", Kind: KInt},
 			nameCol(),
-			{Name: "Storage_Location_ID", Kind: KInt},
 			{Name: "Is_Container", Kind: KBool, Default: false},
+		},
+		// The container items it is stored in when not in use (storage.go), by name.
+		Sets: []SetField{
+			{Key: "stored_in", Write: writeStorage, Expr: `ARRAY(SELECT s.Container_ID FROM Item_Storage s JOIN Items c ON c.ID = s.Container_ID
+				WHERE s.Item_ID = Items.ID ORDER BY lower(c.Name), c.ID)`},
 		},
 		Extras: []Extra{
 			// How many lists the item is on.
 			{Key: "list_count", Expr: "(SELECT count(DISTINCT lc.List_ID) FROM List_Contents lc WHERE lc.Item_ID = Items.ID)::int"},
+			// How many items are stored in it (a container that is a place).
+			{Key: "stored_count", Expr: "(SELECT count(*) FROM Item_Storage s WHERE s.Container_ID = Items.ID)::int"},
 		}},
 	// A container's compartments, in the order they were created (per item).
 	{Key: "compartments", Table: "Compartments", What: "compartment", OrderBy: "Item_ID",
@@ -148,7 +164,7 @@ func (t *RefTable) fitsID(id int64) bool {
 // Row is one reference row as it goes out in JSON.
 type Row = map[string]any
 
-// selectList is the table's output columns, in order: id, the columns, the extras.
+// selectList is the table's output columns, in order: id, the columns, the sets, the extras.
 func (t *RefTable) selectList() (exprs []string, keys []string) {
 	exprs, keys = []string{"ID"}, []string{"id"}
 	for _, c := range t.Cols {
@@ -163,6 +179,10 @@ func (t *RefTable) selectList() (exprs []string, keys []string) {
 		}
 		exprs = append(exprs, e)
 		keys = append(keys, c.key())
+	}
+	for _, x := range t.Sets {
+		exprs = append(exprs, x.Expr)
+		keys = append(keys, x.Key)
 	}
 	for _, x := range t.Extras {
 		exprs = append(exprs, x.Expr)
@@ -295,12 +315,50 @@ func parseCol(c Col, raw json.RawMessage) (a assignment, err error) {
 	return a, nil
 }
 
+// setWrite is a set field's new value: the IDs to store.
+type setWrite struct {
+	field *SetField
+	ids   []int64
+}
+
+// sets reads the set fields the caller sent (on create, every one: absent is
+// empty). An ID is a whole number; repeats are ignored.
+func (t *RefTable) sets(f Fields, insert bool) ([]setWrite, error) {
+	var out []setWrite
+	for i := range t.Sets {
+		x := &t.Sets[i]
+		raw, ok := f[x.Key]
+		if !ok && !insert {
+			continue
+		}
+		ids := []int64{}
+		if ok && !IsNull(raw) {
+			var vals []int64
+			if err := json.Unmarshal(raw, &vals); err != nil {
+				return nil, Invalid("%s must be a list of ids (whole numbers)", x.Key)
+			}
+			seen := map[int64]bool{}
+			for _, v := range vals {
+				if !seen[v] {
+					seen[v] = true
+					ids = append(ids, v)
+				}
+			}
+		}
+		out = append(out, setWrite{field: x, ids: ids})
+	}
+	return out, nil
+}
+
 // assignments turns the fields the caller sent into column assignments.
 // Unknown keys are an error; computed keys are ignored (so a client can send
-// back a row it was given).
+// back a row it was given). Set fields are read by sets.
 func (t *RefTable) assignments(f Fields, insert bool) ([]assignment, error) {
 	known := map[string]bool{"id": true}
 	for _, x := range t.Extras {
+		known[x.Key] = true
+	}
+	for _, x := range t.Sets {
 		known[x.Key] = true
 	}
 	var out []assignment
@@ -337,6 +395,10 @@ func (s *Store) CreateRef(ctx context.Context, t *RefTable, f Fields) (Row, erro
 	if err != nil {
 		return nil, err
 	}
+	sets, err := t.sets(f, true)
+	if err != nil {
+		return nil, err
+	}
 	cols, vals, args := make([]string, len(as)), make([]string, len(as)), make([]any, len(as))
 	for i, a := range as {
 		cols[i], vals[i], args[i] = a.col, fmt.Sprintf("$%d", i+1), a.arg
@@ -364,13 +426,43 @@ func (s *Store) CreateRef(ctx context.Context, t *RefTable, f Fields) (Row, erro
 		if err != nil {
 			return err
 		}
-		out, err = scanRows(rows, keys)
-		return err
+		if out, err = scanRows(rows, keys); err != nil || len(sets) == 0 {
+			return err
+		}
+		return t.writeSets(ctx, tx, out[0]["id"], sets, &out)
 	})
 	if err != nil {
 		return nil, TranslateErr(err, t.What)
 	}
 	return out[0], nil
+}
+
+// writeSets stores the set fields of the row with the given id and reads the
+// row again into *out (what RETURNING gave was read before they were stored).
+func (t *RefTable) writeSets(ctx context.Context, tx pgx.Tx, id any, sets []setWrite, out *[]Row) error {
+	var rowID int64
+	switch v := id.(type) {
+	case int16:
+		rowID = int64(v)
+	case int32:
+		rowID = int64(v)
+	case int64:
+		rowID = v
+	default:
+		return fmt.Errorf("writeSets: unexpected id %T", id)
+	}
+	for _, w := range sets {
+		if err := w.field.Write(ctx, tx, rowID, w.ids); err != nil {
+			return err
+		}
+	}
+	exprs, keys := t.selectList()
+	rows, err := tx.Query(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE ID = $1", strings.Join(exprs, ", "), t.Table), rowID)
+	if err != nil {
+		return err
+	}
+	*out, err = scanRows(rows, keys)
+	return err
 }
 
 // guardCompartmentItem checks that a new compartment is given to an item
@@ -430,6 +522,10 @@ func (s *Store) UpdateRef(ctx context.Context, t *RefTable, id int64, f Fields) 
 	if err != nil {
 		return nil, err
 	}
+	sets, err := t.sets(f, false)
+	if err != nil {
+		return nil, err
+	}
 	if !t.fitsID(id) {
 		return nil, ErrNotFound
 	}
@@ -463,8 +559,10 @@ func (s *Store) UpdateRef(ctx context.Context, t *RefTable, id int64, f Fields) 
 		if err != nil {
 			return err
 		}
-		out, err = scanRows(rows, keys)
-		return err
+		if out, err = scanRows(rows, keys); err != nil || len(out) == 0 || len(sets) == 0 {
+			return err
+		}
+		return t.writeSets(ctx, tx, id, sets, &out)
 	})
 	if err != nil {
 		return nil, TranslateErr(err, t.What)
@@ -510,6 +608,10 @@ func guardContainerFlag(ctx context.Context, tx pgx.Tx, id int64, as []assignmen
 		if err == nil {
 			return Conflict("this item holds other items on the list %q: empty it there before it stops being a container", list)
 		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Nor while things are stored in it (storage.go).
+			err = guardStoredIn(ctx, tx, id, "it can stop being a container")
+		}
 	} else {
 		err = tx.QueryRow(ctx, `
 			SELECT l.Name FROM List_Contents lc JOIN Lists l ON l.ID = lc.List_ID
@@ -524,16 +626,22 @@ func guardContainerFlag(ctx context.Context, tx pgx.Tx, id int64, as []assignmen
 	return err
 }
 
-// DeleteRef removes a row; a row something still refers to is a ConflictError.
-// (Two exceptions, both because the thing deleted is only part of something
-// else: an item's compartments go with it, and deleting a compartment leaves
-// what was in it in the container.)
+// DeleteRef removes a row; a row something still refers to is a ConflictError
+// (an item that other items are stored in included: storage.go). (Three
+// exceptions, because the thing deleted is only part of something else: an
+// item's compartments go with it, and so does the record of where it is
+// stored; deleting a compartment leaves what was in it in the container.)
 func (s *Store) DeleteRef(ctx context.Context, t *RefTable, id int64) error {
 	if !t.fitsID(id) {
 		return ErrNotFound
 	}
 	found := false
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		if t.Key == "items" {
+			if err := guardStoredIn(ctx, tx, id, "it can be deleted"); err != nil {
+				return err
+			}
+		}
 		if t.Key == "compartments" {
 			// What is in the compartment stays in the container, in no compartment.
 			if _, err := tx.Exec(ctx, `UPDATE List_Contents SET Compartment_ID = NULL WHERE Compartment_ID = $1`, id); err != nil {

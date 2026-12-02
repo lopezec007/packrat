@@ -13,63 +13,80 @@
 INSERT INTO Users (Name, Color, Is_Admin) VALUES ('Alex', '#4e79a7', true), ('Jordan', '#f28e2b', false);
 
 INSERT INTO Item_Categories (Name) VALUES
-    ('Bags'), ('Camp'), ('Clothing'), ('Documents'), ('Electronics'), ('Food & Kitchen'), ('Hygiene'), ('Vehicle');
+    ('Bags'), ('Camp'), ('Clothing'), ('Documents'), ('Electronics'), ('Food & Kitchen'), ('Hygiene'),
+    ('Storage Locations'), ('Vehicle');
 
-INSERT INTO Storage_Locations (Name) VALUES
-    ('Bathroom Cabinet'), ('Bedroom Dresser'), ('Bottom Desk Drawer'), ('Driveway'), ('Garage Shelf A'),
-    ('Garage Shelf B'), ('Hall Closet'), ('Kitchen Pantry'), ('Middle TV Cabinet');
-
-CREATE TEMP TABLE demo_items (name text, cat text, loc text, cont bool);
+-- The places things are kept are items too (containers), and each item is
+-- stored in any number of them (places: none, one, or several). A place can
+-- be kept in another (the shelves are in the garage), and so can a bag or a
+-- bin (the mess kit lives in the camp bin).
+CREATE TEMP TABLE demo_items (name text, cat text, places text[], cont bool);
 INSERT INTO demo_items VALUES
-    ('Car',                 'Vehicle',        'Driveway',           true),
-    ('Blue Backpack',       'Bags',           'Hall Closet',        true),
-    ('Daypack',             'Bags',           'Hall Closet',        true),
-    ('Suitcase, Large',     'Bags',           'Garage Shelf B',     true),
-    ('Camp Bin',            'Bags',           'Garage Shelf A',     true),
-    ('Cooler',              'Food & Kitchen', 'Garage Shelf A',     true),
-    ('Hygiene Kit',         'Hygiene',        'Bathroom Cabinet',   true),
-    ('First Aid Kit',       'Hygiene',        'Hall Closet',        false),
-    ('Tent, 3-Person',      'Camp',           'Garage Shelf A',     false),
-    ('Sleeping Bag',        'Camp',           'Garage Shelf A',     false),
-    ('Sleeping Pad',        'Camp',           'Garage Shelf A',     false),
-    ('Lantern, Gas',        'Camp',           'Garage Shelf A',     false),
-    ('Camp Stove',          'Camp',           'Garage Shelf A',     false),
-    ('Fuel Canister',       'Camp',           'Garage Shelf B',     false),
-    ('Headlamp',            'Camp',           'Bottom Desk Drawer', false),
-    ('Camp Chair',          'Camp',           'Garage Shelf B',     false),
-    ('Picnic Blanket',      'Camp',           'Hall Closet',        false),
-    ('Frisbee',             'Camp',           'Hall Closet',        false),
-    ('Water',               'Food & Kitchen', 'Kitchen Pantry',     false),
-    ('Water Bottle',        'Food & Kitchen', 'Kitchen Pantry',     false),
-    ('Snacks',              'Food & Kitchen', 'Kitchen Pantry',     false),
-    ('Coffee, Ground',      'Food & Kitchen', 'Kitchen Pantry',     false),
-    ('Mess Kit',            'Food & Kitchen', 'Garage Shelf A',     false),
-    ('Socks',               'Clothing',       'Bedroom Dresser',    false),
-    ('T-Shirt',             'Clothing',       'Bedroom Dresser',    false),
-    ('Trousers',            'Clothing',       'Bedroom Dresser',    false),
-    ('Rain Jacket',         'Clothing',       'Hall Closet',        false),
-    ('Down Jacket',         'Clothing',       'Hall Closet',        false),
-    ('Wool Hat',            'Clothing',       'Hall Closet',        false),
-    ('Gloves',              'Clothing',       'Hall Closet',        false),
-    ('Thermal Base Layer',  'Clothing',       'Bedroom Dresser',    false),
-    ('Sun Hat',             'Clothing',       'Hall Closet',        false),
-    ('Hand Warmers',        'Camp',           'Garage Shelf B',     false),
-    ('Toothbrush',          'Hygiene',        'Bathroom Cabinet',   false),
-    ('Toothpaste',          'Hygiene',        'Bathroom Cabinet',   false),
-    ('Comb',                'Hygiene',        'Bathroom Cabinet',   false),
-    ('Sunscreen',           'Hygiene',        'Bathroom Cabinet',   false),
-    ('Passport',            'Documents',      'Bottom Desk Drawer', false),
-    ('Train Tickets',       'Documents',      'Bottom Desk Drawer', false),
-    ('Phone Charger',       'Electronics',    'Middle TV Cabinet',  false),
-    ('Power Adapter, EU',   'Electronics',    'Middle TV Cabinet',  false),
-    ('Camera',              'Electronics',    'Middle TV Cabinet',  false),
-    ('Power Bank',          'Electronics',    'Middle TV Cabinet',  false);
+    ('Garage',              'Storage Locations', '{}',                                      true),
+    ('Garage Shelf A',      'Storage Locations', '{Garage}',                                true),
+    ('Garage Shelf B',      'Storage Locations', '{Garage}',                                true),
+    ('Bathroom Cabinet',    'Storage Locations', '{}',                                      true),
+    ('Bedroom Dresser',     'Storage Locations', '{}',                                      true),
+    ('Bottom Desk Drawer',  'Storage Locations', '{}',                                      true),
+    ('Driveway',            'Storage Locations', '{}',                                      true),
+    ('Hall Closet',         'Storage Locations', '{}',                                      true),
+    ('Kitchen Pantry',      'Storage Locations', '{}',                                      true),
+    ('Middle TV Cabinet',   'Storage Locations', '{}',                                      true),
+    ('Car',                 'Vehicle',        '{Driveway}',                                 true),
+    ('Blue Backpack',       'Bags',           '{Hall Closet}',                              true),
+    ('Daypack',             'Bags',           '{Hall Closet}',                              true),
+    ('Suitcase, Large',     'Bags',           '{Garage Shelf B}',                           true),
+    ('Camp Bin',            'Bags',           '{Garage Shelf A}',                           true),
+    ('Cooler',              'Food & Kitchen', '{Garage Shelf A}',                           true),
+    ('Hygiene Kit',         'Hygiene',        '{Bathroom Cabinet}',                         true),
+    ('First Aid Kit',       'Hygiene',        '{Hall Closet,Car}',                          false),
+    ('Tent, 3-Person',      'Camp',           '{Garage Shelf A}',                           false),
+    ('Sleeping Bag',        'Camp',           '{Garage Shelf A}',                           false),
+    ('Sleeping Pad',        'Camp',           '{Garage Shelf A}',                           false),
+    ('Lantern, Gas',        'Camp',           '{Camp Bin}',                                 false),
+    ('Camp Stove',          'Camp',           '{Camp Bin}',                                 false),
+    ('Fuel Canister',       'Camp',           '{Garage Shelf B}',                           false),
+    ('Headlamp',            'Camp',           '{Bottom Desk Drawer,Camp Bin}',              false),
+    ('Camp Chair',          'Camp',           '{Garage Shelf B}',                           false),
+    ('Picnic Blanket',      'Camp',           '{Hall Closet}',                              false),
+    ('Frisbee',             'Camp',           '{Hall Closet}',                              false),
+    ('Water',               'Food & Kitchen', '{Kitchen Pantry}',                           false),
+    ('Water Bottle',        'Food & Kitchen', '{Kitchen Pantry}',                           false),
+    ('Snacks',              'Food & Kitchen', '{Kitchen Pantry}',                           false),
+    ('Coffee, Ground',      'Food & Kitchen', '{Kitchen Pantry}',                           false),
+    ('Mess Kit',            'Food & Kitchen', '{Camp Bin}',                                 false),
+    ('Socks',               'Clothing',       '{Bedroom Dresser}',                          false),
+    ('T-Shirt',             'Clothing',       '{Bedroom Dresser}',                          false),
+    ('Trousers',            'Clothing',       '{Bedroom Dresser}',                          false),
+    ('Rain Jacket',         'Clothing',       '{Hall Closet}',                              false),
+    ('Down Jacket',         'Clothing',       '{Hall Closet}',                              false),
+    ('Wool Hat',            'Clothing',       '{Hall Closet}',                              false),
+    ('Gloves',              'Clothing',       '{Hall Closet}',                              false),
+    ('Thermal Base Layer',  'Clothing',       '{Bedroom Dresser}',                          false),
+    ('Sun Hat',             'Clothing',       '{Hall Closet}',                              false),
+    ('Hand Warmers',        'Camp',           '{Garage Shelf B}',                           false),
+    ('Toothbrush',          'Hygiene',        '{Bathroom Cabinet}',                         false),
+    ('Toothpaste',          'Hygiene',        '{Bathroom Cabinet}',                         false),
+    ('Comb',                'Hygiene',        '{Bathroom Cabinet}',                         false),
+    ('Sunscreen',           'Hygiene',        '{Bathroom Cabinet,Hygiene Kit}',             false),
+    ('Passport',            'Documents',      '{Bottom Desk Drawer}',                       false),
+    ('Train Tickets',       'Documents',      '{Bottom Desk Drawer}',                       false),
+    ('Phone Charger',       'Electronics',    '{Middle TV Cabinet,Car}',                    false),
+    ('Power Adapter, EU',   'Electronics',    '{Middle TV Cabinet}',                        false),
+    ('Camera',              'Electronics',    '{Middle TV Cabinet}',                        false),
+    ('Power Bank',          'Electronics',    '{Middle TV Cabinet}',                        false);
 
-INSERT INTO Items (Name, Item_Category_ID, Storage_Location_ID, Is_Container)
-SELECT d.name, c.ID, l.ID, d.cont
+INSERT INTO Items (Name, Item_Category_ID, Is_Container)
+SELECT d.name, c.ID, d.cont
 FROM demo_items d
-JOIN Item_Categories c ON c.Name = d.cat
-JOIN Storage_Locations l ON l.Name = d.loc;
+JOIN Item_Categories c ON c.Name = d.cat;
+
+INSERT INTO Item_Storage (Item_ID, Container_ID)
+SELECT i.ID, p.ID
+FROM demo_items d
+CROSS JOIN unnest(d.places) AS place (name)
+JOIN Items i ON i.Name = d.name
+JOIN Items p ON p.Name = place.name;
 
 -- Compartments of some of the containers (the two bags of the Paris list;
 -- the others have none, which is the usual case).
@@ -183,7 +200,10 @@ LEFT JOIN Compartments k ON k.Item_ID = c.ID AND k.Name = d.compartment;
 DO $$
 BEGIN
     IF (SELECT count(*) FROM Items) <> (SELECT count(*) FROM demo_items) THEN
-        RAISE EXCEPTION 'demo-data.sql: an item names a category or storage location that does not exist';
+        RAISE EXCEPTION 'demo-data.sql: an item names a category that does not exist';
+    END IF;
+    IF (SELECT count(*) FROM Item_Storage) <> (SELECT sum(cardinality(places)) FROM demo_items) THEN
+        RAISE EXCEPTION 'demo-data.sql: an item is stored in a place that is not an item';
     END IF;
     IF (SELECT count(*) FROM List_Contents) <> (SELECT count(*) FROM demo_contents) THEN
         RAISE EXCEPTION 'demo-data.sql: a list entry names a list, item or status that does not exist';

@@ -1,12 +1,23 @@
 // The Library and Settings pages (static/js/pages/library.js, settings.js,
-// refedit.js): the items, their categories and storage locations, and the
-// statuses with their colours and keys.
+// refedit.js, places.js): the items, their categories and where they are
+// stored (other items: containers), and the statuses with their colours and
+// keys.
 import { test, expect, uid, openList, row, saved, toast } from './helpers.js';
 
 const refRow = (page, name) => page.locator(`.ref-table .row[data-name="${name}"]`);
 const field = (rowLocator, col) => rowLocator.locator(`[data-col="${col}"]`).locator('input, select').first();
 const draft = (page) => page.locator('.ref-table .row.new');
 const refSaved = (page, method = 'PATCH') => page.waitForResponse((r) => r.url().includes('/api/ref/') && r.request().method() === method);
+/** A row's "Stored in" button (a multi-select of the containers). */
+const places = (rowLocator) => rowLocator.locator('[data-col="stored_in"] .places-btn');
+/** Open a "Stored in" list, tick or untick the places named, and close it (which is when a saved row saves). */
+async function pick(page, button, names) {
+  await button.click();
+  const panel = page.locator('.popover .multi-panel');
+  for (const name of names) await panel.locator('.multi-opt', { has: page.locator(`span:text-is("${name}")`) }).locator('input').click();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+}
 
 test('the library lists the items; sections are deep-linkable', async ({ page }) => {
   await page.goto('/#/library');
@@ -26,8 +37,15 @@ test('the library lists the items; sections are deep-linkable', async ({ page })
   await page.locator('.filter-box').fill('bathroom');
   await expect(refRow(page, 'Toothbrush')).toBeVisible();
   await expect(refRow(page, 'Blue Backpack')).toBeHidden();
+  // The places are items (containers), with what is stored in them counted; there is no table of their own.
+  await page.locator('.filter-box').fill('');
+  await expect(places(refRow(page, 'Socks'))).toHaveText('Bedroom Dresser');
+  await expect(places(refRow(page, 'Headlamp'))).toHaveText('Bottom Desk Drawer, Camp Bin');
+  await expect(places(refRow(page, 'Garage'))).toHaveText('Nowhere');
+  await expect(refRow(page, 'Garage').locator('[data-col="stored_count"]')).toHaveText('2 items');
+  await expect(page.locator('.settings-nav a')).toHaveCount(2);
   await page.goto('/#/library?section=storage-locations');
-  await expect(page.locator('.settings-body h2')).toHaveText('Storage Locations');
+  await expect(page.locator('.settings-body h2')).toHaveText('Items');
   await expect(refRow(page, 'Hall Closet')).toBeVisible();
   await page.locator('.settings-nav a', { hasText: 'Categories' }).click();
   await expect(refRow(page, 'Clothing').locator('[data-col="item_count"]')).toContainText('items');
@@ -44,32 +62,36 @@ test('an item is added, edited in place and deleted; names are unique', async ({
   await page.locator('.modal input[type="text"]').fill(category);
   await page.locator('.modal button.primary').click();
   await expect(field(draft(page), 'item_category_id').locator('option:checked')).toHaveText(category);
-  // Saving without a storage location is refused.
-  await draft(page).locator('button.save').click();
-  await expect(toast(page)).toContainText('Stored in is required');
-  await field(draft(page), 'storage_location_id').selectOption({ label: 'Hall Closet' });
+  await pick(page, places(draft(page)), ['Hall Closet']);
+  await expect(places(draft(page))).toHaveText('Hall Closet');
   let done = refSaved(page, 'POST');
   await field(draft(page), 'name').press('Enter');
   await done;
   const item = await pack.track('items', name);
   await pack.track('item_categories', category);
-  expect(item).toMatchObject({ name, is_container: false, list_count: 0 });
+  expect(item).toMatchObject({ name, is_container: false, list_count: 0, stored_in: [pack.itemId('Hall Closet')] });
   await expect(refRow(page, name)).toBeVisible();
 
   // Every field is a live control.
   done = refSaved(page);
   await field(refRow(page, name), 'is_container').check();
   await done;
+  // Two places, then the other one alone: each close of the list is one save.
   done = refSaved(page);
-  await field(refRow(page, name), 'storage_location_id').selectOption({ label: 'Garage Shelf A' });
+  await pick(page, places(refRow(page, name)), ['Garage Shelf A']);
   await done;
+  await expect(places(refRow(page, name))).toHaveText('Garage Shelf A, Hall Closet');
+  done = refSaved(page);
+  await pick(page, places(refRow(page, name)), ['Hall Closet']);
+  await done;
+  await expect(places(refRow(page, name))).toHaveText('Garage Shelf A');
   const renamed = `${name} II`;
   done = refSaved(page);
   await field(refRow(page, name), 'name').fill(renamed);
   await field(refRow(page, name), 'name').press('Enter');
   await done;
   const now = (await (await page.request.get('/api/ref/items')).json()).find((i) => i.id === item.id);
-  expect(now).toMatchObject({ name: renamed, is_container: true });
+  expect(now).toMatchObject({ name: renamed, is_container: true, stored_in: [pack.itemId('Garage Shelf A')] });
 
   // A name another item has is refused and put back.
   await field(refRow(page, renamed), 'name').fill('Comb');
@@ -154,7 +176,7 @@ test('Enter saves a new item and opens the next one, with the same category and 
   await page.locator('#btn-add').click();
   await field(draft(page), 'name').fill(a);
   await field(draft(page), 'item_category_id').selectOption({ label: 'Camp' });
-  await field(draft(page), 'storage_location_id').selectOption({ label: 'Garage Shelf B' });
+  await pick(page, places(draft(page)), ['Garage Shelf B']);
   let done = refSaved(page, 'POST');
   await field(draft(page), 'name').press('Enter');
   await done;
@@ -165,7 +187,7 @@ test('Enter saves a new item and opens the next one, with the same category and 
   await expect(field(draft(page), 'name')).toBeFocused();
   await expect(field(draft(page), 'name')).toHaveValue('');
   await expect(field(draft(page), 'item_category_id').locator('option:checked')).toHaveText('Camp');
-  await expect(field(draft(page), 'storage_location_id').locator('option:checked')).toHaveText('Garage Shelf B');
+  await expect(places(draft(page))).toHaveText('Garage Shelf B');
   await expect(field(draft(page), 'is_container')).not.toBeChecked();
   // So the next one is just its name and Enter.
   done = refSaved(page, 'POST');
@@ -179,13 +201,14 @@ test('Enter saves a new item and opens the next one, with the same category and 
   await page.keyboard.press('Escape');
   await expect(draft(page)).toHaveCount(0);
   const items = await (await page.request.get('/api/ref/items')).json();
-  const camp = pack.ref.item_categories.find((x) => x.name === 'Camp').id, shelf = pack.ref.storage_locations.find((x) => x.name === 'Garage Shelf B').id;
-  for (const name of [a, b]) expect(items.find((i) => i.name === name)).toMatchObject({ item_category_id: camp, storage_location_id: shelf });
+  const camp = pack.ref.item_categories.find((x) => x.name === 'Camp').id, shelf = pack.itemId('Garage Shelf B');
+  for (const name of [a, b]) expect(items.find((i) => i.name === name)).toMatchObject({ item_category_id: camp, stored_in: [shelf] });
   // The tick button saves just the one.
   await page.locator('#btn-add').click();
   await field(draft(page), 'name').fill(c);
   await field(draft(page), 'item_category_id').selectOption({ label: 'Camp' });
-  await field(draft(page), 'storage_location_id').selectOption({ label: 'Hall Closet' });
+  // (The places carried over from the last one are changed: Hall Closet instead of Garage Shelf B.)
+  await pick(page, places(draft(page)), ['Garage Shelf B', 'Hall Closet']);
   done = refSaved(page, 'POST');
   await draft(page).locator('button.save').click();
   await done;

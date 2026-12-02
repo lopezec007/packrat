@@ -107,7 +107,7 @@ test('a name that is not in the library creates the item on the way, with a new 
   await page.locator('.combo-opt.create').click();
   const dialog = page.locator('.modal.new-item');
   await expect(dialog.locator('#new-item-name')).toHaveValue(name);
-  // Create is refused until a category and a storage location are chosen.
+  // Create is refused until a category is chosen (where it is stored may stay empty).
   await dialog.locator('button.primary').click();
   await expect(toast(page)).toContainText('category');
   // A new category from the end of the list.
@@ -115,7 +115,11 @@ test('a name that is not in the library creates the item on the way, with a new 
   await page.locator('.modal').last().locator('input[type="text"]').fill(category);
   await page.locator('.modal').last().locator('button.primary').click();
   await expect(dialog.locator('select').first().locator('option:checked')).toHaveText(category);
-  await dialog.locator('select').nth(1).selectOption({ label: 'Hall Closet' });
+  await dialog.locator('.places-btn').click();
+  await page.locator('.popover .multi-opt', { has: page.locator('span:text-is("Hall Closet")') }).locator('input').click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.popover')).toHaveCount(0);
+  await expect(dialog.locator('.places-btn')).toHaveText('Hall Closet');
   await dialog.locator('button.primary').click();
   await expect(dialog).toHaveCount(0);
   const done = saved(page, 'POST');

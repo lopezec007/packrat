@@ -15,7 +15,7 @@ export const api = {
   version: () => req('GET', 'api/version'),
 
   // The library and settings tables; `table` is 'item_categories',
-  // 'storage_locations', 'statuses', 'items' or 'compartments'.
+  // 'statuses', 'items' or 'compartments'.
   ref: () => req('GET', 'api/ref'),
   createRef: (table, body) => req('POST', `api/ref/${table}`, body),
   updateRef: (table, id, body) => req('PATCH', `api/ref/${table}/${id}`, body),

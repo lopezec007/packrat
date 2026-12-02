@@ -1,5 +1,5 @@
 // Reference data shared by every page: the library (items, their categories,
-// storage locations and compartments) and the statuses, loaded once from GET
+// where they are stored and compartments) and the statuses, loaded once from GET
 // api/ref and kept current as pages create, change and delete rows. The cache
 // itself is Burrow's (../_ui/js/refdata.js); the lookups below are Packrat's.
 //
@@ -12,7 +12,7 @@
 import { api } from './api.js';
 import { makeRefData } from '../_ui/js/refdata.js';
 
-export const REF_TABLES = ['item_categories', 'storage_locations', 'statuses', 'items', 'compartments'];
+export const REF_TABLES = ['item_categories', 'statuses', 'items', 'compartments'];
 
 const data = makeRefData({
   tables: REF_TABLES,
@@ -51,6 +51,15 @@ export const nameOf = data.nameOf;
 
 /** Sorted copy of a table by name. */
 export const sortedRows = (table) => data.sorted(table);
+
+/**
+ * Where an item is stored when it is not in use: the names of the container
+ * items in its stored_in (the server lists them by name), [] for none.
+ */
+export const placesOf = (item) => (item?.stored_in || []).map((id) => nameOf('items', id)).filter(Boolean);
+
+/** The same as one line of text ("Garage Shelf A, Hall Closet"), '' for none. */
+export const placesText = (item) => placesOf(item).join(', ');
 
 /** A container's compartments, in the order they were made (by id). */
 export const compartmentsOf = (itemId) => ref.compartments.filter((c) => c.item_id === itemId).sort((a, b) => a.id - b.id);

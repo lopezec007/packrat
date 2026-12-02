@@ -1,0 +1,172 @@
+// The cards of a list (static/js/list/masonry.js, css/list.css): within one
+// parent (the top level, the inside of a container, a compartment) every card
+// is as wide as the others, in as many columns as fit; each card sits right
+// under the one above it; the columns run in reading order, the first column
+// first; and the columns stay put while a card grows.
+import { test, expect, openList, row, box, rowNames, saved } from './helpers.js';
+
+// Eight top-level containers of very different sizes (so that the columns have
+// something to balance), one with boxes and compartments of its own, and a few
+// loose items.
+const BIG = [
+  ['Car', null], ['Camp Bin', 'Car'], ['Tent, 3-Person', 'Camp Bin'], ['Sleeping Bag', 'Camp Bin'], ['Camp Stove', 'Camp Bin'],
+  ['Cooler', 'Car'], ['Water', 'Cooler'], ['Snacks', 'Cooler'], ['Camp Chair', 'Car'], ['Lantern, Gas', 'Car'],
+  ['Blue Backpack', null], ['Rain Jacket', 'Blue Backpack'], ['Socks', 'Blue Backpack'], ['T-Shirt', 'Blue Backpack'], ['Trousers', 'Blue Backpack'],
+  ['Daypack', null], ['Passport', 'Daypack', { compartment: 'Front Pocket' }], ['Camera', 'Daypack', { compartment: 'Main' }],
+  ['Power Bank', 'Daypack', { compartment: 'Main' }], ['Hygiene Kit', 'Daypack'], ['Toothbrush', 'Hygiene Kit'], ['Comb', 'Hygiene Kit'],
+  ['Suitcase, Large', null], ['Down Jacket', 'Suitcase, Large', { compartment: 'Main' }],
+  ['Hall Closet', null], ['Gloves', 'Hall Closet'], ['Wool Hat', 'Hall Closet'], ['Sun Hat', 'Hall Closet'], ['Frisbee', 'Hall Closet'], ['Picnic Blanket', 'Hall Closet'],
+  ['Kitchen Pantry', null], ['Coffee, Ground', 'Kitchen Pantry'],
+  ['Bedroom Dresser', null], ['Thermal Base Layer', 'Bedroom Dresser'],
+  ['Middle TV Cabinet', null], ['Phone Charger', 'Middle TV Cabinet'], ['Power Adapter, EU', 'Middle TV Cabinet'],
+  ['Headlamp', null], ['Water Bottle', null], ['Sunscreen', null],
+];
+
+/** Wait for a new width to be taken up (the columns are worked out again on the next frame). */
+const settled = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(null)))));
+
+/**
+ * Every parent on the page with its cards: [{parent, n, gap, min, width, cols: [[{key, x, y, w, h}]], dom: [key]}].
+ * dom is the order of the cards in the document; cols the cards column by column, top to bottom.
+ */
+const parents = async (page) => (await settled(page)) || page.locator('.pack .pk-boxes').evaluateAll((levels) => levels.map((level) => {
+  const cs = getComputedStyle(level);
+  const r = (e) => { const b = e.getBoundingClientRect(); return { key: e.dataset.key, x: b.x, y: b.y, w: b.width, h: b.height }; };
+  const cols = [...level.children].filter((c) => c.classList.contains('pk-col')).map((c) => [...c.children].map(r));
+  return {
+    parent: level.dataset.parent, gap: parseFloat(cs.columnGap), min: parseFloat(cs.getPropertyValue('--card-min')), width: level.clientWidth,
+    top: level.getBoundingClientRect().y, cols, dom: [...level.querySelectorAll(':scope > .pk-col > *')].map((e) => e.dataset.key),
+    stray: [...level.children].filter((c) => !c.classList.contains('pk-col')).length,
+  };
+}));
+
+/** What every parent must be, whatever the width. */
+function checkParents(all, width) {
+  for (const p of all) {
+    const what = `${p.parent} at ${width}px`;
+    const cards = p.cols.flat();
+    expect(p.stray, `${what}: every card is in a column`).toBe(0);
+    if (!cards.length) continue;
+    const fit = Math.max(1, Math.floor((p.width + p.gap) / (p.min + p.gap)));
+    // As many columns as fit (no more columns than cards, and none empty).
+    expect(p.cols.length, `${what}: columns`).toBeLessThanOrEqual(Math.min(fit, cards.length));
+    if (cards.length >= fit) expect(p.cols.length, `${what}: columns`).toBe(fit);
+    for (const col of p.cols) expect(col.length, `${what}: an empty column`).toBeGreaterThan(0);
+    // One width.
+    for (const c of cards) expect(Math.abs(c.w - cards[0].w), `${what}: ${c.key} is ${c.w} wide, ${cards[0].key} ${cards[0].w}`).toBeLessThan(1);
+    // Columns side by side, left to right; in each, a card right under the one above it.
+    p.cols.forEach((col, i) => {
+      if (i) expect(Math.abs(col[0].x - (p.cols[i - 1][0].x + cards[0].w + p.gap)), `${what}: column ${i + 1} is where it belongs`).toBeLessThan(1.5);
+      expect(Math.abs(col[0].y - p.top), `${what}: column ${i + 1} starts at the top`).toBeLessThan(1.5);
+      col.forEach((c, j) => {
+        expect(Math.abs(c.x - col[0].x), `${what}: ${c.key} is in line with its column`).toBeLessThan(1);
+        if (j) expect(Math.abs(c.y - (col[j - 1].y + col[j - 1].h + p.gap)), `${what}: ${c.key} is right under ${col[j - 1].key}`).toBeLessThan(1.5);
+      });
+    });
+    // Nothing overlaps.
+    for (const a of cards) for (const b of cards) {
+      if (a === b) continue;
+      const overlap = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 1 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 1;
+      expect(overlap, `${what}: ${a.key} and ${b.key} overlap`).toBe(false);
+    }
+    // The order: down the first column, then the next, which is the document's order.
+    expect(p.cols.flat().map((c) => c.key), `${what}: order`).toEqual(p.dom);
+  }
+}
+
+test('within each parent the cards are one width, in columns that fill from the top, in reading order', async ({ page, pack }) => {
+  const list = await pack.list('Masonry', BIG);
+  const id = (name) => `b${list.rows.find((r) => r.item === name && r.container === null).id}`;
+  // The top level: the containers by name, then what is in no container.
+  const tops = ['Bedroom Dresser', 'Blue Backpack', 'Car', 'Daypack', 'Hall Closet', 'Kitchen Pantry', 'Middle TV Cabinet', 'Suitcase, Large'];
+  for (const [width, columns] of [[1900, 4], [1500, 3], [1100, 2], [600, 1]]) {
+    await page.setViewportSize({ width, height: 900 });
+    await openList(page, list);
+    const all = await parents(page);
+    checkParents(all, width);
+    const top = all.find((p) => p.parent === 'top');
+    expect(top.cols.length, `top-level columns at ${width}px`).toBe(columns);
+    expect(top.dom).toEqual([...tops.map(id), 'loose']);
+    // Reading (and Tab) order is the document's: the first column's entries before the second's.
+    const names = await rowNames(page);
+    expect(names.indexOf('Bedroom Dresser')).toBe(0);
+    expect(names.indexOf('Thermal Base Layer')).toBeLessThan(names.indexOf('Blue Backpack'));
+    expect(names.indexOf('Suitcase, Large')).toBeLessThan(names.indexOf('Headlamp'));
+    // Nothing runs off the side; on a phone every parent is one column.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    if (width <= 760) for (const p of all) expect(p.cols.length, `${p.parent} on a phone`).toBeLessThanOrEqual(1);
+  }
+  // A parent inside a container: the car's boxes, and the daypack's compartments with its kit.
+  await page.setViewportSize({ width: 1900, height: 900 });
+  await openList(page, list);
+  const car = (await parents(page)).find((p) => p.cols.flat().some((c) => c.key === id('Car')));
+  expect(car).toBeTruthy();
+  const daypack = await box(page, 'Daypack').locator(':scope > .pk-body > .pk-boxes > .pk-col > *').evaluateAll((els) => els.map((e) => e.dataset.name || e.querySelector('.row.entry')?.dataset.name));
+  expect(daypack).toEqual(['Main', 'Front Pocket', 'Side Pocket', 'Hygiene Kit']); // the compartments (in the order they were made), then the boxes
+});
+
+test('the columns stay put while a card grows, and change when the cards do', async ({ page, pack }) => {
+  const list = await pack.list('Steady', BIG);
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await openList(page, list);
+  const columnsNow = async () => (await parents(page)).find((p) => p.parent === 'top').cols.map((col) => col.map((c) => c.key));
+  const before = await columnsNow();
+  // A card in the first column grows by a row being added to it (and the add-entry row it brings), and by notes.
+  const first = await box(page, 'Bedroom Dresser');
+  const h0 = (await first.boundingBox()).height;
+  await row(page, 'Bedroom Dresser').hover();
+  await row(page, 'Bedroom Dresser').locator('button.add-inside').click();
+  await page.keyboard.type('socks');
+  await page.locator('.combo-opt', { hasText: 'Socks' }).first().click();
+  const done = saved(page, 'POST');
+  await page.keyboard.press('Enter');
+  await done;
+  await expect(box(page, 'Bedroom Dresser').locator('.row.entry[data-name="Socks"]')).toBeVisible();
+  expect((await first.boundingBox()).height).toBeGreaterThan(h0 + 20);
+  expect(await columnsNow()).toEqual(before);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  expect(await columnsNow()).toEqual(before);
+  // A new card (a container added at the top level) is a change of the cards: they are laid out afresh, and still in order.
+  await page.request.post(`/api/lists/${list.id}/contents`, { data: { item_id: pack.itemId('Garage'), container_id: null } });
+  await page.reload();
+  await expect(row(page, 'Garage')).toBeVisible();
+  const after = (await columnsNow()).flat();
+  expect(after.length).toBe(before.flat().length + 1);
+  checkParents(await parents(page), 1500);
+});
+
+test('drag and drop works across columns, onto a card and out to the top level', async ({ page, pack }) => {
+  const list = await pack.list('Drag across', BIG);
+  // (Tall enough for the whole list: a drag that scrolls the page to its target can start from the wrong row.)
+  await page.setViewportSize({ width: 1500, height: 2000 });
+  await openList(page, list);
+  const top = (await parents(page)).find((p) => p.parent === 'top');
+  const columnOf = (key) => top.cols.findIndex((col) => col.some((c) => c.key === key));
+  const key = (name) => `b${list.rows.find((r) => r.item === name && r.container === null).id}`;
+  // The two cards are in different columns.
+  expect(columnOf(key('Bedroom Dresser'))).toBe(0);
+  expect(columnOf(key('Suitcase, Large'))).toBe(top.cols.length - 1);
+  // Over a card in another column, that card is outlined as the place the drop goes; dropped, the entry moves there.
+  await row(page, 'Thermal Base Layer').locator('.item-name').hover();
+  await page.mouse.down();
+  const to = await row(page, 'Suitcase, Large').locator('.item-name').boundingBox();
+  await page.mouse.move(to.x + 5, to.y + 5, { steps: 8 });
+  await expect(box(page, 'Suitcase, Large')).toHaveClass(/drop-target/);
+  let done = saved(page);
+  await page.mouse.up();
+  await done;
+  expect((await pack.fetch(list.id)).entry('Thermal Base Layer').container).toBe('Suitcase, Large');
+  await expect(box(page, 'Suitcase, Large').locator('.row.entry[data-name="Thermal Base Layer"]')).toBeVisible();
+  // A whole card (by its heading) into a card in another column, and back out to the top level.
+  done = saved(page);
+  await row(page, 'Kitchen Pantry').locator('.item-name').dragTo(row(page, 'Blue Backpack').locator('.item-name'));
+  await done;
+  expect((await pack.fetch(list.id)).entry('Kitchen Pantry').container).toBe('Blue Backpack');
+  await expect(box(page, 'Blue Backpack').locator('.row.entry[data-name="Coffee, Ground"]')).toBeVisible();
+  done = saved(page);
+  await row(page, 'Kitchen Pantry').locator('.item-name').dragTo(row(page, 'Headlamp').locator('.item-name'));
+  await done;
+  expect((await pack.fetch(list.id)).entry('Kitchen Pantry').container).toBeNull();
+  checkParents(await parents(page), 1500);
+});

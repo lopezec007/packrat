@@ -40,7 +40,7 @@ test('served under /packrat/, every request stays under it and nothing fails', a
     [listHash.slice(2), '.pack .row.entry'],
     ['library', '.ref-table .row[data-name="Blue Backpack"]'],
     ['library?section=item-categories', '.ref-table .row[data-name="Clothing"]'],
-    ['library?section=storage-locations', '.ref-table .row[data-name="Hall Closet"]'],
+    ['library?section=items', '.ref-table .row[data-name="Hall Closet"]'], // (a place to store things is an item)
     ['settings', '.ref-table .row[data-name="Packed"]'],
   ];
   for (const [route, ready] of PAGES) {

@@ -2,8 +2,8 @@
 // with the colour it is drawn in and the key that assigns it, ranked from the
 // worst to the best; and a reference of the keys a list answers to.
 //
-// (Categories and storage locations are on the Library page, beside the items
-// they describe.)
+// (Categories are on the Library page, beside the items they describe; so is
+// where each item is stored, which is other items.)
 
 import { ref, reloadRef, statuses, defaultStatus, orderStatuses } from '../state.js';
 import { el, toast, plural, sentence } from '../util.js';

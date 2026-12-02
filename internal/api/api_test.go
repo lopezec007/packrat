@@ -241,8 +241,6 @@ func TestBadIDs(t *testing.T) {
 		{"DELETE", "/api/contents/%s?contents=keep", nil},
 		{"PATCH", "/api/ref/item_categories/%s", jmap{"name": "Renamed"}},
 		{"DELETE", "/api/ref/item_categories/%s", nil},
-		{"PATCH", "/api/ref/storage_locations/%s", jmap{"name": "Renamed"}},
-		{"DELETE", "/api/ref/storage_locations/%s", nil},
 		{"PATCH", "/api/ref/statuses/%s", jmap{"name": "Renamed"}},
 		{"DELETE", "/api/ref/statuses/%s", nil},
 		{"PATCH", "/api/ref/items/%s", jmap{"name": "Renamed"}},
@@ -266,6 +264,8 @@ func TestBadIDs(t *testing.T) {
 	for _, r := range [][2]string{
 		{"GET", "/api/ref/nope"}, {"POST", "/api/ref/nope"}, {"PATCH", "/api/ref/nope/1"}, {"DELETE", "/api/ref/nope/1"},
 		{"GET", "/api/ref/lists"}, {"GET", "/api/ref/list_contents"}, {"GET", "/api/ref/Items"}, {"POST", "/api/ref/lists"},
+		// Gone in 0.4.0: storage locations are items.
+		{"GET", "/api/ref/storage_locations"}, {"POST", "/api/ref/storage_locations"}, {"DELETE", "/api/ref/storage_locations/1"},
 	} {
 		if status, _, raw := e.call(r[0], r[1], `{"name": "X"}`); status != http.StatusNotFound || raw != `{"error":"not found"}` {
 			t.Errorf("%s %s: got %d %s; want 404 not found", r[0], r[1], status, raw)
@@ -286,8 +286,7 @@ func TestMalformedBodies(t *testing.T) {
 	e := newEnv(t)
 	e.obj(http.StatusCreated, "POST", "/api/lists", jmap{"name": "Trip"})
 	e.obj(http.StatusCreated, "POST", "/api/ref/item_categories", jmap{"name": "Gear"})
-	e.obj(http.StatusCreated, "POST", "/api/ref/storage_locations", jmap{"name": "Garage"})
-	e.obj(http.StatusCreated, "POST", "/api/ref/items", jmap{"name": "socks", "item_category_id": 1, "storage_location_id": 1})
+	e.obj(http.StatusCreated, "POST", "/api/ref/items", jmap{"name": "socks", "item_category_id": 1})
 	e.obj(http.StatusCreated, "POST", "/api/lists/1/contents", jmap{"item_id": 1})
 
 	routes := [][2]string{
@@ -357,7 +356,8 @@ func TestMalformedBodies(t *testing.T) {
 		{"PATCH", "/api/lists/1", `{"is_template": "yes"}`, "is_template must be true or false"},
 		{"POST", "/api/lists/1/contents", `{"item_id": "1"}`, "item_id must be a whole number"},
 		{"PATCH", "/api/contents/1", `{"quantity": "2"}`, "quantity must be a whole number"},
-		{"POST", "/api/ref/items", `{"name": "comb", "item_category_id": "1", "storage_location_id": 1}`, "item_category_id must be a whole number"},
+		{"POST", "/api/ref/items", `{"name": "comb", "item_category_id": "1"}`, "item_category_id must be a whole number"},
+		{"POST", "/api/ref/items", `{"name": "comb", "item_category_id": 1, "stored_in": {"1": true}}`, "stored_in must be a list of ids"},
 	} {
 		e.fails(http.StatusBadRequest, c.method, c.path, c.body, c.mention)
 	}

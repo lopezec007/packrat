@@ -10,7 +10,8 @@
 //
 // The files:
 //
-//	ref.go       the library and settings tables (categories, storage locations, statuses, items, compartments)
+//	ref.go       the library and settings tables (categories, statuses, items, compartments)
+//	storage.go   where an item is stored: the container items it is kept in, and the rules for them
 //	lists.go     lists: create (empty or from other lists), rename, delete
 //	contents.go  what is on a list: add, move, edit and remove rows, keeping the tree sound
 //	merge.go     how several lists are combined into a new one: their union (pure functions)
@@ -80,14 +81,13 @@ const (
 var constraintMessages = map[string]string{
 	"un_lists":                        "there is already a list with that name",
 	"un_item_categories":              "there is already an item category with that name",
-	"un_storage_locations":            "there is already a storage location with that name",
 	"un_items":                        "there is already an item with that name (item names are unique across all categories)",
 	"un_statuses":                     "there is already a status with that name",
 	"un_statuses_shortcut":            "another status already uses that shortcut key",
 	"un_statuses_rank":                "the statuses were being reordered by someone else just now: try again",
 	"un_list_contents":                "that item is already in that place on the list",
 	"fk_items_item_category_id":       "this item category still has items in the library: move them to another category first",
-	"fk_items_storage_location_id":    "this storage location still has items in the library: move them to another location first",
+	"fk_item_storage_container_id":    "other items are stored in this item: store them somewhere else first",
 	"fk_list_contents_item_id":        "this item is on a list: take it off every list before deleting it",
 	"fk_list_contents_container_id":   "this item holds other items on a list: take it off every list before deleting it",
 	"fk_list_contents_status_id":      "this status is in use on a list: give those entries another status first",

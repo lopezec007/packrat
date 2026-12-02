@@ -13,14 +13,14 @@ import (
 )
 
 // fx is a store with a small library to pack: four containers and four
-// things that are not, all in one category and one storage location. Three
+// things that are not, all in one category and stored nowhere. Three
 // of the containers have compartments: the bag a lid and a pocket, the car a
 // boot, the kit a mesh.
 type fx struct {
 	t  *testing.T
 	st *store.Store
 
-	category, location       int64
+	category                 int64
 	car, bag, kit, crate     int64 // containers
 	socks, comb, lamp, towel int64 // not containers
 	lid, pocket, boot, mesh  int64 // compartments: of the bag, the bag, the car, the kit
@@ -40,10 +40,9 @@ func newFx(t *testing.T) *fx {
 	f := &fx{t: t, st: st, itemID: map[string]int64{}, itemName: map[int64]string{},
 		compartmentID: map[string]int64{}, compartmentName: map[int64]string{}}
 	f.category = rowID(mustCreate(t, st, "item_categories", `{"name": "Gear"}`))
-	f.location = rowID(mustCreate(t, st, "storage_locations", `{"name": "Garage"}`))
 	item := func(name string, container bool) int64 {
 		id := rowID(mustCreate(t, st, "items", mustJSON(t, map[string]any{
-			"name": name, "item_category_id": f.category, "storage_location_id": f.location, "is_container": container,
+			"name": name, "item_category_id": f.category, "is_container": container,
 		})))
 		f.itemID[name], f.itemName[id] = id, name
 		return id
