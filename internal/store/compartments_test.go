@@ -45,7 +45,7 @@ func TestCompartmentCRUD(t *testing.T) {
 	compartments := store.RefTableByKey("compartments")
 
 	row := mustCreate(t, fx.st, "compartments", mustJSON(t, map[string]any{"item_id": fx.crate, "name": "  Top Tray "}))
-	want := store.Row{"id": int32(5), "item_id": int32(fx.crate), "name": "Top Tray", "use_count": int32(0)}
+	want := store.Row{"id": int32(5), "item_id": int32(fx.crate), "name": "Top Tray", "use_count": int32(0), "stored_count": int32(0)}
 	if !reflect.DeepEqual(row, want) {
 		t.Fatalf("created %v, want %v", row, want)
 	}

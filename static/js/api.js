@@ -22,6 +22,8 @@ export const api = {
   deleteRef: (table, id) => req('DELETE', `api/ref/${table}/${id}`),
   /** Rank the statuses: ids lists every status, from the worst to the best. Returns the statuses. */
   orderStatuses: (ids) => req('POST', 'api/statuses/order', { ids }),
+  /** The icons a category can carry that match q (every word): {icons: [{name, path}], total, version}. */
+  icons: (q, limit = 120) => req('GET', `api/icons?q=${encodeURIComponent(q)}&limit=${limit}`),
 
   // Lists
   lists: () => req('GET', 'api/lists'),

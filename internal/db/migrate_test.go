@@ -322,3 +322,66 @@ func strings1(t *testing.T, pool *pgxpool.Pool, sql string) []string {
 	}
 	return out
 }
+
+// 0006_places_and_icons.sql on a database that has been in use: every row
+// is as it was (what is stored where, the categories, the lists), with the
+// new columns empty; and the new rules hold from then on.
+func TestPlacesMigrationLeavesTheRowsAsTheyAre(t *testing.T) {
+	const before = 5 // 0006 is the next
+	ctx := context.Background()
+	migs := migrationFiles(t)
+	if len(migs) <= before || migs[before] != "0006_places_and_icons.sql" {
+		t.Fatalf("migration %d should be 0006_places_and_icons.sql: %v", before+1, migs)
+	}
+	pool := scratchSchema(t)
+	migrateTo(t, pool, before)
+	for _, sql := range []string{
+		`INSERT INTO Item_Categories (Name) VALUES ('Gear'), ('Clothing')`,
+		`INSERT INTO Items (Item_Category_ID, Name, Is_Container) VALUES (1, 'Suitcase', true), (1, 'Closet', true), (2, 'Socks', false), (2, 'Hat', false)`,
+		`INSERT INTO Compartments (Item_ID, Name) VALUES (1, 'Mesh Pocket'), (1, 'Main')`,
+		`INSERT INTO Item_Storage (Item_ID, Container_ID) VALUES (3, 1), (3, 2), (4, 2), (1, 2)`,
+		`INSERT INTO Lists (Name, Is_Template) VALUES ('Trip', false)`,
+		`INSERT INTO List_Contents (List_ID, Container_ID, Item_ID, Quantity, Status_ID, Compartment_ID) VALUES (1, NULL, 1, 1, 1, NULL), (1, 1, 3, 2, 2, 1)`,
+	} {
+		if _, err := pool.Exec(ctx, sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	snapshot := func() []string {
+		return append(append(
+			strings1(t, pool, `SELECT 'stored ' || Item_ID || ' in ' || Container_ID FROM Item_Storage ORDER BY Item_ID, Container_ID`),
+			strings1(t, pool, `SELECT 'category ' || ID || ' ' || Name FROM Item_Categories ORDER BY ID`)...),
+			strings1(t, pool, `SELECT 'entry ' || ID || ' ' || coalesce(Container_ID::text, '-') || ' ' || Item_ID || ' ' || coalesce(Compartment_ID::text, '-') FROM List_Contents ORDER BY ID`)...)
+	}
+	was := snapshot()
+	if applied, err := db.Migrate(ctx, pool); err != nil || !reflect.DeepEqual(applied, migs[before:]) {
+		t.Fatalf("Migrate applied %v, %v; want %v", applied, err, migs[before:])
+	}
+	if got := snapshot(); !reflect.DeepEqual(got, was) {
+		t.Errorf("the rows changed:\n got  %q\n want %q", got, was)
+	}
+	if got := strings1(t, pool, `SELECT count(*) FILTER (WHERE Compartment_ID IS NOT NULL) || ' ' || (SELECT count(*) FROM Item_Categories WHERE Icon IS NOT NULL OR Color IS NOT NULL) FROM Item_Storage`); !reflect.DeepEqual(got, []string{"0 0"}) {
+		t.Errorf("the new columns are not empty: %q", got)
+	}
+	// From here on: in a compartment of the container, not of another; an icon and a colour of the right form.
+	exec := func(sql string) error { _, err := pool.Exec(ctx, sql); return err }
+	if err := exec(`UPDATE Item_Storage SET Compartment_ID = 1 WHERE Item_ID = 3 AND Container_ID = 1`); err != nil {
+		t.Errorf("a compartment of the container: %v", err)
+	}
+	wantPgError(t, "a compartment of another container", exec(`UPDATE Item_Storage SET Compartment_ID = 1 WHERE Item_ID = 4 AND Container_ID = 2`), foreignKeyViolation, "fk_item_storage_compartment_id")
+	wantPgError(t, "an icon of another form", exec(`UPDATE Item_Categories SET Icon = 'T-Shirt' WHERE ID = 1`), checkViolation, "ck_item_categories_icon")
+	wantPgError(t, "a colour of another form", exec(`UPDATE Item_Categories SET Color = '#fff' WHERE ID = 1`), checkViolation, "ck_item_categories_color")
+	if err := exec(`UPDATE Item_Categories SET Icon = 'tshirt-crew', Color = '1e88e5' WHERE ID = 2`); err != nil {
+		t.Errorf("an icon and a colour: %v", err)
+	}
+	// The compartment deleted: the item stays stored in the suitcase.
+	if err := exec(`DELETE FROM Compartments WHERE ID = 1`); err == nil {
+		t.Error("a compartment with a list entry in it was deleted (FK_List_Contents_Compartment_ID should refuse)")
+	}
+	if err := exec(`UPDATE List_Contents SET Compartment_ID = NULL; DELETE FROM Compartments WHERE ID = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings1(t, pool, `SELECT Item_ID || ' in ' || Container_ID || ' ' || coalesce(Compartment_ID::text, '-') FROM Item_Storage WHERE Item_ID = 3 ORDER BY Container_ID`); !reflect.DeepEqual(got, []string{"3 in 1 -", "3 in 2 -"}) {
+		t.Errorf("after the compartment went: %q", got)
+	}
+}

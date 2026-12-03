@@ -39,9 +39,9 @@ func TestCompartmentsAPI(t *testing.T) {
 	// Listed container by container, in the order they were made; the same
 	// rows under "compartments" in the combined listing.
 	want := []any{
-		jmap{"id": a.boot, "item_id": a.car, "name": "boot", "use_count": 0.0},
-		jmap{"id": a.lid, "item_id": a.bag, "name": "lid", "use_count": 0.0},
-		jmap{"id": a.pocket, "item_id": a.bag, "name": "pocket", "use_count": 0.0},
+		jmap{"id": a.boot, "item_id": a.car, "name": "boot", "use_count": 0.0, "stored_count": 0.0},
+		jmap{"id": a.lid, "item_id": a.bag, "name": "lid", "use_count": 0.0, "stored_count": 0.0},
+		jmap{"id": a.pocket, "item_id": a.bag, "name": "pocket", "use_count": 0.0, "stored_count": 0.0},
 	}
 	if got := a.arr(http.StatusOK, "GET", "/api/ref/compartments", nil); !reflect.DeepEqual(got, want) {
 		t.Fatalf("GET /api/ref/compartments:\n got  %v\n want %v", got, want)
@@ -52,7 +52,7 @@ func TestCompartmentsAPI(t *testing.T) {
 	}
 
 	row := a.obj(http.StatusCreated, "POST", "/api/ref/compartments", jmap{"item_id": a.kit, "name": "  Mesh "})
-	mesh := jmap{"id": 4.0, "item_id": a.kit, "name": "Mesh", "use_count": 0.0}
+	mesh := jmap{"id": 4.0, "item_id": a.kit, "name": "Mesh", "use_count": 0.0, "stored_count": 0.0}
 	if !reflect.DeepEqual(row, mesh) {
 		t.Fatalf("POST: %v, want %v", row, mesh)
 	}

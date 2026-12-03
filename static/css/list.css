@@ -26,11 +26,14 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
 
 /* ---------- boxes within boxes ----------
    The cards of one parent (the boxes and compartments inside a container, or
-   the top level) are a masonry: columns of one width, as many as fit cards
-   of --card-min, each card directly under the one before it in its column
-   (the script puts them into the columns, .pk-col: js/list/masonry.js). Until
-   it has, they are one column. A box is a size container, so its rows can lay
-   themselves out by the width they get. */
+   the top level) are a masonry: as many tracks as fit cards of --card-min,
+   each card directly under the one before it in its column, and a card much
+   taller than the others alone in a column several tracks wide, with what is
+   in it in as many columns (the script puts the cards into the columns,
+   .pk-col, sets how wide each is, and shares rows out into .pk-list-col:
+   js/list/masonry.js). Until it has, they are one column. A box is a size
+   container, and so is a column of rows, so that rows lay themselves out by
+   the width they get. */
 /* (The padding clears the strip that fills the gap under the title bar,
    main::before, which lies a few pixels over the top of the page's content.) */
 .pack {
@@ -86,8 +89,13 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
 .pk-comp-empty { color: var(--fg-muted); font-size: 12px; font-style: italic; }
 .pk-comp-head .add-to-compartment { margin-left: auto; width: 22px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .pk-comp:not(:hover):not(:focus-within) .add-to-compartment { opacity: 0.45; }
-/* The items packed straight into a container. */
+/* The items packed straight into a container: in a card that spans several tracks, in as many columns of rows. */
 .pk-list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); overflow: hidden; }
+@media screen {
+  .pk-list.multi { display: grid; grid-template-columns: repeat(var(--list-cols, 1), minmax(0, 1fr)); }
+  .pk-list-col { container-type: inline-size; min-width: 0; display: flex; flex-direction: column; }
+  .pk-list-col + .pk-list-col { border-left: 1px solid var(--border); }
+}
 .pack > .empty { border: 1px dashed var(--border); border-radius: var(--radius); }
 .list-empty p { margin: 0 0 10px; }
 .list-empty p:last-child { margin: 0; max-width: 520px; margin-inline: auto; }
@@ -119,6 +127,8 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
 .pack .meta > .location:not(:empty)::before { content: "·"; margin: 0 6px; }
 .pack .row.entry > .ed { padding-left: 2px; padding-right: 2px; }
 .pack .item-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; padding-left: 2px; }
+.pack .name > .cat-icon { width: 16px; height: 16px; margin-left: 1px; }
+.pk-box > .row.entry.container > .name > .cat-icon { width: 17px; height: 17px; }
 .pack .qty-input { flex: 0 0 38px; width: 38px; }
 .pack .unit-input { flex: 1 1 auto; min-width: 0; }
 .pack .notes-input { font-size: 12.5px; }
@@ -328,7 +338,7 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
 
   /* Boxes: closer together, in columns half as wide, thin neutral frames, heading bands in greys by level. */
   .pk-boxes { display: block; columns: var(--paper-card, 250px) auto; column-gap: 3px; }
-  .pk-col { display: contents; }
+  .pk-col, .pk-list-col { display: contents; }
   .pk-boxes > *, .pk-col > * { margin-bottom: 3px; }
   .pk-box { --c: #8b949e !important; background: #fff; box-shadow: none !important; border-width: 1px; border-radius: 3px; }
   .pk-box[data-level="0"] { border-width: 1.5px; border-color: #5c6470; border-radius: 4px; }
@@ -365,6 +375,7 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
   .pack .row.entry > .notes { grid-area: notes; display: none; }
   .pack .row.entry.has-notes > .notes { display: block; padding: 0 0 0 8px; font-size: 8.5px; font-style: italic; }
   .pack .item-name { display: inline; padding: 0; overflow: visible; white-space: normal; }
+  .pack .name > .cat-icon, .pk-box > .row.entry.container > .name > .cat-icon { display: inline-block; width: 1.1em; height: 1.1em; margin: 0 2px 0 0; vertical-align: -0.2em; }
   .pack .row.container .item-name { font-size: 9.5px; font-weight: 700; }
   .pk-box[data-level="0"] > .row.entry.container .item-name { font-size: 11px; }
   .pk-box[data-level="1"] > .row.entry.container .item-name { font-size: 10px; }

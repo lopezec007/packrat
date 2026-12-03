@@ -23,3 +23,19 @@ button.status-chip { cursor: pointer; }
 button.status-chip:hover { background: color-mix(in srgb, var(--c) 86%, var(--fg)); }
 /* The key that assigns a status, on its chip. */
 .status-chip .key-cap { border-color: rgba(0, 0, 0, 0.3); background: rgba(255, 255, 255, 0.85); color: #1c1f24; }
+
+/* ---------- a category's icon (state.js categoryIcon) ----------
+   Before an item's name, in the category's colour: kept dark enough to read
+   on the light theme's pages and tinted rows, light enough on the dark
+   theme's (the colour's lightness is held within bounds, its hue and chroma
+   kept). Without a colour it is drawn in the colour of the text, a little
+   lighter. On paper it is plain dark grey, as the statuses' colours go too. */
+.cat-icon { display: inline-flex; flex: none; width: 1.15em; height: 1.15em; color: color-mix(in srgb, currentColor 72%, transparent); }
+.cat-icon svg { width: 100%; height: 100%; fill: currentColor; }
+.cat-icon.tinted { color: var(--cat); color: oklch(from var(--cat) clamp(0.38, l, 0.58) clamp(0, c, 0.2) h); }
+@media (prefers-color-scheme: dark) {
+  .cat-icon.tinted { color: oklch(from var(--cat) clamp(0.72, l, 0.86) clamp(0, c, 0.16) h); }
+}
+@media print {
+  .cat-icon, .cat-icon.tinted { color: #3a3f46 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

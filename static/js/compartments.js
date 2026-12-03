@@ -6,7 +6,7 @@
 // container's compartments. Deleting a compartment leaves what was in it in
 // the container, in no compartment.
 
-import { saveRef, removeRef, compartmentsOf } from './state.js';
+import { ref, saveRef, removeRef, reloadRef, compartmentsOf, placesIn } from './state.js';
 import { el, toast, sentence, plural } from './util.js';
 import { icon } from './icons.js';
 import { modal } from './widgets.js';
@@ -66,9 +66,17 @@ export function compartmentsDialog(item) {
     }
 
     async function remove(c) {
-      if (c.use_count && !confirm(`Delete the compartment "${c.name}"?\n\n${plural(c.use_count, 'entry', 'entries')} on lists ${c.use_count === 1 ? 'is' : 'are'} in it; ${c.use_count === 1 ? 'it stays' : 'they stay'} in ${item.name}, in no compartment.`)) return;
+      // (What is stored there is counted from the library as it is here: stored_count is only as fresh as the last reload.)
+      const stored = ref.items.filter((x) => placesIn(x).some((p) => p.compartment_id === c.id)).length;
+      const says = [
+        c.use_count ? `${plural(c.use_count, 'entry', 'entries')} on lists ${c.use_count === 1 ? 'is' : 'are'} in it; ${c.use_count === 1 ? 'it stays' : 'they stay'} in ${item.name}, in no compartment.` : '',
+        stored ? `${plural(stored, 'item')} ${stored === 1 ? 'is' : 'are'} stored in it; ${stored === 1 ? 'it stays' : 'they stay'} stored in ${item.name}.` : '',
+      ].filter(Boolean);
+      if (says.length && !confirm(`Delete the compartment "${c.name}"?\n\n${says.join('\n')}`)) return;
       try {
         await removeRef('compartments', c.id);
+        // The items that were stored in it are stored in the container now.
+        if (stored) await reloadRef();
       } catch (e) {
         toast(sentence(e.message));
         return;

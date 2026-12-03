@@ -16,13 +16,14 @@
 //   v.el, v.render(), v.showSelection(reveal), v.updateRow(id), v.key(event), v.focusDraft(), v.destroy()
 //
 // The cards of one parent (the boxes and compartments inside a container,
-// or the top level) all have one width, in as many columns as fit, each
-// card directly under the one before it in its column; the first column
-// holds the first cards in reading order, the next column the next ones
+// or the top level) are in columns, each card directly under the one before
+// it in its column; a card much taller than the others gets a column several
+// tracks wide to itself, with what is in it in that many columns of its own
 // (list/masonry.js says how they are chosen and when they stay put).
 //
-// A row lays its fields out in one line when its box is wide enough and in
-// two when it is not (css/list.css).
+// A row lays its fields out in one line when its box (or its column of rows)
+// is wide enough and in two when it is not (css/list.css). Before an item's
+// name stands its category's icon, if the category has one.
 // st.showMeta turns the category and storage location (the places an item is stored in) off.
 //
 // Quantity, unit and notes are live controls that save when they change.
@@ -41,9 +42,10 @@
 //
 // Printing (css/list.css, @media print): the same boxes, set small and close,
 // with an empty tick box in place of each status chip (.print-check) and the
-// text boxes' values as plain text that can wrap (.print-text).
+// text boxes' values as plain text that can wrap (.print-text), the boxes in
+// reading order (put back on beforeprint, list/masonry.js "Paper").
 
-import { ref, nameOf, statuses, defaultStatus, statusColor, compartmentsOf, placesText } from '../state.js';
+import { ref, nameOf, statuses, defaultStatus, statusColor, compartmentsOf, placesText, categoryIcon } from '../state.js';
 import { el, toast, plural, byText, fold, contrastText } from '../util.js';
 import { icon } from '../icons.js';
 import { combo } from '../widgets.js';
@@ -128,6 +130,7 @@ export function boxesView(st, act) {
     const nameCell = el('div', { class: 'name' },
       caret,
       container ? el('span', { class: 'box-mark', title: 'A container: other items can be packed inside it' }, icon('box', { size: 14 })) : null,
+      categoryIcon(n.item?.item_category_id),
       el('span', { class: 'item-name', title: n.name }, n.name),
       n.children.length ? insideChips(n) : null);
 
@@ -592,13 +595,15 @@ export function boxesView(st, act) {
 
   // A window made wider or narrower changes how many cards fit side by side: the columns are worked out
   // again (on the next frame, after the browser has settled on the new width; the focus stays where it was).
+  // Not for paper, which has its own layout (css/list.css): the page is as it was when printing is over.
   let laidOutAt = 0;
   let frame = 0;
+  const printing = window.matchMedia('print');
   const resized = new ResizeObserver(() => {
-    if (frame || !root.isConnected || root.clientWidth === laidOutAt) return;
+    if (frame || !root.isConnected || root.clientWidth === laidOutAt || printing.matches) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      if (!root.isConnected || root.clientWidth === laidOutAt) return;
+      if (!root.isConnected || root.clientWidth === laidOutAt || printing.matches) return;
       const focused = root.contains(document.activeElement) ? document.activeElement : null;
       laidOutAt = root.clientWidth;
       cards.layout(root, { rebalance: true });
@@ -606,6 +611,19 @@ export function boxesView(st, act) {
     });
   });
   resized.observe(root);
+  // Paper takes the cards in reading order (list/masonry.js, "Paper"); the screen's columns come back after.
+  const toPaper = () => cards.paper(root);
+  const fromPaper = () => { if (root.isConnected) cards.layout(root); };
+  window.addEventListener('beforeprint', toPaper);
+  window.addEventListener('afterprint', fromPaper);
 
-  return { el: root, render, showSelection, updateRow, key, focusDraft, destroy() { resized.disconnect(); cancelAnimationFrame(frame); } };
+  return {
+    el: root, render, showSelection, updateRow, key, focusDraft,
+    destroy() {
+      resized.disconnect();
+      cancelAnimationFrame(frame);
+      window.removeEventListener('beforeprint', toPaper);
+      window.removeEventListener('afterprint', fromPaper);
+    },
+  };
 }

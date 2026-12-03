@@ -229,14 +229,19 @@ directory is readable by the service user only.
 
 **The library** holds each thing you own once: its name (unique across the
 library), category, where it is stored, and whether it is a *container*,
-something other items can be packed inside.
+something other items can be packed inside. A category can carry an icon
+(from Material Design Icons, built in: Library › Categories, with a search)
+and a colour; the icon is shown before the names of its items, in the
+library and on lists.
 
 **Where things are stored** is other items: the places are containers in
 the library like any other ("Hall Closet", "Garage Shelf A"), and an item is
 stored in any number of them, or in none: a headlamp that lives in the desk
 drawer and has a spare in the camp bin is stored in both. A place can be
 stored in another (the shelf in the garage), but nothing in itself or in a
-circle. A list shows each entry's places on its line. A place cannot be
+circle. A place can also be one compartment of a container ("Suitcase ›
+Mesh Pocket"; one compartment per container). A list shows each entry's
+places on its line. A place cannot be
 deleted, nor stop being a container, while things are stored in it: store
 them somewhere else first. (Up to 0.3 the places were a table of their own,
 and every item had exactly one: see Database for the upgrade.) This is the
@@ -444,14 +449,27 @@ the place to change it is named.
     only ever set by hand.
 20. **A printed list has empty tick boxes**, whatever the entries' statuses:
     there is no status that means "done", and paper is for ticking off.
-21. **Boxes are as tall as their contents**, in columns of one width per
-    container (a masonry, 0.4.0): the next box in a column starts right
-    under the one above it. Boxes need about 400 pixels (200 on paper);
-    with fewer boxes than columns fit, the number of columns that makes the
-    container shortest is used, so one big container gets the full width.
-    The order is column by column, so it reads (and Tab goes) down the first
-    column before the second. The columns are kept while only a box's size
-    changes, so nothing jumps under the pointer.
+21. **Boxes are as tall as their contents**, in columns (a masonry, 0.4.0):
+    the next box in a column starts right under the one above it. Boxes
+    need about 400 pixels (a track; 250 on paper). Since 0.5.0 a box much
+    taller than the others beside it can have a column several tracks wide
+    to itself, with what is in it in that many columns (its boxes and
+    compartments, and its items flowing down one column of rows into the
+    next, two rows to a column at least), while the others stack in the
+    remaining tracks: a suitcase with one long compartment and four short
+    ones has, five tracks wide, the short ones stacked in one track and the
+    long one across four. Such a box is taken out of the reading order (the
+    stacked boxes keep it), and the columns stand in the order of their first
+    boxes; the page reads, and Tab goes, column by column, top to bottom. The
+    arrangement is the one whose tallest column is within a little of the
+    shortest possible and leaves the least room empty. It is kept while only
+    a box's size changes (a row added, a status ticked, typing), so nothing
+    jumps under the pointer, and worked out again when the boxes or the
+    width change. A phone has one column. On paper the boxes run in CSS
+    columns in reading order (put back just before printing, so the paper is
+    the same from any screen and a wide box leaves no hole), and a list of
+    items in columns as wide as fit (the screen's columns of rows give way);
+    the screen's arrangement comes back after printing.
 22. **Dragging is for a mouse.** On a touch screen the move menu does the
     same; entries are not reordered by dragging (there is no manual order).
 
@@ -473,6 +491,22 @@ the place to change it is named.
     category as you like. A place's own places say where it is (a bin on a
     shelf); the Library offers, for an item, only the containers it would
     not make a circle with.
+27. **An item is stored in a container once, in one of its compartments at
+    most** (0.5.0): socks in the suitcase's mesh pocket, not in its mesh
+    pocket and its main compartment too (as on a list, an entry is in one
+    compartment). Deleting a compartment leaves what was stored in it stored
+    in the container; renaming one is simply shown. The Library's "Stored
+    in" list has no "All" (storing an item everywhere at once is never
+    meant), but keeps "None".
+28. **Category icons are Material Design Icons** (Pictogrammers' set, which
+    takes in Google's Material Design icons), version 7.4.47, Apache License
+    2.0, built into the binary (internal/icons: its 7,188 icons that are not
+    deprecated, 774 kB gzipped; the licence is internal/icons/LICENSE).
+    Nothing is fetched from anywhere: the picker searches the set on the
+    server (`GET /api/icons`) and a category's row carries its icon's
+    drawing. The colour is kept legible: drawn darker on a light page and
+    lighter on a dark one (its hue kept), and plain dark grey on paper. A
+    category with a colour and no icon gets a dot; with neither, nothing.
 
 Not done, deliberately: reordering compartments, selecting several entries at
 once, and any import or export.
@@ -484,7 +518,9 @@ PostgreSQL 15 or later (Debian 13 ships 17). The schema is
 table for table as in spec.md; `0002_seed.sql` adds the three starting
 statuses; `0003_compartments.sql` adds compartments and `0004_status_rank.sql`
 the statuses' rank (both 0.2.0); `0005_storage_items.sql` makes the storage
-locations items (0.4.0, below). Migrations are applied on start, each in its own transaction, and
+locations items (0.4.0, below); `0006_places_and_icons.sql` lets an item be
+stored in a compartment and a category carry an icon and a colour (0.5.0,
+below). Migrations are applied on start, each in its own transaction, and
 recorded in `Schema_Migrations`. A released migration is never edited: schema
 changes are new files.
 
@@ -502,6 +538,12 @@ names would put in a circle: an item "Bin" kept in "Garage" while an item
 `Items.Storage_Location_ID`, its index and `Storage_Locations` go. Lists,
 entries, statuses and the other items' names, categories and container flags
 do not change. The way back is the dump: 0.3 cannot read the new schema.
+
+**Upgrading to 0.5.0** runs `0006_places_and_icons.sql`: it adds
+`Item_Storage.Compartment_ID` (empty: every item stays stored in the whole
+of each container it was in) and `Item_Categories.Icon` and `.Color` (empty:
+no category has an icon until one is chosen). No row is changed. The way
+back is the dump, as for every upgrade.
 
 Since 0.3.0 the tables are the schema `packrat` of Burrow's database
 (`burrow`) rather than a database of their own; the tables themselves did
@@ -536,6 +578,8 @@ Additions (marked `[+]`):
 | `Schema_Migrations` table | Records which migrations have been applied. |
 | `Statuses.Rank` (smallint, unique, deferrable) | 0.2.0: orders the statuses from the worst (1) to the best: the order they are shown and sorted in. |
 | `Compartments` (`ID`, `Item_ID` → `Items`, `Name`; unique per item) and `List_Contents.Compartment_ID` | 0.2.0: a container's compartments, and which one an entry is in (optional). `UN_List_Contents` is unchanged. A two-column foreign key (`Compartment_ID`, `Container_ID`) → `Compartments (ID, Item_ID)` makes sure the compartment is one of the entry's container, and a CHECK that a compartment needs a container. |
+| `Item_Storage.Compartment_ID` | 0.5.0: the compartment of the container an item is stored in, or null for the container as a whole. `FK_Item_Storage_Compartment_ID` (`Compartment_ID`, `Container_ID`) → `Compartments (ID, Item_ID)`, `ON DELETE SET NULL (Compartment_ID)`: the compartment is one of that container's, and deleting it leaves the item stored in the container; `IX_Item_Storage_Compartment_ID`. The primary key is unchanged, so an item is in a container once, in one compartment at most. |
+| `Item_Categories.Icon` (varchar(64)) and `.Color` (char(6)), both nullable | 0.5.0: a category's icon (a Material Design Icons name; `CK_Item_Categories_Icon` holds it to the form, the service to the set built in) and its colour (`CK_Item_Categories_Color`: six lower-case hex digits, as for statuses). |
 | `Item_Storage` (`Item_ID`, `Container_ID`, `Is_Container`) in place of `Storage_Locations` and `Items.Storage_Location_ID` | 0.4.0: where each item is stored, many to many. `PK_Item_Storage (Item_ID, Container_ID)`; `FK_Item_Storage_Item_ID` → `Items` (`ON DELETE CASCADE`: an item's places go with it); `FK_Item_Storage_Container_ID` (`Container_ID`, `Is_Container`) → `Items (ID, Is_Container)` (through the new `UN_Items_Container`) with `CK_Item_Storage_Is_Container` (always true), so a place is a container and cannot stop being one, nor be deleted, while something is stored in it; `CK_Item_Storage_Container`: nothing is stored in itself; `IX_Item_Storage_Container_ID`. |
 
 The rules of assumption 2 span rows and tables, so they are enforced by the
@@ -616,11 +660,12 @@ internal/db/               Packrat's migrations (migrations/*.sql), over Burrow'
                            (connection pool, migration runner, pre-migration backup)
 internal/store/            data access
     ref.go                 categories, statuses, items, compartments (one generic implementation)
-    storage.go             where items are stored (items.stored_in): containers only, no circles
+    storage.go             where items are stored (items.stored_in, items.places): containers and their compartments, no circles
     lists.go               lists: create (empty or from other lists), rename, delete
     contents.go            a list's entries, and the rules that keep them a tree
     merge.go               combining lists into a new one: their union (pure functions)
 internal/api/              JSON handlers over the store; who is asking comes from the portal (api.go, me.go)
+internal/icons/            the category icons: Material Design Icons 7.4.47 (mdi.txt.gz, from scripts/mdi-import.py; LICENSE)
 internal/testdb/           a throwaway pair of schemas per test
 cmd/devtool/               reset / load demo data into a scratch database
 deploy/                    install.sh, uninstall.sh, the systemd unit, the env example, the portal's registry
@@ -637,9 +682,10 @@ static/                    the UI's own files (embedded); the shared front end i
     js/list/model.js       entries -> tree (by container and compartment), filtering
     js/list/sort.js        the multi-column sort and its menu
     js/compartments.js     the editor for a container's compartments
-    js/places.js           the "Stored in" picker (a multi-select of the containers)
+    js/places.js           the "Stored in" picker (the containers, each with its compartments)
+    js/caticons.js         the picker of a category's icon (a searchable grid)
     js/list/boxes.js       the view of a list: boxes within boxes, movement by position
-    js/list/masonry.js     the boxes of each container in columns of one width
+    js/list/masonry.js     the boxes of each container in columns, a much taller one across several
     css/                   app.css (status chips), lists.css, list.css (the boxes; print), config.css
 e2e/                       Playwright tests; prefix-proxy.js stands in for the portal
 ```

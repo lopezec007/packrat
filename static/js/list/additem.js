@@ -57,7 +57,7 @@ export function newItemDialog(name = '') {
     const nameIn = el('input', { type: 'text', id: 'new-item-name', value: name, maxlength: 127, autocomplete: 'off' });
     const category = refSelect('item_categories', 'category', 'Category', ref.by.item_categories.has(lastCategory) ? lastCategory : null);
     const places = placesPicker({ label: 'Stored in' });
-    places.set(lastPlaces.filter((id) => ref.by.items.get(id)?.is_container));
+    places.set(lastPlaces.filter((p) => ref.by.items.get(p.container_id)?.is_container && (p.compartment_id == null || ref.by.compartments.has(p.compartment_id))));
     const container = el('input', { type: 'checkbox', id: 'new-item-container' });
 
     let busy = false;
@@ -71,7 +71,7 @@ export function newItemDialog(name = '') {
       busy = true;
       try {
         created = await saveRef('items', null, {
-          name: text, item_category_id: category.value, stored_in: places.value, is_container: container.checked,
+          name: text, item_category_id: category.value, places: places.value, is_container: container.checked,
         });
       } catch (e) {
         toast(sentence(e.message));

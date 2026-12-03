@@ -21,6 +21,8 @@ import (
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
+
+	"packrat/internal/icons"
 )
 
 // Kind is how a column is validated on the way in and rendered on the way out.
@@ -32,6 +34,7 @@ const (
 	KBool                 // bool
 	KColor                // char(6) hex in the database; "#rrggbb" in JSON (the "#" and upper case are accepted on the way in)
 	KShortcut             // char(1): one visible character, stored in lower case
+	KIcon                 // varchar: the name of an icon of the set built in (package icons), e.g. "tshirt-crew"
 )
 
 // Col describes one column.
@@ -44,14 +47,19 @@ type Col struct {
 	Default any
 	// Fixed columns are set when the row is created and cannot change after.
 	Fixed bool
+	// Null columns may be empty: null (or "") clears them, and on create an
+	// absent one is left empty.
+	Null bool
 }
 
 func (c Col) key() string { return strings.ToLower(c.Name) }
 
-// Extra is a read-only computed value added to each row.
+// Extra is a read-only computed value added to each row: by SQL (Expr), or
+// in Go from the row as read (Go).
 type Extra struct {
 	Key  string // JSON key
 	Expr string // SQL expression over the table's columns
+	Go   func(Row) any
 }
 
 // InsertExpr is a column the store fills in itself when a row is created.
@@ -63,13 +71,20 @@ type InsertExpr struct {
 // SetField is a field that holds a set of other rows' IDs, kept in a table
 // of its own (a many-to-many link) rather than in a column of the row. It
 // goes out as a JSON array of numbers and comes in as one (null = empty);
-// absent on create, it is empty.
+// absent on create, it is empty. (Or as Parse reads it: a set of something
+// more than IDs.)
 type SetField struct {
 	Key  string // JSON key: "stored_in"
-	Expr string // SQL expression reading it as an int[] (over the table's columns)
-	// Write replaces the row's set with ids (no repeats), in the transaction
-	// that creates or changes the row; it checks them first.
-	Write func(ctx context.Context, tx pgx.Tx, id int64, ids []int64) error
+	Expr string // SQL expression reading it (over the table's columns): an int[], or what Parse reads
+	// Parse reads what the caller sent (not null); nil: a list of IDs, as []int64 without repeats.
+	Parse func(raw json.RawMessage, key string) (any, error)
+	// Over names another set field that this one says more about: when
+	// both are sent this one is stored and the other ignored; when this one
+	// is not sent, it is left to the other (on create too).
+	Over string
+	// Write replaces the row's set with v (what Parse read), in the
+	// transaction that creates or changes the row; it checks it first.
+	Write func(ctx context.Context, tx pgx.Tx, id int64, v any) error
 }
 
 // RefTable describes one reference table.
@@ -91,10 +106,25 @@ func nameCol() Col { return Col{Name: "Name", Kind: KString, MaxLen: 127} }
 // RefTables lists the reference tables in dependency order (a table comes
 // after the tables it references).
 var RefTables = []RefTable{
+	// A category's icon and its colour are shown beside the names of its
+	// items; icon_path is the icon's drawing (from the set built in), so
+	// that a client need not fetch it.
 	{Key: "item_categories", Table: "Item_Categories", What: "item category", OrderBy: "lower(Name)",
-		Cols: []Col{nameCol()},
+		Cols: []Col{
+			nameCol(),
+			{Name: "Icon", Kind: KIcon, MaxLen: 64, Null: true},
+			{Name: "Color", Kind: KColor, Null: true},
+		},
 		Extras: []Extra{
 			{Key: "item_count", Expr: "(SELECT count(*) FROM Items i WHERE i.Item_Category_ID = Item_Categories.ID)::int"},
+			{Key: "icon_path", Go: func(r Row) any {
+				if name, ok := r["icon"].(string); ok {
+					if p := icons.Path(name); p != "" {
+						return p
+					}
+				}
+				return nil
+			}},
 		}},
 	// Statuses are listed in the order they were created in: the first is the
 	// status a newly added item starts with (see defaultStatusID). Their rank
@@ -118,10 +148,14 @@ var RefTables = []RefTable{
 			nameCol(),
 			{Name: "Is_Container", Kind: KBool, Default: false},
 		},
-		// The container items it is stored in when not in use (storage.go), by name.
+		// The container items it is stored in when not in use (storage.go), by
+		// name; and the same with the compartment of each it is in, if any.
 		Sets: []SetField{
 			{Key: "stored_in", Write: writeStorage, Expr: `ARRAY(SELECT s.Container_ID FROM Item_Storage s JOIN Items c ON c.ID = s.Container_ID
 				WHERE s.Item_ID = Items.ID ORDER BY lower(c.Name), c.ID)`},
+			{Key: "places", Over: "stored_in", Parse: parsePlaces, Write: writePlaces, Expr: `COALESCE((
+				SELECT json_agg(json_build_object('container_id', s.Container_ID, 'compartment_id', s.Compartment_ID) ORDER BY lower(c.Name), c.ID)
+				FROM Item_Storage s JOIN Items c ON c.ID = s.Container_ID WHERE s.Item_ID = Items.ID), '[]'::json)`},
 		},
 		Extras: []Extra{
 			// How many lists the item is on.
@@ -138,6 +172,8 @@ var RefTables = []RefTable{
 		Extras: []Extra{
 			// How many list entries are in the compartment.
 			{Key: "use_count", Expr: "(SELECT count(*) FROM List_Contents lc WHERE lc.Compartment_ID = Compartments.ID)::int"},
+			// How many items are stored in it (storage.go).
+			{Key: "stored_count", Expr: "(SELECT count(*) FROM Item_Storage s WHERE s.Compartment_ID = Compartments.ID)::int"},
 		}},
 }
 
@@ -172,7 +208,7 @@ func (t *RefTable) selectList() (exprs []string, keys []string) {
 		switch c.Kind {
 		case KColor:
 			e = "'#' || " + c.Name + "::text"
-		case KString, KShortcut:
+		case KString, KShortcut, KIcon:
 			e = c.Name + "::text" // char(n) comes back without its padding
 		default:
 			e = c.Name
@@ -185,10 +221,28 @@ func (t *RefTable) selectList() (exprs []string, keys []string) {
 		keys = append(keys, x.Key)
 	}
 	for _, x := range t.Extras {
-		exprs = append(exprs, x.Expr)
-		keys = append(keys, x.Key)
+		if x.Go == nil {
+			exprs = append(exprs, x.Expr)
+			keys = append(keys, x.Key)
+		}
 	}
 	return exprs, keys
+}
+
+// scan reads rows of the table (as selectList reads them), adding the extras worked out in Go.
+func (t *RefTable) scan(rows pgx.Rows, keys []string) ([]Row, error) {
+	out, err := scanRows(rows, keys)
+	if err != nil {
+		return nil, err
+	}
+	for _, x := range t.Extras {
+		if x.Go != nil {
+			for _, r := range out {
+				r[x.Key] = x.Go(r)
+			}
+		}
+	}
+	return out, nil
 }
 
 func scanRows(rows pgx.Rows, keys []string) ([]Row, error) {
@@ -215,7 +269,7 @@ func (s *Store) ListRef(ctx context.Context, t *RefTable) ([]Row, error) {
 	if err != nil {
 		return nil, err
 	}
-	return scanRows(rows, keys)
+	return t.scan(rows, keys)
 }
 
 // ListAllRef returns every reference table, keyed by RefTable.Key.
@@ -263,22 +317,32 @@ func parseCol(c Col, raw json.RawMessage) (a assignment, err error) {
 	key := c.key()
 	a.col = c.Name
 	if IsNull(raw) {
+		if c.Null {
+			return a, nil
+		}
 		return a, Invalid("%s is required", key)
 	}
 	switch c.Kind {
-	case KString, KColor, KShortcut:
+	case KString, KColor, KShortcut, KIcon:
 		var v string
 		if err := json.Unmarshal(raw, &v); err != nil {
 			return a, Invalid("%s must be text", key)
 		}
 		v = strings.TrimSpace(v)
 		if v == "" {
+			if c.Null {
+				return a, nil
+			}
 			return a, Invalid("%s is required", key)
 		}
 		switch c.Kind {
 		case KColor:
 			if v, err = ParseColor(v, key); err != nil {
 				return a, err
+			}
+		case KIcon:
+			if !icons.NameRe.MatchString(v) || len(v) > c.MaxLen || !icons.Has(v) {
+				return a, Invalid("%s: there is no icon %q (the names are Material Design Icons', such as \"tshirt-crew\")", key, v)
 			}
 		case KShortcut:
 			if v, err = ParseShortcut(v, key); err != nil {
@@ -315,20 +379,37 @@ func parseCol(c Col, raw json.RawMessage) (a assignment, err error) {
 	return a, nil
 }
 
-// setWrite is a set field's new value: the IDs to store.
+// setWrite is a set field's new value: the IDs to store (or what Parse read).
 type setWrite struct {
 	field *SetField
-	ids   []int64
+	v     any
 }
 
 // sets reads the set fields the caller sent (on create, every one: absent is
 // empty). An ID is a whole number; repeats are ignored.
 func (t *RefTable) sets(f Fields, insert bool) ([]setWrite, error) {
 	var out []setWrite
+	over := map[string]bool{} // fields left alone for one that says more
+	for _, x := range t.Sets {
+		if _, ok := f[x.Key]; ok && x.Over != "" {
+			over[x.Over] = true
+		}
+	}
 	for i := range t.Sets {
 		x := &t.Sets[i]
 		raw, ok := f[x.Key]
-		if !ok && !insert {
+		if over[x.Key] || (!ok && (!insert || x.Over != "")) {
+			continue
+		}
+		if x.Parse != nil {
+			var v any = nil
+			if ok && !IsNull(raw) {
+				var err error
+				if v, err = x.Parse(raw, x.Key); err != nil {
+					return nil, err
+				}
+			}
+			out = append(out, setWrite{field: x, v: v})
 			continue
 		}
 		ids := []int64{}
@@ -345,7 +426,7 @@ func (t *RefTable) sets(f Fields, insert bool) ([]setWrite, error) {
 				}
 			}
 		}
-		out = append(out, setWrite{field: x, ids: ids})
+		out = append(out, setWrite{field: x, v: ids})
 	}
 	return out, nil
 }
@@ -367,7 +448,7 @@ func (t *RefTable) assignments(f Fields, insert bool) ([]assignment, error) {
 		known[key] = true
 		raw, ok := f[key]
 		if !ok {
-			if insert {
+			if insert && !c.Null {
 				if c.Default == nil {
 					return nil, Invalid("%s is required", key)
 				}
@@ -426,7 +507,7 @@ func (s *Store) CreateRef(ctx context.Context, t *RefTable, f Fields) (Row, erro
 		if err != nil {
 			return err
 		}
-		if out, err = scanRows(rows, keys); err != nil || len(sets) == 0 {
+		if out, err = t.scan(rows, keys); err != nil || len(sets) == 0 {
 			return err
 		}
 		return t.writeSets(ctx, tx, out[0]["id"], sets, &out)
@@ -452,7 +533,7 @@ func (t *RefTable) writeSets(ctx context.Context, tx pgx.Tx, id any, sets []setW
 		return fmt.Errorf("writeSets: unexpected id %T", id)
 	}
 	for _, w := range sets {
-		if err := w.field.Write(ctx, tx, rowID, w.ids); err != nil {
+		if err := w.field.Write(ctx, tx, rowID, w.v); err != nil {
 			return err
 		}
 	}
@@ -461,7 +542,7 @@ func (t *RefTable) writeSets(ctx context.Context, tx pgx.Tx, id any, sets []setW
 	if err != nil {
 		return err
 	}
-	*out, err = scanRows(rows, keys)
+	*out, err = t.scan(rows, keys)
 	return err
 }
 
@@ -559,7 +640,7 @@ func (s *Store) UpdateRef(ctx context.Context, t *RefTable, id int64, f Fields) 
 		if err != nil {
 			return err
 		}
-		if out, err = scanRows(rows, keys); err != nil || len(out) == 0 || len(sets) == 0 {
+		if out, err = t.scan(rows, keys); err != nil || len(out) == 0 || len(sets) == 0 {
 			return err
 		}
 		return t.writeSets(ctx, tx, id, sets, &out)

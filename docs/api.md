@@ -49,7 +49,7 @@ per user.
 
 ## Version
 
-`GET /api/version` → `{"version": "0.4.0", "date": "2026-12-02", "build": "dev"}`
+`GET /api/version` → `{"version": "0.5.0", "date": "2026-12-02", "build": "dev"}`
 
 Answered to anyone, logged in or not (the portal asks, to show what is
 running).
@@ -69,10 +69,10 @@ Four tables share one set of routes; `{table}` is one of:
 
 | `{table}` | Fields | Computed (read-only) | Order |
 |---|---|---|---|
-| `item_categories` | `name` | `item_count`: items in the category | by name |
+| `item_categories` | `name`, `icon` (default `null`), `color` (default `null`) | `item_count`: items in the category; `icon_path`: the icon's drawing | by name |
 | `statuses` | `name`, `color`, `shortcut` | `rank`: its place from the worst (1) to the best; `use_count`: list entries with the status | by id |
-| `items` | `name`, `item_category_id`, `is_container` (default `false`), `stored_in` (default `[]`) | `list_count`: lists the item is on; `stored_count`: items stored in this one | by name |
-| `compartments` | `item_id` (set on create, fixed after), `name` | `use_count`: list entries in the compartment | by item, then id |
+| `items` | `name`, `item_category_id`, `is_container` (default `false`), `stored_in` (default `[]`), `places` (default `[]`) | `list_count`: lists the item is on; `stored_count`: items stored in this one | by name |
+| `compartments` | `item_id` (set on create, fixed after), `name` | `use_count`: list entries in the compartment; `stored_count`: items stored in it | by item, then id |
 
 | Route | |
 |---|---|
@@ -87,7 +87,16 @@ Rules:
 - `name`: required, at most 127 characters, unique within its table (item
   names are unique across all categories).
 - `color`: a hex colour. `"#2E8540"` and `"2e8540"` are both accepted; it is
-  stored as six lower-case digits and always returned as `"#2e8540"`.
+  stored as six lower-case digits and always returned as `"#2e8540"`. A
+  category's `color` may be `null` (or `""`, which is the same): no colour.
+- `icon` (categories): the name of an icon of Material Design Icons 7.4.47,
+  the set built into the service (`"tshirt-crew"`, `"bag-personal"`; see
+  `GET /api/icons`), or `null` (`""` is the same) for none. 400 for a name
+  the set does not have (`"icon: there is no icon \"tshirt\" ..."`).
+  `icon_path` (read-only) is the icon's drawing, the `d` of one SVG path on a
+  24×24 view box, so that a client need not look it up; `null` without an
+  icon. The client draws the icon in the category's `color` before the names
+  of the category's items, and a `color` without an `icon` as a dot.
 - `shortcut`: exactly one visible character, stored in lower case, unique.
 - The first status (lowest `id`) is the default for new list entries.
 - Statuses are ranked from the worst to the best (`rank`, an order only: the
@@ -111,6 +120,22 @@ Rules:
   store the item in itself or in a circle (`"\"Garage\" cannot be stored in
   \"Bin\": \"Bin\" is stored in \"Garage\" already (or in something stored
   there)"`).
+- `places`: the same places with the compartment of each the item is in:
+  `[{"container_id": 12, "compartment_id": 3}, {"container_id": 5,
+  "compartment_id": null}]`, sorted as `stored_in` (`compartment_id: null`:
+  in the container, in no compartment in particular). An item is stored in a
+  container once, in one of its compartments at most. It is written as a
+  whole like `stored_in` (`null` is `[]`; the same place twice counts once);
+  400 when an entry is not `{"container_id", "compartment_id"}`, gives one
+  container twice with different compartments (`"places: an item is stored
+  in a container once, in one of its compartments at most ..."`), names a
+  compartment that does not exist (`"compartment_id: there is no compartment
+  99"`) or one of another container (`"\"Boot\" is not a compartment of
+  \"Bag\""`), and for everything `stored_in` is refused for. Sent with
+  `stored_in` in one request (a row sent back as it was read), `places` is
+  the one stored. A `stored_in` alone leaves the compartment of every
+  container the item stays in as it was (a container added is the whole of
+  it; one left out goes with its compartment).
 - A category with items, an item that is on a list, an item that other
   items are stored in, and a status that entries have cannot be deleted
   (409). For a place the message names a few of what is stored there:
@@ -123,14 +148,47 @@ Rules:
 - A compartment belongs to a container: `item_id` must be an item with
   `is_container` (400 otherwise) and cannot be changed afterwards (400);
   `name` is unique within the item (409). Deleting a compartment leaves the
-  entries that were in it in the container, in no compartment. Deleting an
-  item deletes its compartments.
+  entries that were in it in the container, in no compartment, and so too
+  the items stored in it (their `places` say `compartment_id: null` for that
+  container from then on). Renaming one changes nothing else: the places
+  point at it, not at its name. Deleting an item deletes its compartments.
 
 ```bash
 curl -s -X POST localhost:8082/api/ref/items -H 'Content-Type: application/json' \
   -d '{"name": "Kite", "item_category_id": 2, "stored_in": [5, 12]}'
-# {"id":44,"is_container":false,"item_category_id":2,"list_count":0,"name":"Kite","stored_count":0,"stored_in":[12,5]}
+# {"id":44,"is_container":false,"item_category_id":2,"list_count":0,"name":"Kite",
+#  "places":[{"compartment_id":null,"container_id":12},{"compartment_id":null,"container_id":5}],"stored_count":0,"stored_in":[12,5]}
+
+# Keep it in the suitcase's mesh pocket (item 9, compartment 4) instead
+curl -s -X PATCH localhost:8082/api/ref/items/44 -H 'Content-Type: application/json' \
+  -d '{"places": [{"container_id": 9, "compartment_id": 4}]}'
+
+# A category with an icon and a colour
+curl -s -X PATCH localhost:8082/api/ref/item_categories/3 -H 'Content-Type: application/json' \
+  -d '{"icon": "tshirt-crew", "color": "#1e88e5"}'
+# {"color":"#1e88e5","icon":"tshirt-crew","icon_path":"M16,21H8A1,1 0 0,1 7,20V12.07L5.7,13.07...","id":3,"item_count":38,"name":"Clothing"}
 ```
+
+### Icons
+
+`GET /api/icons?q=shirt&limit=120` → `{"icons": [{"name": "tshirt-crew",
+"path": "M16,21H8..."}, ...], "total": 12, "version": "7.4.47"}`: the icons
+of the set built in (Material Design Icons, Apache License 2.0) whose name,
+aliases or tags hold every word of `q`, the best matches first (the name
+itself, then names starting with the word, then names with a part that
+does, then aliases and tags). Without `q`, a few suggestions. `limit`: 1 to
+500 (default 120; 400 otherwise). Nothing is fetched from anywhere else: the
+set is in the binary.
+
+**Changed in 0.5.0** (migration `0006_places_and_icons.sql`, see the README):
+
+- Items gained `places` (above): where they are stored, with the
+  compartment of each container. `stored_in` is unchanged, and every place
+  there was before reads `compartment_id: null`.
+- Compartments gained `stored_count` (read-only).
+- Categories gained `icon` and `color` (writable, `null` until set) and
+  `icon_path` (read-only).
+- New route: `GET /api/icons`.
 
 **Changed in 0.4.0** (storage locations became items; migration
 `0005_storage_items.sql`, see the README):

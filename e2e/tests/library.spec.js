@@ -9,7 +9,7 @@ const field = (rowLocator, col) => rowLocator.locator(`[data-col="${col}"]`).loc
 const draft = (page) => page.locator('.ref-table .row.new');
 const refSaved = (page, method = 'PATCH') => page.waitForResponse((r) => r.url().includes('/api/ref/') && r.request().method() === method);
 /** A row's "Stored in" button (a multi-select of the containers). */
-const places = (rowLocator) => rowLocator.locator('[data-col="stored_in"] .places-btn');
+const places = (rowLocator) => rowLocator.locator('[data-col="places"] .places-btn');
 /** Open a "Stored in" list, tick or untick the places named, and close it (which is when a saved row saves). */
 async function pick(page, button, names) {
   await button.click();

@@ -5,7 +5,7 @@
 import { test, expect, uid, openList, row, rowNames, saved, toast } from './helpers.js';
 
 const refRow = (page, name) => page.locator(`.ref-table .row[data-name="${name}"]`);
-const places = (rowLocator) => rowLocator.locator('[data-col="stored_in"] .places-btn');
+const places = (rowLocator) => rowLocator.locator('[data-col="places"] .places-btn');
 const refSaved = (page, method = 'PATCH') => page.waitForResponse((r) => r.url().includes('/api/ref/') && r.request().method() === method);
 const option = (page, name) => page.locator('.popover .multi-opt', { has: page.locator(`span:text-is("${name}")`) });
 /** Tick or untick the places named in an open "Stored in" list, then close it. */

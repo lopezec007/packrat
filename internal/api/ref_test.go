@@ -42,11 +42,11 @@ func TestRefAPIListAll(t *testing.T) {
 func TestRefAPICreateUpdateDelete(t *testing.T) {
 	e := newEnv(t)
 
-	// Categories: a name and a count.
+	// Categories: a name and a count (and no icon nor colour until they are given).
 	for _, table := range []string{"item_categories"} {
 		path := "/api/ref/" + table
 		row := e.obj(http.StatusCreated, "POST", path, jmap{"name": "  Garage "})
-		if want := (jmap{"id": 1.0, "name": "Garage", "item_count": 0.0}); !reflect.DeepEqual(row, want) {
+		if want := (jmap{"id": 1.0, "name": "Garage", "item_count": 0.0, "icon": nil, "color": nil, "icon_path": nil}); !reflect.DeepEqual(row, want) {
 			t.Fatalf("POST %s: %v, want %v", path, row, want)
 		}
 		e.obj(http.StatusCreated, "POST", path, jmap{"name": "attic"})
@@ -54,7 +54,7 @@ func TestRefAPICreateUpdateDelete(t *testing.T) {
 			t.Fatalf("GET %s: %v", path, got)
 		}
 		row = e.obj(http.StatusOK, "PATCH", path+"/1", jmap{"name": "Shed"})
-		if want := (jmap{"id": 1.0, "name": "Shed", "item_count": 0.0}); !reflect.DeepEqual(row, want) {
+		if want := (jmap{"id": 1.0, "name": "Shed", "item_count": 0.0, "icon": nil, "color": nil, "icon_path": nil}); !reflect.DeepEqual(row, want) {
 			t.Fatalf("PATCH %s/1: %v, want %v", path, row, want)
 		}
 		// An empty patch changes nothing and returns the row.
@@ -93,7 +93,7 @@ func TestRefAPICreateUpdateDelete(t *testing.T) {
 
 	// Items.
 	item := e.obj(http.StatusCreated, "POST", "/api/ref/items", jmap{"name": "Socks", "item_category_id": 1})
-	want := jmap{"id": 1.0, "item_category_id": 1.0, "name": "Socks", "stored_in": []any{}, "is_container": false, "list_count": 0.0, "stored_count": 0.0}
+	want := jmap{"id": 1.0, "item_category_id": 1.0, "name": "Socks", "stored_in": []any{}, "places": []any{}, "is_container": false, "list_count": 0.0, "stored_count": 0.0}
 	if !reflect.DeepEqual(item, want) {
 		t.Fatalf("POST item: %v, want %v", item, want)
 	}
@@ -106,7 +106,9 @@ func TestRefAPICreateUpdateDelete(t *testing.T) {
 	if !reflect.DeepEqual(hall["stored_in"], []any{}) || hall["id"] != 3.0 {
 		t.Fatalf("POST a place: %v", hall)
 	}
+	place := func(c float64, k any) jmap { return jmap{"container_id": c, "compartment_id": k} }
 	want["stored_in"] = []any{2.0, 3.0}
+	want["places"] = []any{place(2, nil), place(3, nil)}
 	if got := e.obj(http.StatusOK, "PATCH", "/api/ref/items/1", jmap{"stored_in": []any{3, 2, 3}}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("PATCH item stored_in: %v, want %v", got, want)
 	}
@@ -115,10 +117,34 @@ func TestRefAPICreateUpdateDelete(t *testing.T) {
 	}
 	e.fails(http.StatusConflict, "DELETE", "/api/ref/items/3", nil, `1 item is stored in this item ("Socks")`)
 	want["stored_in"] = []any{2.0}
+	want["places"] = []any{place(2, nil)}
 	if got := e.obj(http.StatusOK, "PATCH", "/api/ref/items/1", jmap{"stored_in": []any{2}}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("PATCH item stored_in: %v, want %v", got, want)
 	}
 	e.gone("DELETE", "/api/ref/items/3")
+	// In a compartment of a container (places), which stored_in leaves as it is while the container stays.
+	pocket := e.obj(http.StatusCreated, "POST", "/api/ref/compartments", jmap{"item_id": 2, "name": "Pocket"})["id"].(float64)
+	want["places"] = []any{place(2, pocket)}
+	if got := e.obj(http.StatusOK, "PATCH", "/api/ref/items/1", jmap{"places": []any{place(2, pocket)}}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("PATCH item places: %v, want %v", got, want)
+	}
+	if got := e.obj(http.StatusOK, "PATCH", "/api/ref/items/1", jmap{"stored_in": []any{2}}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("PATCH stored_in keeps the compartment: %v, want %v", got, want)
+	}
+	// Sent back as it was read, both fields: places is the one that counts.
+	if got := e.obj(http.StatusOK, "PATCH", "/api/ref/items/1", jmap{"stored_in": []any{}, "places": []any{place(2, pocket)}}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("PATCH both: %v, want %v", got, want)
+	}
+	e.fails(http.StatusBadRequest, "PATCH", "/api/ref/items/1", jmap{"places": []any{place(2, pocket), place(2, nil)}}, "in one of its compartments at most")
+	e.fails(http.StatusBadRequest, "PATCH", "/api/ref/items/1", jmap{"places": []any{jmap{"container_id": 2, "shelf": 1}}}, "must be a list of places")
+	e.fails(http.StatusBadRequest, "PATCH", "/api/ref/items/1", jmap{"places": []any{place(2, 999)}}, "there is no compartment 999")
+	e.fails(http.StatusBadRequest, "PATCH", "/api/ref/items/1", jmap{"places": []any{jmap{"container_id": 2, "compartment_id": int64(1) << 40}}}, "there is no compartment")
+	// A deleted compartment leaves what is stored in it stored in the container.
+	e.gone("DELETE", fmt.Sprintf("/api/ref/compartments/%d", int(pocket)))
+	want["places"] = []any{place(2, nil)}
+	if got := e.arr(http.StatusOK, "GET", "/api/ref/items", nil)[1]; !reflect.DeepEqual(got, any(want)) {
+		t.Fatalf("after the compartment went: %v, want %v", got, want)
+	}
 	// PATCH is partial: the flag alone, then the name alone.
 	want["is_container"] = true
 	if got := e.obj(http.StatusOK, "PATCH", "/api/ref/items/1", jmap{"is_container": true}); !reflect.DeepEqual(got, want) {
@@ -237,4 +263,34 @@ func TestRefAPIErrors(t *testing.T) {
 	e.gone("DELETE", "/api/ref/statuses/3")
 	e.gone("DELETE", "/api/ref/items/3")
 	e.gone("DELETE", "/api/ref/item_categories/2")
+}
+
+func TestIconsAPI(t *testing.T) {
+	e := newEnv(t)
+	got := e.obj(http.StatusOK, "GET", "/api/icons?q=tshirt&limit=5", nil)
+	list := got["icons"].([]any)
+	if len(list) == 0 || len(list) > 5 || got["version"] != "7.4.47" || got["total"] != float64(len(list)) {
+		t.Fatalf("GET /api/icons?q=tshirt: %v", got)
+	}
+	first := list[0].(jmap)
+	if first["name"] != "tshirt-crew" && first["name"] != "tshirt-v" {
+		t.Errorf("the best match for tshirt: %v", first)
+	}
+	if p, _ := first["path"].(string); len(p) < 10 {
+		t.Errorf("no drawing: %v", first)
+	}
+	if got := e.obj(http.StatusOK, "GET", "/api/icons", nil)["icons"].([]any); len(got) < 10 {
+		t.Errorf("suggestions: %d", len(got))
+	}
+	if got := e.obj(http.StatusOK, "GET", "/api/icons?q=qqqqzzzz", nil)["icons"].([]any); len(got) != 0 {
+		t.Errorf("no match: %v", got)
+	}
+	e.fails(http.StatusBadRequest, "GET", "/api/icons?limit=0", nil, "limit must be")
+	e.fails(http.StatusBadRequest, "GET", "/api/icons?limit=x", nil, "limit must be")
+	// A category takes an icon of the set, and gives its drawing back.
+	cat := e.obj(http.StatusCreated, "POST", "/api/ref/item_categories", jmap{"name": "Clothing", "icon": "tshirt-crew", "color": "#E53935"})
+	if cat["icon"] != "tshirt-crew" || cat["color"] != "#e53935" || cat["icon_path"] == nil {
+		t.Fatalf("a category with an icon: %v", cat)
+	}
+	e.fails(http.StatusBadRequest, "POST", "/api/ref/item_categories", jmap{"name": "Other", "icon": "not-an-icon-name"}, "there is no icon")
 }

@@ -58,9 +58,11 @@ func mustList(t *testing.T, st *store.Store, table string) []store.Row {
 	return rows
 }
 
-// num reads an integer column whatever its width (smallint, int).
+// num reads an integer column whatever its width (smallint, int), or a number in JSON.
 func num(v any) int64 {
 	switch v := v.(type) {
+	case float64:
+		return int64(v)
 	case int16:
 		return int64(v)
 	case int32:
@@ -173,7 +175,7 @@ func TestRefNameTablesCRUD(t *testing.T) {
 		if row["name"] != "Clothing" || rowID(row) != 1 || num(row["item_count"]) != 0 {
 			t.Fatalf("%s: created %v", table, row)
 		}
-		if got := rowKeys(row); !reflect.DeepEqual(got, []string{"id", "item_count", "name"}) {
+		if got := rowKeys(row); !reflect.DeepEqual(got, []string{"color", "icon", "icon_path", "id", "item_count", "name"}) {
 			t.Fatalf("%s: keys %v", table, got)
 		}
 		mustCreate(t, st, table, `{"name": "camp"}`)
@@ -271,7 +273,8 @@ func TestItemCRUD(t *testing.T) {
 
 	socks := mustCreate(t, st, "items", mustJSON(t, map[string]any{"name": " Socks ", "item_category_id": clothing, "stored_in": []int64{closet}}))
 	want := store.Row{"id": int32(3), "item_category_id": int16(clothing), "name": "Socks", "stored_in": []int64{closet},
-		"is_container": false, "list_count": int32(0), "stored_count": int32(0)}
+		"is_container": false, "list_count": int32(0), "stored_count": int32(0),
+		"places": []any{map[string]any{"container_id": float64(closet), "compartment_id": nil}}}
 	socks["stored_in"] = storedIn(t, socks)
 	if !reflect.DeepEqual(socks, want) {
 		t.Fatalf("created %v, want %v (is_container defaults to false)", socks, want)
@@ -827,4 +830,49 @@ func TestContainerFlagGuard(t *testing.T) {
 	wantConflict(t, "adding the new container a second time", err, "is a container and is already on this list")
 
 	wantNotFound(t, "flag of a missing item", flag(4242, true))
+}
+
+// A category's icon (one of the set built in) and its colour: both optional.
+func TestCategoryIconAndColor(t *testing.T) {
+	st := testdb.New(t)
+	ctx := context.Background()
+	cats := store.RefTableByKey("item_categories")
+	row := mustCreate(t, st, "item_categories", `{"name": "Clothing", "icon": " tshirt-crew ", "color": "#1E88E5"}`)
+	if row["icon"] != "tshirt-crew" || row["color"] != "#1e88e5" || !strings.HasPrefix(row["icon_path"].(string), "M") {
+		t.Fatalf("created %v", row)
+	}
+	id := rowID(row)
+	plain := mustCreate(t, st, "item_categories", `{"name": "Misc"}`)
+	if plain["icon"] != nil || plain["color"] != nil || plain["icon_path"] != nil {
+		t.Fatalf("a category with neither: %v", plain)
+	}
+	// Partial: the colour alone, then cleared (null or ""), and the icon cleared.
+	if row = mustUpdate(t, st, "item_categories", id, `{"color": "43a047"}`); row["icon"] != "tshirt-crew" || row["color"] != "#43a047" {
+		t.Fatalf("colour changed: %v", row)
+	}
+	if row = mustUpdate(t, st, "item_categories", id, `{"color": null, "icon": ""}`); row["icon"] != nil || row["color"] != nil || row["icon_path"] != nil {
+		t.Fatalf("cleared: %v", row)
+	}
+	// A row sent back as it was read (icon_path included) is fine.
+	if _, err := st.UpdateRef(ctx, cats, id, fields(t, `{"name": "Clothing", "icon": "hanger", "color": null, "icon_path": "M0", "item_count": 0}`)); err != nil {
+		t.Fatalf("a row sent back: %v", err)
+	}
+	for js, mention := range map[string]string{
+		`{"icon": "no-such-icon-at-all"}`: `there is no icon "no-such-icon-at-all"`,
+		`{"icon": "Tshirt Crew"}`:         "there is no icon",
+		`{"icon": 7}`:                     "icon must be text",
+		`{"color": "blue"}`:               "must be a hex colour",
+	} {
+		_, err := st.UpdateRef(ctx, cats, id, fields(t, js))
+		wantValidation(t, js, err, mention)
+	}
+	// The database holds to the forms too.
+	for _, sql := range []string{
+		`UPDATE Item_Categories SET Icon = 'Bad Name' WHERE ID = $1`,
+		`UPDATE Item_Categories SET Color = 'XYZ123' WHERE ID = $1`,
+	} {
+		if _, err := st.Pool.Exec(ctx, sql, id); err == nil {
+			t.Errorf("%s: accepted", sql)
+		}
+	}
 }

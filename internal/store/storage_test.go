@@ -162,3 +162,111 @@ func TestStorageDatabaseRules(t *testing.T) {
 		t.Errorf("translated %v", got)
 	}
 }
+
+// places reads an item's places as "container" or "container/compartment", by name.
+func (f *fx) places(row store.Row) []string {
+	f.t.Helper()
+	out := []string{}
+	list, ok := row["places"].([]any)
+	if !ok {
+		f.t.Fatalf("places is %T: %v", row["places"], row["places"])
+	}
+	for _, x := range list {
+		p := x.(map[string]any)
+		s := f.itemName[num(p["container_id"])]
+		if k := p["compartment_id"]; k != nil {
+			s += "/" + f.compartmentName[num(k)]
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// An item can be stored in a compartment of a container: one per container.
+func TestStorageInCompartments(t *testing.T) {
+	fx := newFx(t)
+	ctx := context.Background()
+	items, compartments := store.RefTableByKey("items"), store.RefTableByKey("compartments")
+	put := func(item int64, js string) (store.Row, error) {
+		return fx.st.UpdateRef(ctx, items, item, fields(t, js))
+	}
+	row, err := put(fx.socks, mustJSON(t, map[string]any{"places": []map[string]any{
+		{"container_id": fx.bag, "compartment_id": fx.pocket}, {"container_id": fx.car, "compartment_id": nil}, {"container_id": fx.bag, "compartment_id": fx.pocket},
+	}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fx.places(row); !reflect.DeepEqual(got, []string{"bag/pocket", "car"}) {
+		t.Fatalf("places %v", got)
+	}
+	if got := storedIn(t, row); !reflect.DeepEqual(got, []int64{fx.bag, fx.car}) {
+		t.Fatalf("stored_in %v", got)
+	}
+	// The compartment can change; stored_in keeps it while the container stays, and drops what is left out.
+	row, _ = put(fx.socks, mustJSON(t, map[string]any{"places": []map[string]any{{"container_id": fx.bag, "compartment_id": fx.lid}, {"container_id": fx.car}}}))
+	if got := fx.places(row); !reflect.DeepEqual(got, []string{"bag/lid", "car"}) {
+		t.Fatalf("places after a change %v", got)
+	}
+	if got := fx.places(fx.store(fx.socks, fx.bag, fx.kit)); !reflect.DeepEqual(got, []string{"bag/lid", "kit"}) {
+		t.Fatalf("places after stored_in %v", got)
+	}
+	// The rules.
+	wantValidation(t, "another container's compartment", second(put(fx.socks, mustJSON(t, map[string]any{"places": []map[string]any{{"container_id": fx.bag, "compartment_id": fx.boot}}}))), `"boot" is not a compartment of "bag"`)
+	wantValidation(t, "two compartments of one container", second(put(fx.socks, mustJSON(t, map[string]any{"places": []map[string]any{{"container_id": fx.bag, "compartment_id": fx.lid}, {"container_id": fx.bag, "compartment_id": fx.pocket}}}))), "once, in one of its compartments at most")
+	wantValidation(t, "a container and one of its compartments", second(put(fx.socks, mustJSON(t, map[string]any{"places": []map[string]any{{"container_id": fx.bag}, {"container_id": fx.bag, "compartment_id": fx.pocket}}}))), "once, in one of its compartments at most")
+	wantValidation(t, "no such compartment", second(put(fx.socks, mustJSON(t, map[string]any{"places": []map[string]any{{"container_id": fx.bag, "compartment_id": 9999}}}))), "there is no compartment 9999")
+	wantValidation(t, "no container", second(put(fx.socks, `{"places": [{"compartment_id": 1}]}`)), "container_id is required")
+	wantValidation(t, "not a list", second(put(fx.socks, `{"places": [3]}`)), "must be a list of places")
+	fx.store(fx.kit, fx.bag)
+	wantValidation(t, "a circle through a compartment", second(put(fx.bag, mustJSON(t, map[string]any{"places": []map[string]any{{"container_id": fx.kit, "compartment_id": fx.mesh}}}))), `"bag" cannot be stored in "kit"`)
+	if got := fx.places(mustGetItem(t, fx, fx.socks)); !reflect.DeepEqual(got, []string{"bag/lid", "kit"}) {
+		t.Fatalf("a refused change changed the places: %v", got)
+	}
+	// Created with places (stored_in absent), and the counts.
+	row = mustCreate(t, fx.st, "items", mustJSON(t, map[string]any{"name": "map", "item_category_id": fx.category,
+		"places": []map[string]any{{"container_id": fx.bag, "compartment_id": fx.lid}}}))
+	if got := fx.places(row); !reflect.DeepEqual(got, []string{"bag/lid"}) {
+		t.Fatalf("created with places %v", got)
+	}
+	lid := rowNamed(mustList(t, fx.st, "compartments"), "lid")
+	if num(lid["stored_count"]) != 2 {
+		t.Fatalf("lid stored_count %v", lid["stored_count"])
+	}
+	// Renamed, a compartment is the same place; deleted, what was stored in it is stored in the container.
+	mustUpdate(t, fx.st, "compartments", fx.lid, `{"name": "top lid"}`)
+	fx.compartmentName[fx.lid] = "top lid"
+	if got := fx.places(mustGetItem(t, fx, fx.socks)); !reflect.DeepEqual(got, []string{"bag/top lid", "kit"}) {
+		t.Fatalf("after a rename %v", got)
+	}
+	if err := fx.st.DeleteRef(ctx, compartments, fx.lid); err != nil {
+		t.Fatal(err)
+	}
+	if got := fx.places(mustGetItem(t, fx, fx.socks)); !reflect.DeepEqual(got, []string{"bag", "kit"}) {
+		t.Fatalf("after the compartment went %v", got)
+	}
+	// The database holds to rule 4 too.
+	for _, c := range []struct {
+		what, sql string
+		args      []any
+	}{
+		{"another container's compartment", `UPDATE Item_Storage SET Compartment_ID = $2 WHERE Item_ID = $1 AND Container_ID = $3`, []any{fx.socks, fx.boot, fx.bag}},
+		{"a container twice", `INSERT INTO Item_Storage (Item_ID, Container_ID, Compartment_ID) VALUES ($1, $2, $3)`, []any{fx.socks, fx.bag, fx.pocket}},
+	} {
+		if _, err := fx.st.Pool.Exec(ctx, c.sql, c.args...); err == nil {
+			t.Errorf("%s: accepted", c.what)
+		}
+	}
+}
+
+func second(_ store.Row, err error) error { return err }
+
+func mustGetItem(t *testing.T, fx *fx, id int64) store.Row {
+	t.Helper()
+	for _, r := range mustList(t, fx.st, "items") {
+		if num(r["id"]) == id {
+			return r
+		}
+	}
+	t.Fatalf("no item %d", id)
+	return nil
+}

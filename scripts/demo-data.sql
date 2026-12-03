@@ -16,10 +16,19 @@ INSERT INTO Item_Categories (Name) VALUES
     ('Bags'), ('Camp'), ('Clothing'), ('Documents'), ('Electronics'), ('Food & Kitchen'), ('Hygiene'),
     ('Storage Locations'), ('Vehicle');
 
+-- Most categories carry an icon (Material Design Icons) and a colour; one has
+-- an icon without a colour, and one neither, as a category starts out.
+UPDATE Item_Categories c SET Icon = v.icon, Color = v.color
+FROM (VALUES ('Bags', 'bag-personal', '8e5b3a'), ('Camp', 'tent', '2e7d32'), ('Clothing', 'tshirt-crew', '1e88e5'),
+             ('Documents', 'passport', '6d4c41'), ('Electronics', 'power-plug', 'f9a825'), ('Food & Kitchen', 'silverware-fork-knife', 'e65100'),
+             ('Hygiene', 'toothbrush', '00897b'), ('Storage Locations', 'archive', NULL)) v (name, icon, color)
+WHERE c.Name = v.name;
+
 -- The places things are kept are items too (containers), and each item is
 -- stored in any number of them (places: none, one, or several). A place can
 -- be kept in another (the shelves are in the garage), and so can a bag or a
--- bin (the mess kit lives in the camp bin).
+-- bin (the mess kit lives in the camp bin), and a place can be one
+-- compartment of a container ("Suitcase, Large › Mesh Pocket").
 CREATE TEMP TABLE demo_items (name text, cat text, places text[], cont bool);
 INSERT INTO demo_items VALUES
     ('Garage',              'Storage Locations', '{}',                                      true),
@@ -72,7 +81,7 @@ INSERT INTO demo_items VALUES
     ('Passport',            'Documents',      '{Bottom Desk Drawer}',                       false),
     ('Train Tickets',       'Documents',      '{Bottom Desk Drawer}',                       false),
     ('Phone Charger',       'Electronics',    '{Middle TV Cabinet,Car}',                    false),
-    ('Power Adapter, EU',   'Electronics',    '{Middle TV Cabinet}',                        false),
+    ('Power Adapter, EU',   'Electronics',    '{Middle TV Cabinet,"Suitcase, Large › Mesh Pocket"}', false),
     ('Camera',              'Electronics',    '{Middle TV Cabinet}',                        false),
     ('Power Bank',          'Electronics',    '{Middle TV Cabinet}',                        false);
 
@@ -80,13 +89,6 @@ INSERT INTO Items (Name, Item_Category_ID, Is_Container)
 SELECT d.name, c.ID, d.cont
 FROM demo_items d
 JOIN Item_Categories c ON c.Name = d.cat;
-
-INSERT INTO Item_Storage (Item_ID, Container_ID)
-SELECT i.ID, p.ID
-FROM demo_items d
-CROSS JOIN unnest(d.places) AS place (name)
-JOIN Items i ON i.Name = d.name
-JOIN Items p ON p.Name = place.name;
 
 -- Compartments of some of the containers (the two bags of the Paris list;
 -- the others have none, which is the usual case).
@@ -103,6 +105,15 @@ SELECT i.ID, d.name
 FROM demo_compartments d
 JOIN Items i ON i.Name = d.item
 ORDER BY d.ctid;   -- keep the order written above
+
+-- Where things are stored ("container › compartment" for a compartment).
+INSERT INTO Item_Storage (Item_ID, Container_ID, Compartment_ID)
+SELECT i.ID, p.ID, k.ID
+FROM demo_items d
+CROSS JOIN unnest(d.places) AS place (name)
+JOIN Items i ON i.Name = d.name
+JOIN Items p ON p.Name = split_part(place.name, ' › ', 1)
+LEFT JOIN Compartments k ON k.Item_ID = p.ID AND k.Name = split_part(place.name, ' › ', 2);
 
 INSERT INTO Lists (Name, Is_Template) VALUES
     ('Camping Weekend', true),
@@ -204,6 +215,13 @@ BEGIN
     END IF;
     IF (SELECT count(*) FROM Item_Storage) <> (SELECT sum(cardinality(places)) FROM demo_items) THEN
         RAISE EXCEPTION 'demo-data.sql: an item is stored in a place that is not an item';
+    END IF;
+    IF (SELECT count(*) FROM Item_Storage WHERE Compartment_ID IS NOT NULL)
+       <> (SELECT count(*) FROM demo_items CROSS JOIN unnest(places) AS place (name) WHERE place.name LIKE '% › %') THEN
+        RAISE EXCEPTION 'demo-data.sql: an item is stored in a compartment that does not exist';
+    END IF;
+    IF (SELECT count(*) FROM Item_Categories WHERE Icon IS NOT NULL) <> 8 THEN
+        RAISE EXCEPTION 'demo-data.sql: a category given an icon does not exist';
     END IF;
     IF (SELECT count(*) FROM List_Contents) <> (SELECT count(*) FROM demo_contents) THEN
         RAISE EXCEPTION 'demo-data.sql: a list entry names a list, item or status that does not exist';

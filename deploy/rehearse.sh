@@ -168,7 +168,8 @@ else
 fi
 n_ref() { J "sorted((r['id'], r['name'], r['color'], r['shortcut']) for r in d['statuses'])"; }
 # storage_check OLD NEW: GET api/ref before the move and after it, against
-# what 0005_storage_items.sql says it does. Prints "ok", or what is wrong.
+# what 0005_storage_items.sql and 0006_places_and_icons.sql say they do.
+# Prints "ok", or what is wrong.
 storage_check() {
     python3 - "$1" "$2" <<'PY'
 import json, sys
@@ -211,6 +212,10 @@ for i in old_items.values():
     want(items[i['id']]['stored_in'] == ([] if p in (None, i['id']) else [p]), f"{i['name']!r} is stored in {items[i['id']]['stored_in']}")
 for p in set(place.values()):
     want(items[p]['stored_count'] == sum(1 for x in items.values() if p in x['stored_in']), f"stored_count of {items[p]['name']!r}")
+# 0006_places_and_icons.sql: every place is the whole of its container, and no category has an icon or a colour yet.
+for x in items.values():
+    want([q['container_id'] for q in x['places']] == x['stored_in'] and all(q['compartment_id'] is None for q in x['places']), f"the places of {x['name']!r}: {x['places']}")
+want(all(c['icon'] is None and c['color'] is None for c in new['item_categories']), 'a category came with an icon or a colour')
 print('ok' if not bad else '; '.join(bad[:5]))
 PY
 }

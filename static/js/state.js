@@ -53,13 +53,54 @@ export const nameOf = data.nameOf;
 export const sortedRows = (table) => data.sorted(table);
 
 /**
- * Where an item is stored when it is not in use: the names of the container
- * items in its stored_in (the server lists them by name), [] for none.
+ * Where an item is stored when it is not in use: [{container_id,
+ * compartment_id}] (compartment_id null: in the container, in no compartment
+ * in particular), by the containers' names as the server lists them.
  */
-export const placesOf = (item) => (item?.stored_in || []).map((id) => nameOf('items', id)).filter(Boolean);
+export const placesIn = (item) => item?.places || (item?.stored_in || []).map((id) => ({ container_id: id, compartment_id: null }));
 
-/** The same as one line of text ("Garage Shelf A, Hall Closet"), '' for none. */
+/** A place as it is written: "Hall Closet", "Suitcase, Large › Mesh Pocket" ('' for a container that is gone). */
+export function placeName(p) {
+  const container = nameOf('items', p.container_id);
+  const compartment = p.compartment_id != null ? nameOf('compartments', p.compartment_id) : '';
+  return container && compartment ? `${container} › ${compartment}` : container;
+}
+
+/** The places an item is stored in, written out, [] for none. */
+export const placesOf = (item) => placesIn(item).map(placeName).filter(Boolean);
+
+/** The same as one line of text ("Garage Shelf A, Suitcase › Mesh Pocket"), '' for none. */
 export const placesText = (item) => placesOf(item).join(', ');
+
+/** Is something stored in this container (in any of its compartments or none)? */
+export const storedHere = (containerId) => ref.items.filter((x) => placesIn(x).some((p) => p.container_id === containerId));
+
+/**
+ * The icon of a category (its Material Design icon in its colour) as an
+ * element to put before an item's name, or null when the category has none.
+ * A category with a colour and no icon gets a dot of that colour. Decorative:
+ * the category's name is written beside it wherever it is shown.
+ */
+export function categoryIcon(categoryId) {
+  const c = ref.by.item_categories.get(categoryId);
+  if (!c || (!c.icon_path && !c.color)) return null;
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  const path = document.createElementNS(NS, 'path');
+  // (No icon: a dot, mdi's "circle-medium".)
+  path.setAttribute('d', c.icon_path || 'M12,8A4,4 0 0,0 8,12A4,4 0 0,0 12,16A4,4 0 0,0 16,12A4,4 0 0,0 12,8Z');
+  svg.append(path);
+  const span = document.createElement('span');
+  span.className = `cat-icon${c.color ? ' tinted' : ''}`;
+  if (c.color) span.style.setProperty('--cat', c.color);
+  span.title = c.name;
+  span.dataset.icon = c.icon || '';
+  span.append(svg);
+  return span;
+}
 
 /** A container's compartments, in the order they were made (by id). */
 export const compartmentsOf = (itemId) => ref.compartments.filter((c) => c.item_id === itemId).sort((a, b) => a.id - b.id);

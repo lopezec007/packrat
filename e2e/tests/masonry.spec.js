@@ -1,8 +1,11 @@
 // The cards of a list (static/js/list/masonry.js, css/list.css): within one
-// parent (the top level, the inside of a container, a compartment) every card
-// is as wide as the others, in as many columns as fit; each card sits right
-// under the one above it; the columns run in reading order, the first column
-// first; and the columns stay put while a card grows.
+// parent (the top level, the inside of a container, a compartment) the cards
+// are in columns that fill the parent's width, as many tracks as fit; a
+// column holding several cards is one track wide, and only a card alone in
+// its column may span more; each card sits right under the one above it; the
+// columns stand left to right in the document (so Tab goes column by column,
+// as the eye does), the cards that stack keep their reading order; and the
+// columns stay put while a card grows.
 import { test, expect, openList, row, box, rowNames, saved } from './helpers.js';
 
 // Eight top-level containers of very different sizes (so that the columns have
@@ -35,46 +38,61 @@ const parents = async (page) => (await settled(page)) || page.locator('.pack .pk
   const cols = [...level.children].filter((c) => c.classList.contains('pk-col')).map((c) => [...c.children].map(r));
   return {
     parent: level.dataset.parent, gap: parseFloat(cs.columnGap), min: parseFloat(cs.getPropertyValue('--card-min')), width: level.clientWidth,
-    top: level.getBoundingClientRect().y, cols, dom: [...level.querySelectorAll(':scope > .pk-col > *')].map((e) => e.dataset.key),
+    top: level.getBoundingClientRect().y, left: level.getBoundingClientRect().x + parseFloat(cs.paddingLeft), cols, dom: [...level.querySelectorAll(':scope > .pk-col > *')].map((e) => e.dataset.key),
     stray: [...level.children].filter((c) => !c.classList.contains('pk-col')).length,
   };
 }));
 
-/** What every parent must be, whatever the width. */
-function checkParents(all, width) {
+/** What every parent must be, whatever the width. order: the cards' keys in reading order, per parent (when known). */
+function checkParents(all, width, order = {}) {
   for (const p of all) {
     const what = `${p.parent} at ${width}px`;
     const cards = p.cols.flat();
     expect(p.stray, `${what}: every card is in a column`).toBe(0);
     if (!cards.length) continue;
-    const fit = Math.max(1, Math.floor((p.width + p.gap) / (p.min + p.gap)));
-    // As many columns as fit (no more columns than cards, and none empty).
-    expect(p.cols.length, `${what}: columns`).toBeLessThanOrEqual(Math.min(fit, cards.length));
-    if (cards.length >= fit) expect(p.cols.length, `${what}: columns`).toBe(fit);
+    // No more columns than cards, none empty.
+    expect(p.cols.length, `${what}: columns`).toBeLessThanOrEqual(cards.length);
     for (const col of p.cols) expect(col.length, `${what}: an empty column`).toBeGreaterThan(0);
-    // One width.
-    for (const c of cards) expect(Math.abs(c.w - cards[0].w), `${what}: ${c.key} is ${c.w} wide, ${cards[0].key} ${cards[0].w}`).toBeLessThan(1);
-    // Columns side by side, left to right; in each, a card right under the one above it.
+    // The columns fill the width, left to right, a gap apart; each card is as wide as its column.
+    const narrow = Math.min(...p.cols.map((col) => col[0].w));
     p.cols.forEach((col, i) => {
-      if (i) expect(Math.abs(col[0].x - (p.cols[i - 1][0].x + cards[0].w + p.gap)), `${what}: column ${i + 1} is where it belongs`).toBeLessThan(1.5);
+      const x = i ? p.cols[i - 1][0].x + p.cols[i - 1][0].w + p.gap : p.left;
+      expect(Math.abs(col[0].x - x), `${what}: column ${i + 1} is where it belongs`).toBeLessThan(1.5);
       expect(Math.abs(col[0].y - p.top), `${what}: column ${i + 1} starts at the top`).toBeLessThan(1.5);
+      // A column of several cards is one track wide: only a card alone may be wider.
+      if (col.length > 1) expect(col[0].w - narrow, `${what}: column ${i + 1} holds ${col.length} cards and is wider than a track`).toBeLessThan(1.5);
       col.forEach((c, j) => {
         expect(Math.abs(c.x - col[0].x), `${what}: ${c.key} is in line with its column`).toBeLessThan(1);
+        expect(Math.abs(c.w - col[0].w), `${what}: ${c.key} is as wide as its column`).toBeLessThan(1);
         if (j) expect(Math.abs(c.y - (col[j - 1].y + col[j - 1].h + p.gap)), `${what}: ${c.key} is right under ${col[j - 1].key}`).toBeLessThan(1.5);
       });
     });
+    const last = p.cols[p.cols.length - 1][0];
+    expect(Math.abs(last.x + last.w - (p.left + p.width)), `${what}: the columns fill the width`).toBeLessThan(1.5);
     // Nothing overlaps.
     for (const a of cards) for (const b of cards) {
       if (a === b) continue;
       const overlap = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 1 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 1;
       expect(overlap, `${what}: ${a.key} and ${b.key} overlap`).toBe(false);
     }
-    // The order: down the first column, then the next, which is the document's order.
+    // The document's order is the screen's: down the first column, then the next.
     expect(p.cols.flat().map((c) => c.key), `${what}: order`).toEqual(p.dom);
+    // The cards that share columns with others keep their reading order.
+    if (order[p.parent]) {
+      const stacked = p.cols.filter((col) => col.length > 1 || col[0].w - narrow < 1.5).flat().map((c) => c.key);
+      expect(stacked, `${what}: the stacked cards in reading order`).toEqual(order[p.parent].filter((k) => stacked.includes(k)));
+    }
   }
 }
 
-test('within each parent the cards are one width, in columns that fill from the top, in reading order', async ({ page, pack }) => {
+/** How many tracks a parent's columns take: each column's width in tracks, added up. */
+const tracksOf = (p) => {
+  const fit = Math.max(1, Math.floor((p.width + p.gap) / (p.min + p.gap)));
+  const track = (p.width - (fit - 1) * p.gap) / fit;
+  return { fit, used: p.cols.reduce((t, col) => t + Math.round((col[0].w + p.gap) / (track + p.gap)), 0) };
+};
+
+test('within each parent the cards fill the width in columns, a column of several one track wide, in reading order', async ({ page, pack }) => {
   const list = await pack.list('Masonry', BIG);
   const id = (name) => `b${list.rows.find((r) => r.item === name && r.container === null).id}`;
   // The top level: the containers by name, then what is in no container.
@@ -83,10 +101,10 @@ test('within each parent the cards are one width, in columns that fill from the 
     await page.setViewportSize({ width, height: 900 });
     await openList(page, list);
     const all = await parents(page);
-    checkParents(all, width);
+    checkParents(all, width, { top: [...tops.map(id), 'loose'] });
     const top = all.find((p) => p.parent === 'top');
-    expect(top.cols.length, `top-level columns at ${width}px`).toBe(columns);
-    expect(top.dom).toEqual([...tops.map(id), 'loose']);
+    // As many tracks as fit, every one of them used (by one column each, or one wider column).
+    expect(tracksOf(top), `top-level tracks at ${width}px`).toEqual({ fit: columns, used: columns });
     // Reading (and Tab) order is the document's: the first column's entries before the second's.
     const names = await rowNames(page);
     expect(names.indexOf('Bedroom Dresser')).toBe(0);

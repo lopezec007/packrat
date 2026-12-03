@@ -23,14 +23,39 @@
 .comp-add-row .comp-new { flex: 1 1 auto; min-width: 0; }
 .comp-add-row .comp-add { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; }
 
-/* Where an item is stored (js/places.js): a multi-select whose button names
-   the places picked, cut short with an ellipsis when they do not fit. */
+/* Where an item is stored (js/places.js): a button that names the places
+   picked, cut short with an ellipsis when they do not fit, and opens the
+   containers to tick, each with its compartments under it. */
 .places-btn { max-width: 100%; min-width: 0; justify-content: flex-start; text-align: left; }
 .places-btn .places-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ref-table .places-btn { width: 100%; min-height: 28px; padding: 2px 6px; border-color: transparent; background: none; color: var(--fg); font: inherit; }
 .ref-table .places-btn:hover, .ref-table .row.new .places-btn { border-color: var(--border); background: var(--bg); }
 .ref-table .places-btn:focus-visible { border-color: var(--accent); }
 .places-btn.invalid { border-color: var(--danger, #d62828); }
+.places-panel .multi-opt .cat-icon { margin-right: -2px; }
+.places-panel .multi-opt.compartment { padding-left: 30px; font-size: 12.5px; }
+.places-panel .multi-opt.compartment > span:not(.combo-hint)::before { content: "› "; color: var(--fg-muted); }
+
+/* A category's icon (js/caticons.js): the button in the Categories table
+   that shows it and opens the grid of icons to choose from. */
+.icon-pick-btn { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 28px; padding: 2px 6px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--fg); font: inherit; cursor: pointer; }
+.icon-pick-btn:hover, .ref-table .row.new .icon-pick-btn { border-color: var(--border); background: var(--bg); }
+.icon-pick-btn:focus-visible { border-color: var(--accent); }
+.icon-pick-btn .cat-icon { width: 20px; height: 20px; }
+.icon-pick-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.icon-panel { display: flex; flex-direction: column; gap: 8px; width: min(420px, calc(100vw - 32px)); }
+.icon-search { width: 100%; }
+.icon-actions { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+.icon-actions button { flex: none; }
+.icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); gap: 4px; max-height: min(320px, 50vh); overflow-y: auto; padding: 2px; }
+.icon-grid .icon-opt { width: auto; height: 38px; padding: 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); cursor: pointer; }
+.icon-grid .icon-opt:hover { background: var(--bg-hover); }
+.icon-grid .icon-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.icon-grid .icon-opt[aria-selected="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.icon-credit { font-size: 11px; }
+.ref-table .cat-icon-slot { display: inline-flex; flex: none; }
+.ref-table .cat-icon-slot:empty { display: none; }
+.ref-table .cat-icon-slot .cat-icon { width: 18px; height: 18px; margin-right: 2px; }
 
 /* ---------- Settings: the keyboard reference under the statuses ---------- */
 .keys-card { max-width: 760px; margin-top: 28px; }
