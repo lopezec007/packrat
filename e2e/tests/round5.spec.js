@@ -68,6 +68,18 @@ test('a card much taller than the others spans several tracks, its rows in as ma
     expect(cols[1].rowCols).toEqual([4]);
     const perColumn = await page.locator('.pk-comp[data-name="Main Compartment"] .pk-list-col').evaluateAll((cs) => cs.map((c) => c.children.length));
     expect(perColumn).toEqual([8, 8, 7, 7]);
+    // Each column of rows is a framed list of its own, as far from the next as two cards are from each other.
+    const frames = await page.locator('.pk-comp[data-name="Main Compartment"] .pk-list-col').evaluateAll((cs) => cs.map((c) => {
+      const b = c.getBoundingClientRect(), st = getComputedStyle(c);
+      return { left: b.left, right: b.right, top: b.top, border: [st.borderLeftWidth, st.borderRightWidth, st.borderTopWidth, st.borderBottomWidth].join(' ') };
+    }));
+    const cardGap = await page.locator(`.pk-boxes[data-parent="c${duffel.id}"]`).evaluate((l) => parseFloat(getComputedStyle(l).columnGap));
+    expect(cardGap).toBe(8);
+    for (let i = 1; i < frames.length; i++) {
+      expect(Math.abs(frames[i].left - frames[i - 1].right - cardGap), `the gap before column ${i + 1} of rows`).toBeLessThan(0.5);
+      expect(frames[i].top).toBe(frames[0].top);
+    }
+    expect(frames.map((f) => f.border)).toEqual(Array(4).fill('1px 1px 1px 1px'));
     // Rows read down one column of rows and on to the next, which is also their order in the document (and Tab's).
     const order = await page.locator(`.pk-boxes[data-parent="c${duffel.id}"] .row.entry`).evaluateAll((rs) => rs.map((r) => { const b = r.getBoundingClientRect(); return [Math.round(b.x), Math.round(b.y)]; }));
     for (let i = 1; i < order.length; i++) {

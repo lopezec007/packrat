@@ -5,6 +5,11 @@ shows these entries when a release is installed, so every release adds its
 own: a `## X.Y.Z (date)` line, then `### Changed` and `### Fixed` with one
 plain line per bullet.
 
+## 0.5.1 (2026-12-03)
+
+### Fixed
+- Items shown in several columns inside a container have a gap between the columns, as containers side by side do.
+
 ## 0.5.0 (2026-12-02)
 
 ### Changed

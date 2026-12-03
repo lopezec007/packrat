@@ -89,12 +89,18 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
 .pk-comp-empty { color: var(--fg-muted); font-size: 12px; font-style: italic; }
 .pk-comp-head .add-to-compartment { margin-left: auto; width: 22px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .pk-comp:not(:hover):not(:focus-within) .add-to-compartment { opacity: 0.45; }
-/* The items packed straight into a container: in a card that spans several tracks, in as many columns of rows. */
+/* The items packed straight into a container: in a card that spans several tracks, in as many columns of
+   rows, each column a framed list of its own, as far from the next as the cards are from each other. */
 .pk-list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); overflow: hidden; }
 @media screen {
-  .pk-list.multi { display: grid; grid-template-columns: repeat(var(--list-cols, 1), minmax(0, 1fr)); }
-  .pk-list-col { container-type: inline-size; min-width: 0; display: flex; flex-direction: column; }
-  .pk-list-col + .pk-list-col { border-left: 1px solid var(--border); }
+  .pk-list.multi {
+    display: grid; grid-template-columns: repeat(var(--list-cols, 1), minmax(0, 1fr)); gap: var(--card-gap, 8px); align-items: start;
+    border: none; border-radius: 0; background: none; overflow: visible;
+  }
+  .pk-list-col {
+    container-type: inline-size; min-width: 0; display: flex; flex-direction: column;
+    border: 1px solid var(--border); border-radius: 5px; background: var(--bg); overflow: hidden;
+  }
 }
 .pack > .empty { border: 1px dashed var(--border); border-radius: var(--radius); }
 .list-empty p { margin: 0 0 10px; }

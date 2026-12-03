@@ -49,7 +49,7 @@ per user.
 
 ## Version
 
-`GET /api/version` → `{"version": "0.5.0", "date": "2026-12-02", "build": "dev"}`
+`GET /api/version` → `{"version": "0.5.1", "date": "2026-12-03", "build": "dev"}`
 
 Answered to anyone, logged in or not (the portal asks, to show what is
 running).
