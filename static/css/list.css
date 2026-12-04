@@ -48,6 +48,12 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
 }
 .pk-col { display: flex; flex-direction: column; gap: var(--card-gap); min-width: 0; }
 .pk-col > * { flex: none; }
+/* The items of a parent that has cards too (.pk-tail: a container's list of
+   items, the top level's box of what is in no container) go under the cards:
+   across the whole width until the script has said under which columns. */
+.pk-boxes > .pk-tail { grid-column: 1 / -1; min-width: 0; }
+/* (Under some of the columns only, a list is narrower than the box it is in: its rows go by its own width.) */
+.pk-boxes > .pk-list.pk-tail { container-type: inline-size; }
 /* Each level of containers is framed and headed more lightly than the one
    around it, and its inside alternates between the two page shades, so that
    where one container ends and the next begins shows at a glance:

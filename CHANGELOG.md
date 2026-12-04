@@ -5,6 +5,18 @@ shows these entries when a release is installed, so every release adds its
 own: a `## X.Y.Z (date)` line, then `### Changed` and `### Fixed` with one
 plain line per bullet.
 
+## 0.6.0 (2026-12-03)
+
+### Changed
+- The Library's tables can be sorted: click a column's header, or use the Sort button, as on a list.
+- The Library's items can be viewed as a hierarchy that shows where everything is kept, drawn like a list.
+- A new container can be given its compartments as it is created, in the Library or from a list.
+- The Compartments column in the Library is wider, and an item's icon sits a little further from the edge.
+
+### Fixed
+- Items packed straight into a container now fill the space beside its taller boxes instead of always going underneath them all.
+- Compartment names in the Library are no longer cut short when there is room for them.
+
 ## 0.5.1 (2026-12-03)
 
 ### Fixed

@@ -5,7 +5,10 @@
 // its column may span more; each card sits right under the one above it; the
 // columns stand left to right in the document (so Tab goes column by column,
 // as the eye does), the cards that stack keep their reading order; and the
-// columns stay put while a card grows.
+// columns stay put while a card grows. The items packed straight into a parent
+// that has cards too (at the top level, the box of what is in no container)
+// come after the cards: under some of the columns next to each other, where
+// there is room, or beside them in a column of their own.
 import { test, expect, openList, row, box, rowNames, saved } from './helpers.js';
 
 // Eight top-level containers of very different sizes (so that the columns have
@@ -29,17 +32,20 @@ const BIG = [
 const settled = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(null)))));
 
 /**
- * Every parent on the page with its cards: [{parent, n, gap, min, width, cols: [[{key, x, y, w, h}]], dom: [key]}].
- * dom is the order of the cards in the document; cols the cards column by column, top to bottom.
+ * Every parent on the page with its cards: [{parent, n, gap, min, width, cols: [[{key, x, y, w, h}]], dom: [key], tail}].
+ * dom is the order of the cards in the document; cols the cards column by column, top to bottom; tail
+ * the parent's own items ({x, y, w, h, last: nothing comes after it in the parent}), null without any.
  */
 const parents = async (page) => (await settled(page)) || page.locator('.pack .pk-boxes').evaluateAll((levels) => levels.map((level) => {
   const cs = getComputedStyle(level);
   const r = (e) => { const b = e.getBoundingClientRect(); return { key: e.dataset.key, x: b.x, y: b.y, w: b.width, h: b.height }; };
   const cols = [...level.children].filter((c) => c.classList.contains('pk-col')).map((c) => [...c.children].map(r));
+  const tail = [...level.children].find((c) => c.classList.contains('pk-tail'));
   return {
+    tail: tail ? { ...r(tail), key: 'the items', last: tail === level.lastElementChild } : null,
     parent: level.dataset.parent, gap: parseFloat(cs.columnGap), min: parseFloat(cs.getPropertyValue('--card-min')), width: level.clientWidth,
     top: level.getBoundingClientRect().y, left: level.getBoundingClientRect().x + parseFloat(cs.paddingLeft), cols, dom: [...level.querySelectorAll(':scope > .pk-col > *')].map((e) => e.dataset.key),
-    stray: [...level.children].filter((c) => !c.classList.contains('pk-col')).length,
+    stray: [...level.children].filter((c) => !c.classList.contains('pk-col') && c !== tail).length,
   };
 }));
 
@@ -68,8 +74,26 @@ function checkParents(all, width, order = {}) {
       });
     });
     const last = p.cols[p.cols.length - 1][0];
-    expect(Math.abs(last.x + last.w - (p.left + p.width)), `${what}: the columns fill the width`).toBeLessThan(1.5);
+    // The parent's own items: after the cards in the document, and either beside them, in a last column of
+    // their own, or under columns that are next to each other: as wide as those, right under the tallest.
+    const beside = !!p.tail && Math.abs(p.tail.y - p.top) < 1.5 && p.tail.x > last.x + last.w;
+    if (p.tail) {
+      expect(p.tail.last, `${what}: the items come last`).toBe(true);
+      if (beside) expect(Math.abs(p.tail.x - (last.x + last.w + p.gap)), `${what}: the items' column is next to the last one`).toBeLessThan(1.5);
+      else {
+        const over = p.cols.filter((col) => col[0].x > p.tail.x - 1.5 && col[0].x + col[0].w < p.tail.x + p.tail.w + 1.5);
+        expect(over.length, `${what}: the items are under whole columns`).toBeGreaterThan(0);
+        expect(Math.abs(over[0][0].x - p.tail.x), `${what}: the items start where a column does`).toBeLessThan(1.5);
+        const end = over[over.length - 1][0];
+        expect(Math.abs(end.x + end.w - (p.tail.x + p.tail.w)), `${what}: the items end where a column does`).toBeLessThan(1.5);
+        const bottom = Math.max(...over.map((col) => col[col.length - 1].y + col[col.length - 1].h));
+        expect(Math.abs(p.tail.y - (bottom + p.gap)), `${what}: the items are right under the columns above them`).toBeLessThan(1.5);
+      }
+    }
+    const right = beside ? p.tail.x + p.tail.w : last.x + last.w;
+    expect(Math.abs(right - (p.left + p.width)), `${what}: the columns fill the width`).toBeLessThan(1.5);
     // Nothing overlaps.
+    if (p.tail) cards.push(p.tail);
     for (const a of cards) for (const b of cards) {
       if (a === b) continue;
       const overlap = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 1 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 1;
@@ -77,6 +101,7 @@ function checkParents(all, width, order = {}) {
     }
     // The document's order is the screen's: down the first column, then the next.
     expect(p.cols.flat().map((c) => c.key), `${what}: order`).toEqual(p.dom);
+    if (p.tail) cards.pop();
     // The cards that share columns with others keep their reading order.
     if (order[p.parent]) {
       const stacked = p.cols.filter((col) => col.length > 1 || col[0].w - narrow < 1.5).flat().map((c) => c.key);
@@ -85,11 +110,13 @@ function checkParents(all, width, order = {}) {
   }
 }
 
-/** How many tracks a parent's columns take: each column's width in tracks, added up. */
+/** How many tracks a parent's columns take: each column's width in tracks, added up (with the items' own column, if they have one). */
 const tracksOf = (p) => {
   const fit = Math.max(1, Math.floor((p.width + p.gap) / (p.min + p.gap)));
   const track = (p.width - (fit - 1) * p.gap) / fit;
-  return { fit, used: p.cols.reduce((t, col) => t + Math.round((col[0].w + p.gap) / (track + p.gap)), 0) };
+  const widths = p.cols.map((col) => col[0].w);
+  if (p.tail && Math.abs(p.tail.y - p.top) < 1.5 && p.tail.x > p.left + 1.5) widths.push(p.tail.w);
+  return { fit, used: widths.reduce((t, w) => t + Math.round((w + p.gap) / (track + p.gap)), 0) };
 };
 
 test('within each parent the cards fill the width in columns, a column of several one track wide, in reading order', async ({ page, pack }) => {
@@ -101,7 +128,7 @@ test('within each parent the cards fill the width in columns, a column of severa
     await page.setViewportSize({ width, height: 900 });
     await openList(page, list);
     const all = await parents(page);
-    checkParents(all, width, { top: [...tops.map(id), 'loose'] });
+    checkParents(all, width, { top: tops.map(id) });
     const top = all.find((p) => p.parent === 'top');
     // As many tracks as fit, every one of them used (by one column each, or one wider column).
     expect(tracksOf(top), `top-level tracks at ${width}px`).toEqual({ fit: columns, used: columns });
@@ -187,4 +214,95 @@ test('drag and drop works across columns, onto a card and out to the top level',
   await done;
   expect((await pack.fetch(list.id)).entry('Kitchen Pantry').container).toBeNull();
   checkParents(await parents(page), 1500);
+});
+
+// A container with a tall box and a short one, and a few items of its own: the car.
+const HOLE = [
+  ['Car', null], ['Camp Bin', 'Car'], ['Cooler', 'Car'], ['Water', 'Cooler'],
+  ...['Tent, 3-Person', 'Sleeping Bag', 'Camp Stove', 'Headlamp', 'Rain Jacket', 'Socks', 'T-Shirt', 'Trousers', 'Gloves', 'Wool Hat'].map((n) => [n, 'Camp Bin']),
+  ['Camp Chair', 'Car'], ['Lantern, Gas', 'Car'],
+];
+
+test('the items of a container fill the room under the shorter of its boxes, rather than going under them all', async ({ page, pack }) => {
+  const list = await pack.list('Hole', HOLE);
+  // Two tracks inside the car: the bin (ten rows) in one, the cooler (one row) in the other.
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await openList(page, list);
+  const car = async () => (await parents(page)).find((p) => p.parent === `c${pack.itemId('Car')}`);
+  let p = await car();
+  checkParents(await parents(page), 1000);
+  expect(p.cols.map((col) => col.length)).toEqual([1, 1]);
+  const [bin, cooler] = p.cols.map((col) => col[0]);
+  expect(bin.h).toBeGreaterThan(cooler.h + 100);
+  // The car's two items are under the cooler, beside the bin: the car is no taller than its bin makes it.
+  expect(await box(page, 'Car').locator(':scope > .pk-body > .pk-boxes > .pk-tail .row.entry').evaluateAll((els) => els.map((e) => e.dataset.name))).toEqual(['Camp Chair', 'Lantern, Gas']);
+  expect(Math.abs(p.tail.x - cooler.x)).toBeLessThan(1.5);
+  expect(Math.abs(p.tail.w - cooler.w)).toBeLessThan(1.5);
+  expect(Math.abs(p.tail.y - (cooler.y + cooler.h + p.gap))).toBeLessThan(1.5);
+  expect(p.tail.y + p.tail.h).toBeLessThanOrEqual(bin.y + bin.h + 1.5);
+  // They come last in reading order, after everything in the boxes.
+  expect((await rowNames(page)).slice(-2)).toEqual(['Camp Chair', 'Lantern, Gas']);
+  // Their rows go by the width they have, not the car's: a row under one box is as narrow as that box, and takes two lines.
+  expect((await row(page, 'Camp Chair').boundingBox()).height).toBeGreaterThan(40);
+
+  // On a phone there is one column, and the items are under it.
+  await page.setViewportSize({ width: 600, height: 900 });
+  p = await car();
+  checkParents(await parents(page), 600);
+  expect(p.cols.length).toBe(1);
+  expect(p.tail.y).toBeGreaterThan(p.cols[0][1].y + p.cols[0][1].h);
+
+  // Paper has the items after the container's boxes, as they are drawn; the screen takes them back in afterwards.
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await settled(page);
+  const after = () => box(page, 'Car').locator(':scope > .pk-body > .pk-boxes + .pk-tail').count();
+  expect(await after()).toBe(0);
+  await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
+  expect(await after()).toBe(1);
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  expect(await after()).toBe(0);
+  p = await car();
+  expect(Math.abs(p.tail.x - p.cols[1][0].x)).toBeLessThan(1.5);
+});
+
+// A container with compartments and a box of its own, and nothing packed straight into it.
+const STAY = [
+  ['Daypack', null], ['Passport', 'Daypack', { compartment: 'Front Pocket' }], ['Camera', 'Daypack', { compartment: 'Main' }],
+  ['Power Bank', 'Daypack', { compartment: 'Main' }], ['Hygiene Kit', 'Daypack'], ['Toothbrush', 'Hygiene Kit'], ['Comb', 'Hygiene Kit'],
+];
+
+test('a container\'s first item of its own leaves its boxes and compartments in their columns', async ({ page, pack }) => {
+  const list = await pack.list('First', STAY);
+  await page.setViewportSize({ width: 1300, height: 900 });
+  await openList(page, list);
+  const pack0 = async () => (await parents(page)).find((p) => p.parent === `c${pack.itemId('Daypack')}`);
+  let p = await pack0();
+  const before = p.cols.map((col) => col.map((c) => c.key));
+  expect(before.length).toBeGreaterThan(1);
+  expect(p.tail).toBeFalsy();
+  // An item straight into the daypack, in no compartment.
+  await row(page, 'Daypack').hover();
+  await row(page, 'Daypack').locator('button.add-inside').click();
+  await page.keyboard.type('socks');
+  await page.locator('.combo-opt', { hasText: 'Socks' }).first().click();
+  const done = saved(page, 'POST');
+  await page.keyboard.press('Enter');
+  await done;
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(box(page, 'Daypack').locator(':scope > .pk-body > .pk-boxes > .pk-tail .row.entry[data-name="Socks"]')).toBeVisible();
+  p = await pack0();
+  expect(p.cols.map((col) => col.map((c) => c.key))).toEqual(before);
+  expect(p.tail).toBeTruthy();
+  checkParents(await parents(page), 1300);
+  // And when it goes again.
+  await row(page, 'Socks').hover();
+  const gone = saved(page, 'DELETE');
+  await row(page, 'Socks').locator('button.delete').click();
+  await gone;
+  await expect(row(page, 'Socks')).toHaveCount(0);
+  p = await pack0();
+  expect(p.cols.map((col) => col.map((c) => c.key))).toEqual(before);
+  expect(p.tail).toBeFalsy();
+  checkParents(await parents(page), 1300);
 });

@@ -2,10 +2,35 @@
    pages have beyond Burrow's editable tables and its page of sections
    (_ui/css/base.css: .live-table, .settings-layout). */
 
+/* The column headers that sort (js/list/sort.js sortableHeader), as the
+   planner's: Burrow's base.css has the pointer and the hover. A sorted
+   column's arrow carries its place in the order as a tiny badge right
+   beneath it (glyph over badge), so it adds no width beyond the arrow; the
+   label gives way (an ellipsis) before the arrow is clipped. */
+.row.header .sortable:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.row.header .sorted { color: var(--fg); }
+.row.header .sort-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row.header .sort-arrow { display: inline-flex; flex-direction: column; align-items: center; flex: 0 0 auto; font-size: 12px; line-height: 1; }
+.row.header .sort-glyph { display: block; line-height: 11px; }
+.row.header .sort-index {
+  display: block; margin-top: 1px;
+  font-size: 7px; line-height: 9px; min-width: 9px; height: 9px; padding: 0 1px;
+  border-radius: 5px; background: var(--accent); color: var(--accent-fg);
+  text-align: center; font-weight: 700; font-family: var(--font);
+}
+
 /* An item's compartments in the Items table: their names, as the button that
-   opens the editor (js/compartments.js). */
+   opens the editor (js/compartments.js), cut short with an ellipsis only
+   when the cell is too narrow for them. The button's text lines up with the
+   header's label: the span holding it is pulled 4px into the cell's padding,
+   as far as the button's own padding. (The span, not the button: the span
+   is as wide as the button, and with the button pulled instead it came out
+   4px narrower than it, so that the button, at most as wide as the span, lost
+   its last 4px to an ellipsis it did not need, and its left edge to the
+   span's overflow.) */
+.ref-table .computed:has(> button.link) { margin-left: -4px; }
 .ref-table button.link {
-  max-width: 100%; padding: 1px 4px; margin-left: -4px; border: 1px solid transparent; border-radius: 4px; background: none;
+  max-width: 100%; padding: 1px 4px; border: 1px solid transparent; border-radius: 4px; background: none;
   color: var(--fg); font: inherit; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
 }
 .ref-table button.link:hover { border-color: var(--border); background: var(--bg); }
@@ -22,6 +47,11 @@
 .comp-add-row { display: flex; gap: 8px; }
 .comp-add-row .comp-new { flex: 1 1 auto; min-width: 0; }
 .comp-add-row .comp-add { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; }
+/* A new container's compartments, typed in a new row of the Items table,
+   separated by commas: only a container has any, so until Container is
+   ticked the box is dashed and greyed, and says so. */
+.ref-table .row.new .compartments-input:disabled { color: var(--fg-muted); background: transparent; border-style: dashed; }
+.ref-table .row.new .compartments-input:disabled::placeholder { font-style: italic; }
 
 /* Where an item is stored (js/places.js): a button that names the places
    picked, cut short with an ellipsis when they do not fit, and opens the
@@ -53,7 +83,9 @@
 .icon-grid .icon-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .icon-grid .icon-opt[aria-selected="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .icon-credit { font-size: 11px; }
-.ref-table .cat-icon-slot { display: inline-flex; flex: none; }
+/* (The icon before an item's name stands a little in from the cell's edge,
+   about where the header's label starts.) */
+.ref-table .cat-icon-slot { display: inline-flex; flex: none; margin-left: 4px; }
 .ref-table .cat-icon-slot:empty { display: none; }
 .ref-table .cat-icon-slot .cat-icon { width: 18px; height: 18px; margin-right: 2px; }
 

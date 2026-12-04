@@ -15,7 +15,7 @@ portal's shared front end, the same as in the other apps.
 |---|---|
 | **Lists** | Every list, ordinary ones apart from the templates, with how its entries split between the statuses. Make a list from scratch or by combining other lists; rename, copy, delete. |
 | **A list** | The list as boxes within boxes: every container is a box, the containers inside it sit in columns in it, and the items packed into it are listed inside with all their fields (quantity, unit, category, where it is stored, status, notes). Entries and boxes are tinted by status. Containers open and close, one at a time or all at once. The arrow keys move the selection and a status's key assigns it. Add items, set quantities and notes, move things between containers. |
-| **Library** | The master list of items, each with a category, the places it is stored in when not in use (other items: a closet, a shelf, a bin), whether it is a container, and a container's compartments; and the categories themselves. |
+| **Library** | The master list of items, each with a category, the places it is stored in when not in use (other items: a closet, a shelf, a bin), whether it is a container, and a container's compartments; and the categories themselves. Sort either table by any of its columns. The items can also be seen as a hierarchy: where everything is kept, containers as boxes holding what is stored in them, as on a list. |
 | **Settings** (gear) | The statuses: name, colour and shortcut key, ranked from the worst to the best. A reference of the keys a list answers to. |
 
 The specification this was built from is [spec.md](spec.md); what was decided
@@ -234,6 +234,37 @@ something other items can be packed inside. A category can carry an icon
 and a colour; the icon is shown before the names of its items, in the
 library and on lists.
 
+**The Library's tables sort** as a list does, and as the planner's tables
+do: click a column's header to sort by it (ascending, or for a count the
+most first), again to turn it round, a third time to stop; headers clicked
+in turn sort by each in that order, and a sorted header shows its arrow and,
+with several, its place. The Sort button in the title bar shows the same
+columns, to flip, remove or add to ("+ then by…"), and goes back to the
+plain order, by name. Items sort by name, category, where they are stored,
+whether they are a container (containers first), and how many compartments,
+lists and things stored in them they have; categories by name, icon, colour
+and how many items they have. What has nothing to sort by (no places, no
+icon or colour; compartments, for what is not a container) comes last
+either way round. The sort is remembered in the browser, for each of the two
+tables. A row added or edited stays where it is until the sort changes or
+the page is opened again.
+
+**The Library as a hierarchy.** The Items section has two views, chosen
+with Table / Hierarchy in the title bar (the choice is remembered in the
+browser). The hierarchy draws where everything is kept the way a list is
+drawn: every container is a box holding what is stored in it, the containers
+kept there as boxes of their own, its compartments, and its items; the
+containers that are stored nowhere stand at the top level, and the items
+stored nowhere are in a box of their own, last. An item stored in several
+places is shown in each, with a note of the others ("also in Hall Closet");
+a container stored in two places is drawn in both, with everything in it. A
+box and a row take the colour of the item's category (grey without one). The
+filter box and the sort are the Library's own: the filter keeps what matches
+and the containers it is in, and what shares a place is sorted among itself,
+the containers first. Containers open and close, one at a time or all at
+once, and which are closed is remembered. The view only shows: the button at
+the end of a row leads to the item's row in the table, where it is changed.
+
 **Where things are stored** is other items: the places are containers in
 the library like any other ("Hall Closet", "Garage Shelf A"), and an item is
 stored in any number of them, or in none: a headlamp that lives in the desk
@@ -259,11 +290,14 @@ rules keep that a tree:
   container: change the quantity instead.
 
 A container can have **compartments** (a backpack's lid pocket, a car's
-boot), made in the Library. On a list, anything inside the container can be
-put in one of its compartments, or left in none; the container's box shows
-its contents compartment by compartment. The rule above still counts the
-container as one place: socks cannot be in two compartments of the same
-backpack.
+boot): typed in when the container is made, the names separated by commas
+("Main, Lid Pocket, Side Pocket"), in its new row in the Library or in the
+New item dialog a list opens for a name not in the library yet; or made
+later in the Library, with the button in the container's row. On a list,
+anything inside the container can be put in one of its compartments, or
+left in none; the container's box shows its contents compartment by
+compartment. The rule above still counts the container as one place: socks
+cannot be in two compartments of the same backpack.
 
 A container's status is its own. Packing everything inside the backpack does
 not mark the backpack packed, and marking the backpack does not touch what is
@@ -341,7 +375,11 @@ are drawn as boxes ahead of the items).
 out in columns of one width, as many as fit, each box directly under the
 one above it in its column. They run in reading order: down the first
 column, then the next, so the first boxes are at the top left; the
-arrangement that makes the container shortest is chosen. A box that grows
+arrangement that makes the container shortest is chosen. The items packed
+straight into a container that has boxes too come after the boxes, where
+there is room: under the shorter boxes, beside a taller one, when they fit
+there; in a column of their own beside the boxes; or under them all, across
+the whole width. A box that grows
 (an entry added, notes typed) stays in its column; the columns are worked
 out again when boxes come or go, the sort or filter changes, the window is
 resized, or every container is opened or closed. On a phone it is one
@@ -469,7 +507,16 @@ the place to change it is named.
     columns in reading order (put back just before printing, so the paper is
     the same from any screen and a wide box leaves no hole), and a list of
     items in columns as wide as fit (the screen's columns of rows give way);
-    the screen's arrangement comes back after printing.
+    the screen's arrangement comes back after printing. Since 0.6.0 the
+    items of a parent that has boxes too (a container's own items; at the
+    top level, what is in no container) are not a row under all its boxes:
+    they are placed with the columns, under the run of neighbouring columns
+    that leaves the parent shortest (as wide as those, their rows in as many
+    columns; the widest such run, then the leftmost), or in a last column of
+    their own, whichever arrangement of boxes and items is shortest and
+    leaves least empty. They stay where they are put while rows come and go,
+    as the boxes do. They are last in reading order either way, and on paper
+    they follow the boxes as before.
 22. **Dragging is for a mouse.** On a touch screen the move menu does the
     same; entries are not reordered by dragging (there is no manual order).
 
@@ -680,12 +727,13 @@ static/                    the UI's own files (embedded); the shared front end i
     js/newlist.js          the New list dialog
     js/pages/              lists.js, list.js (the list page's controller), library.js, settings.js
     js/list/model.js       entries -> tree (by container and compartment), filtering
-    js/list/sort.js        the multi-column sort and its menu
-    js/compartments.js     the editor for a container's compartments
+    js/list/sort.js        the multi-column sort, its menu and sortable headers (a list's and the Library's)
+    js/compartments.js     the editor for a container's compartments, and the box for a new one's
     js/places.js           the "Stored in" picker (the containers, each with its compartments)
     js/caticons.js         the picker of a category's icon (a searchable grid)
     js/list/boxes.js       the view of a list: boxes within boxes, movement by position
-    js/list/masonry.js     the boxes of each container in columns, a much taller one across several
-    css/                   app.css (status chips), lists.css, list.css (the boxes; print), config.css
+    js/list/masonry.js     the boxes of each container in columns, a much taller one across several, its items where there is room
+    js/library/hierarchy.js  the Library as a hierarchy: where everything is kept, drawn as a list is
+    css/                   app.css (status chips), lists.css, list.css (the boxes; print), config.css, library.css (the hierarchy)
 e2e/                       Playwright tests; prefix-proxy.js stands in for the portal
 ```

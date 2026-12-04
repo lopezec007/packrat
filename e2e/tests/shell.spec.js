@@ -36,7 +36,7 @@ test('the title bar is Burrow\'s: the way home, the rat, the pages, the version,
 
   // The same stylesheets as every Burrow app, before Packrat's own (the server stamps each address with its version).
   const sheets = await page.locator('link[rel="stylesheet"]').evaluateAll((ls) => ls.map((l) => l.getAttribute('href').replace(/\?v=\w+$/, '')));
-  expect(sheets).toEqual(['_ui/css/tokens.css', '_ui/css/base.css', 'css/app.css', 'css/config.css', 'css/lists.css', 'css/list.css']);
+  expect(sheets).toEqual(['_ui/css/tokens.css', '_ui/css/base.css', 'css/app.css', 'css/config.css', 'css/lists.css', 'css/list.css', 'css/library.css']);
 
   // With no portal in front (development), the Burrow menu says so.
   await page.locator('#btn-burrow').click();

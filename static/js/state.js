@@ -8,9 +8,11 @@
 //   await saveRef('items', null, {name: 'Comb', ...})   -> create
 //   await saveRef('statuses', 3, {color: '#d62828'})    -> update
 //   await removeRef('item_categories', 4)
+//   await createItem({name: 'Daypack', ...}, ['Main', 'Lid Pocket'])   -> an item and its compartments
 
 import { api } from './api.js';
 import { makeRefData } from '../_ui/js/refdata.js';
+import { toast } from './util.js';
 
 export const REF_TABLES = ['item_categories', 'statuses', 'items', 'compartments'];
 
@@ -104,6 +106,34 @@ export function categoryIcon(categoryId) {
 
 /** A container's compartments, in the order they were made (by id). */
 export const compartmentsOf = (itemId) => ref.compartments.filter((c) => c.item_id === itemId).sort((a, b) => a.id - b.id);
+
+/**
+ * Create an item and then, when it is a container, its compartments, one
+ * after the other in the order given (they are shown in the order they were
+ * made). Resolves to the item; the cache has the compartments by then. The
+ * item failing rejects as saveRef does. A compartment failing does not undo
+ * the item: the ones that could not be made are named in a toast (they can
+ * be added from the Library), and the item is still returned.
+ *
+ *   await createItem({name, item_category_id, places, is_container: true}, ['Main', 'Lid Pocket'])
+ */
+export async function createItem(body, compartments = []) {
+  const item = await saveRef('items', null, body);
+  const failed = [];
+  for (const name of item.is_container ? compartments : []) {
+    try {
+      await saveRef('compartments', null, { item_id: item.id, name });
+    } catch (e) {
+      failed.push({ name, why: e.message });
+    }
+  }
+  if (failed.length) {
+    const names = failed.map((f) => `“${f.name}”`).join(', ');
+    const one = failed.length === 1;
+    toast(`Made ${item.name}, but not ${one ? 'its compartment' : 'the compartments'} ${names} (${String(failed[0].why).replace(/\.$/, '')}). Add ${one ? 'it' : 'them'} from the Library.`, { ms: 9000 });
+  }
+  return item;
+}
 
 /** The statuses in the order they are shown everywhere: by rank, from the worst to the best. */
 export const statuses = () => [...ref.statuses].sort((a, b) => a.rank - b.rank || a.id - b.id);

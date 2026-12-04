@@ -3,8 +3,8 @@
 // follow what is inside), with a heading that carries the container's fields
 // and a chip for each status found among the entries directly inside it.
 // Inside it sit the boxes of the containers it holds, as a masonry of cards
-// (list/masonry.js), and under them the items packed straight into it, as a list
-// with all their fields: quantity and unit, category, where the item is
+// (list/masonry.js), and under them, where there is room, the items packed
+// straight into it, as a list with all their fields: quantity and unit, category, where the item is
 // stored, status and notes. A container's compartments are drawn as plain
 // boxes of their own inside it, ahead of what is in no compartment. Every
 // row is tinted by its status, so the page reads as a map of what is packed
@@ -320,8 +320,11 @@ export function boxesView(st, act) {
   /** An empty container still shows its compartments (somewhere to add to), unless it was closed. */
   const sectionsOpen = (n) => !n.children.length && !st.filtering && !st.collapsed.has(n.row.item_id) && compartmentsOf(n.row.item_id).length > 0;
 
-  /** A list of rows, with the add-entry row first when it belongs here. */
-  const list = (rows, draftEl = null) => el('div', { class: 'pk-list', role: 'group' }, draftEl, rows.map(entryRow));
+  /**
+   * A list of rows, with the add-entry row first when it belongs here. {tail}: the items of a place
+   * that has boxes too, which the layout puts under them where there is room (list/masonry.js, "The items").
+   */
+  const list = (rows, draftEl = null, { tail = false } = {}) => el('div', { class: `pk-list${tail ? ' pk-tail' : ''}`, role: 'group' }, draftEl, rows.map(entryRow));
 
   /**
    * One compartment of a container: a plain box with the compartment's name,
@@ -341,7 +344,7 @@ export function boxesView(st, act) {
         }, icon('plus', { size: 12 }))),
       adding ? list([], draft.el) : null,
       boxes.length ? el('div', { class: 'pk-boxes', dataset: { parent: `k${c.id}` } }, boxes.map((b) => box(b, draftFor))) : null,
-      items.length ? list(items) : null);
+      items.length ? list(items, null, { tail: boxes.length > 0 }) : null);
   }
 
   /**
@@ -363,7 +366,7 @@ export function boxesView(st, act) {
       sections.length || boxes.length ? el('div', { class: 'pk-boxes', dataset: { parent: `c${n.row.item_id}` } },
         sections.map((c) => section(n, c, kids.filter((k) => k.compartment === c.id), draftFor)),
         boxes.map((b) => box(b, draftFor))) : null,
-      items.length ? list(items) : null);
+      items.length ? list(items, null, { tail: sections.length > 0 || boxes.length > 0 }) : null);
     return el('section', {
       class: `pk-box${body.childElementCount ? '' : ' closed'}`, style: `--c: ${statusColor(n.row.status_id)}`,
       // level: how deep the container is, for the framing (0 = the outermost; 3 stands for anything deeper).
@@ -391,9 +394,9 @@ export function boxesView(st, act) {
       adding = el('section', { class: 'pk-box loose adding' }, list([], draft.el));
     }
     outer.append(...boxes.map((b) => box(b, draftFor)));
-    // What is on the list without being in anything.
+    // What is on the list without being in anything (beside containers, it goes under them where there is room).
     if (loose.length) {
-      outer.append(el('section', { class: 'pk-box loose', 'aria-label': 'Not in a container', dataset: { container: '', key: 'loose' } },
+      outer.append(el('section', { class: `pk-box loose${boxes.length ? ' pk-tail' : ''}`, 'aria-label': 'Not in a container', dataset: { container: '', key: 'loose' } },
         boxes.length ? el('div', { class: 'pk-loose-head' }, 'Not in a container') : null, list(loose)));
     }
 

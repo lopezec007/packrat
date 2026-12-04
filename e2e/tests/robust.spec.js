@@ -223,7 +223,7 @@ test('leaving a page closes its dialogs, and a page still loading does not leak 
   await page.waitForTimeout(800);
   await expect(page.locator('.list-switch')).toHaveCount(0);
   await expect(page.locator('.legend-row')).toHaveCount(0);
-  await expect(page.locator('.pack')).toHaveCount(0);
+  await expect(page.locator('.pack:not(.lib)')).toHaveCount(0); // (the Library's own hierarchy is a .pack.lib)
   await expect(page).toHaveTitle(/Library/);
 });
 

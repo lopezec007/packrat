@@ -216,3 +216,27 @@ test('Enter saves a new item and opens the next one, with the same category and 
   await expect(refRow(page, c)).toBeVisible();
   await expect(draft(page)).toHaveCount(0);
 });
+
+test('a container’s compartments are cut short only when their cell is too narrow for them', async ({ page }) => {
+  await page.goto('/#/library');
+  // (scrollWidth > clientWidth: the text is cut, with an ellipsis.)
+  const cut = (name) => refRow(page, name).locator('.compartments-btn').evaluate((b) => b.scrollWidth > b.clientWidth);
+  // At the default 1500px there is room for the Daypack's three, and for two and for "Add…" whatever the window.
+  await expect(refRow(page, 'Daypack').locator('.compartments-btn')).toHaveText('Main, Front Pocket, Side Pocket');
+  expect(await cut('Daypack')).toBe(false);
+  expect(await cut('Suitcase, Large')).toBe(false);
+  expect(await cut('Blue Backpack')).toBe(false);
+  // The button lies wholly inside its cell, its text in line with the header's label.
+  const [btn, cell, head] = await Promise.all([
+    refRow(page, 'Suitcase, Large').locator('.compartments-btn').boundingBox(),
+    refRow(page, 'Suitcase, Large').locator('[data-col="compartments"]').boundingBox(),
+    page.locator('.ref-table .row.header [data-col="compartments"]').boundingBox(),
+  ]);
+  expect(btn.x).toBeGreaterThanOrEqual(cell.x);
+  expect(Math.abs(btn.x + 5 - (head.x + 8))).toBeLessThanOrEqual(1.5); // (the button's border and padding: 5px; the header's padding: 8px)
+  // In a narrow window the Daypack's are cut short, with an ellipsis.
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await expect.poll(() => cut('Daypack')).toBe(true);
+  await expect(refRow(page, 'Daypack').locator('.compartments-btn')).toHaveCSS('text-overflow', 'ellipsis');
+  expect(await cut('Suitcase, Large')).toBe(false);
+});

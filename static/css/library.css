@@ -1,0 +1,48 @@
+/* The Library as a hierarchy (js/library/hierarchy.js): the boxes within
+   boxes of a list (css/list.css: .pack, .pk-box, .pk-comp, .pk-list and the
+   masonry), with rows of the library's own: an item's name, then its
+   category and the other places it is stored in, then the button that shows
+   it in the table. --c is the colour of the item's
+   category (grey without one), where a list has the status's. */
+.pack.lib { min-height: 0; padding-top: 0; }
+/* A narrow box: the name with the button, and the rest on a line under it.
+   (A container's heading is named too, to outdo the list's rule for one.) */
+.pack.lib .row.entry, .pack.lib .pk-box > .row.entry.container {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "name actions" "meta meta";
+  padding-top: 2px; padding-bottom: 2px; min-height: 0;
+}
+.pack.lib .row.entry > .name { grid-area: name; }
+.pack.lib .row.entry > .lib-meta { grid-area: meta; gap: 0; padding-top: 0; color: var(--fg-muted); font-size: 12px; }
+.pack.lib .row.entry > .actions { grid-area: actions; justify-content: flex-end; }
+.pack.lib .row.entry:not(.new) > .name { cursor: default; }
+.pack.lib .lib-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pack.lib .lib-meta > .category { flex: 0 0 auto; }
+.pack.lib .lib-meta > span + span::before { content: "·"; margin: 0 6px; }
+.pack.lib .row.dim .lib-meta { opacity: 0.55; }
+/* The button of a row comes out under the pointer, as a list's do, but is
+   only made see-through, not hidden: nothing is selected here to bring it
+   out, so Tab has to reach it as it is (and it shows once it has the focus). */
+.pack.lib .row.entry:not(.new):not(:hover):not(.selected):not(:focus-within) .actions > button { visibility: visible; opacity: 0; }
+/* How many items are stored directly in a container: a chip on its heading, as a list's are, in grey. */
+.pack.lib .inside-chip { --c: var(--fg-muted); --t: var(--bg); }
+/* A box with room for it: one line. */
+@media screen { @container (min-width: 340px) {
+  .pack.lib .row.entry, .pack.lib .pk-box > .row.entry.container {
+    grid-template-columns: minmax(150px, 1.2fr) minmax(0, 1fr) auto;
+    grid-template-areas: "name meta actions"; padding-top: 0; padding-bottom: 0; min-height: 32px;
+  }
+  .pack.lib .row.entry > .lib-meta { font-size: 13px; }
+} }
+/* A phone: the button is always there (nothing is selected here, and there is no pointer to bring it out). */
+@media screen and (max-width: 760px) {
+  .pack.lib .row.entry, .pack.lib .pk-box > .row.entry.container { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name actions" "meta meta"; }
+  .pack.lib .row.entry:not(.new):not(.selected) > .actions { display: flex; padding: 2px 6px; }
+  .pack.lib .row.entry > .actions > button { width: 30px; height: 26px; }
+}
+@media print {
+  .pack.lib .row.entry, .pack.lib .pk-box > .row.entry.container { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "name meta"; }
+  .pack.lib .row.entry > .lib-meta { display: block; font-size: 8px; }
+  .pack.lib .lib-meta > span { display: inline; overflow: visible; white-space: normal; }
+  .pack.lib .row.entry > .actions { display: none; }
+}

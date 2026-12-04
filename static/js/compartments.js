@@ -2,6 +2,11 @@
 // a dialog that lists them, lets each be renamed or deleted, and adds new
 // ones. Opened from the Library's Items table.
 //
+// A container being made (a new row in the Library, the "New item" dialog
+// of a list) can be given its compartments straight away: one text box,
+// the names separated by commas (compartmentsInput below; state.js
+// createItem makes the item and then them).
+//
 // On a list, an entry that is in a container can be put in one of the
 // container's compartments. Deleting a compartment leaves what was in it in
 // the container, in no compartment.
@@ -10,6 +15,71 @@ import { ref, saveRef, removeRef, reloadRef, compartmentsOf, placesIn } from './
 import { el, toast, sentence, plural } from './util.js';
 import { icon } from './icons.js';
 import { modal } from './widgets.js';
+
+/** The longest name a compartment can have (as the server counts: characters, not bytes). */
+const MAX_NAME = 127;
+
+/**
+ * The compartments typed into one box, separated by commas: {names} in the
+ * order typed (trimmed, empty ones and repeats left out: "Main, main" is one,
+ * as the server would refuse the second) or {error} naming the one that is
+ * too long.
+ */
+export function parseCompartmentNames(text) {
+  const names = [];
+  const seen = new Set();
+  for (const raw of String(text ?? '').split(',')) {
+    const name = raw.trim();
+    if (!name) continue;
+    const folded = name.toLocaleLowerCase();
+    if (seen.has(folded)) continue;
+    if ([...name].length > MAX_NAME) {
+      return { error: `The compartment “${[...name].slice(0, 24).join('')}…” has too long a name (at most ${MAX_NAME} characters).` };
+    }
+    seen.add(folded);
+    names.push(name);
+  }
+  return { names };
+}
+
+/**
+ * The text box for the compartments of a container not made yet. It can only
+ * be typed in while the item is a container (enable(true), when its
+ * Container box is ticked); disabled, it says why.
+ *
+ *   const b = compartmentsInput({label: 'Compartments', cls: 'cell-input'});
+ *   b.el                  the <input>
+ *   b.enable(on)          the item is (not) a container
+ *   b.read()              -> {value: ['Main', 'Lid Pocket']} | {value: null} (none, or not a container) | {error}
+ *   b.clear()
+ */
+export function compartmentsInput({ label = 'Compartments', cls = '', id = null } = {}) {
+  const input = el('input', {
+    type: 'text', class: `compartments-input ${cls}`.trim(), id, autocomplete: 'off', spellcheck: 'false', 'aria-label': label,
+  });
+  input.addEventListener('input', () => input.classList.remove('invalid'));
+  function enable(on) {
+    input.disabled = !on;
+    input.placeholder = on ? 'Main, Lid Pocket, …' : 'Containers only';
+    input.title = on
+      ? 'The compartments to give it, separated by commas: Main, Lid Pocket, Side Pocket (more can be added later)'
+      : 'Only a container has compartments: tick Container to give it some';
+    if (!on) input.classList.remove('invalid');
+  }
+  enable(false);
+  return {
+    el: input,
+    enable,
+    read() {
+      if (input.disabled) return { value: null };
+      const r = parseCompartmentNames(input.value);
+      if (r.error) return r;
+      return { value: r.names.length ? r.names : null };
+    },
+    mark(bad) { input.classList.toggle('invalid', !!bad); },
+    clear() { input.value = ''; input.classList.remove('invalid'); },
+  };
+}
 
 /**
  * Open the editor for an item's compartments; resolves when it is closed.
