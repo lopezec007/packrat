@@ -106,7 +106,7 @@ test('the Sort menu in the Library: columns in order, flipped, removed; the sort
   await page.locator('#btn-sort').click();
   await expect(page.locator('.sort-panel')).toContainText('Sorted by name');
   await expect(page.locator('.sort-panel .sort-note')).toContainText('column’s header');
-  await expect(page.locator('.sort-add option')).toHaveText(['+ sort by…', 'Name', 'Category', 'Stored in', 'Container', 'Compartments', 'On lists', 'Stored here']);
+  await expect(page.locator('.sort-add option')).toHaveText(['+ sort by…', 'Name', 'Category', 'Stored in', 'Container', 'Compartments', 'Warning', 'On lists', 'Stored here']);
   // By how many compartments, the most first; what is not a container has none to count and comes last.
   await page.locator('.sort-add').selectOption('compartments');
   expect(await shown(page)).toEqual(names('Alpha', 'Charlie', 'Bravo', 'Delta'));

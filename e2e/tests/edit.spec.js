@@ -63,12 +63,11 @@ test('items are added inside a container, and a container is only offered while 
   await expect(page.locator('.combo-opt:not(.create)', { hasText: 'Blue Backpack' })).toHaveCount(0);
   await draft(page).locator('.combo-input').fill('sun hat');
   await expect(option(page, 'Sun Hat')).toBeVisible();
-  // What is already in this container is not offered again, and its name does not create a second item.
+  // What is already in this container is still offered (it can go in again with other notes: notes.spec.js), and says so.
   await draft(page).locator('.combo-input').fill('comb');
-  await expect(page.locator('.combo-opt:not(.create)', { hasText: 'Comb' })).toHaveCount(0);
-  await page.locator('.combo-opt.create').click();
-  await expect(toast(page)).toContainText('already in this place');
-  await expect(page.locator('.modal')).toHaveCount(0);
+  await expect(page.locator('.combo-opt:not(.create)', { hasText: 'Comb' })).toContainText('already here');
+  await expect(page.locator('.combo-opt.create')).toHaveCount(0);
+  // The name of a container on the list does not create a second item.
   await draft(page).locator('.combo-input').fill('blue backpack');
   await page.locator('.combo-opt.create').click();
   await expect(toast(page)).toContainText('already on this list');
@@ -120,11 +119,11 @@ test('a name that is not in the library creates the item on the way, with a new 
   await page.keyboard.press('Escape');
   await expect(page.locator('.popover')).toHaveCount(0);
   await expect(dialog.locator('.places-btn')).toHaveText('Hall Closet');
-  await dialog.locator('button.primary').click();
-  await expect(dialog).toHaveCount(0);
+  // Creating it puts it on the list too: there is nothing more to press.
   const done = saved(page, 'POST');
-  await page.keyboard.press('Enter');
+  await dialog.locator('button.primary').click();
   await done;
+  await expect(dialog).toHaveCount(0);
   await pack.track('items', name);
   await pack.track('item_categories', category);
   await expect(row(page, name)).toBeVisible();
@@ -155,7 +154,7 @@ test('an entry moves into another container and takes its contents along', async
   await row(page, 'Blue Backpack').locator('button.move').click();
   await expect(page.locator('.move-menu button')).toHaveText(['Top level', 'Camp Bin']);
   await page.keyboard.press('Escape');
-  // The socks in the backpack cannot go where there are socks already (the camp bin).
+  // The socks in the backpack cannot go where there are socks already, with the same notes (none): the camp bin.
   await row(page, 'Socks').hover();
   await row(page, 'Socks').locator('button.move').click();
   await expect(page.locator('.move-menu button')).toHaveText(['Top level', 'Car', 'Hygiene Kit']);

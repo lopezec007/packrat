@@ -114,16 +114,20 @@ test('entries are added to a compartment and moved between compartments', async 
   await done;
   expect((await pack.fetch(list.id)).entry('Sun Hat')).toMatchObject({ container: 'Daypack', compartment: 'Side Pocket' });
   await expect(side.locator('.row.entry[data-name="Sun Hat"]')).toBeVisible();
-  // The row stays open in the same compartment for the next one. An item can be in a container only once, whatever
-  // the compartment: the camera is in Main, so it is not offered for the side pocket.
+  // The row stays open in the same compartment for the next one. An item can be in a container only once for each
+  // of its notes, whatever the compartment: the camera is in Main (with no notes), so it is offered for the side
+  // pocket as already here, and without notes it is refused.
   await expect(side.locator('.row.new')).toBeVisible();
   await draft(page).locator('.combo-input').fill('camera');
-  await expect(page.locator('.combo-opt:not(.create)', { hasText: 'Camera' })).toHaveCount(0);
-  await page.keyboard.press('Escape');
+  await expect(page.locator('.combo-opt:not(.create)', { hasText: 'Camera' })).toContainText('already here');
+  await option(page, 'Camera').click();
+  await page.keyboard.press('Enter');
+  await expect(toast(page)).toContainText('“Camera” is already in this place with no notes');
+  await expect(draft(page).locator('.notes-input')).toBeFocused();
   await page.keyboard.press('Escape');
   const refused = await page.request.post(`/api/lists/${list.id}/contents`, { data: { item_id: pack.itemId('Camera'), container_id: pack.itemId('Daypack'), compartment_id: pack.compartmentId('Daypack', 'Side Pocket') } });
   expect(refused.status()).toBe(409);
-  // The box button on the container's heading still adds to the container itself, in no compartment.
+  // The + on the container's heading still adds to the container itself, in no compartment.
   await row(page, 'Daypack').hover();
   await row(page, 'Daypack').locator('button.add-inside').click();
   await page.keyboard.type('comb');

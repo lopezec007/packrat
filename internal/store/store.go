@@ -81,11 +81,12 @@ const (
 var constraintMessages = map[string]string{
 	"un_lists":                        "there is already a list with that name",
 	"un_item_categories":              "there is already an item category with that name",
+	"un_list_categories":              "there is already a list category with that name",
 	"un_items":                        "there is already an item with that name (item names are unique across all categories)",
 	"un_statuses":                     "there is already a status with that name",
 	"un_statuses_shortcut":            "another status already uses that shortcut key",
 	"un_statuses_rank":                "the statuses were being reordered by someone else just now: try again",
-	"un_list_contents":                "that item is already in that place on the list",
+	"un_list_contents":                "that item is already in that place on the list with the same notes: give it different notes",
 	"fk_items_item_category_id":       "this item category still has items in the library: move them to another category first",
 	"fk_item_storage_container_id":    "other items are stored in this item: store them somewhere else first",
 	"fk_list_contents_item_id":        "this item is on a list: take it off every list before deleting it",

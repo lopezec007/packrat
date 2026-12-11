@@ -3,7 +3,7 @@
 // compartment of a container (places.js, the server's storage.go), with no
 // "All" in the list of places; a category's icon and colour (caticons.js,
 // state.js categoryIcon), shown before the names of its items.
-import { test, expect, uid, openList, row, box, saved, toast } from './helpers.js';
+import { test, expect, uid, openList, row, box, saved, toast, sideways } from './helpers.js';
 
 const settled = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(null)))));
 
@@ -116,7 +116,7 @@ test('a card much taller than the others spans several tracks, its rows in as ma
     await settled(page);
     cols = await columnsOf(page, duffel.id);
     expect(cols.map((c) => c.cards)).toEqual([['Shoe Pocket', 'Toiletries Pocket', 'Main Compartment', 'Charger Pocket', 'Document Sleeve']]);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    expect(await sideways(page)).toBeLessThanOrEqual(0);
   } finally {
     await cleanup();
   }

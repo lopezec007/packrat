@@ -12,6 +12,10 @@
 // The view is {el, render({rebalance}), showSelection(reveal), key(event) -> handled,
 // updateRow(id), focusDraft(), destroy()}.
 //
+// Beside the list is its comments panel: notes about the list as a whole, in
+// a sidebar that opens and closes (a strip down the right edge while closed;
+// across the top on a phone). What is typed is saved as it is typed.
+//
 // URL parameter: id (the list). The sort (list/sort.js) and whether the category
 // and storage location are shown are remembered per browser; the closed
 // containers per browser and list.
@@ -25,10 +29,13 @@ import { el, toast, sentence, plural, fold, typingTarget, prefs, byText } from '
 import { icon } from '../icons.js';
 import { menuButton, multiSelect, modal, popover, overlayOpen, promptText } from '../widgets.js';
 import { statusChip, countByStatus } from '../status.js';
-import { buildTree, applyFilter, visibleNodes, isWithin } from '../list/model.js';
+import { buildTree, applyFilter, visibleNodes, isWithin, clashWith } from '../list/model.js';
 import { normalizeSort, sortButton } from '../list/sort.js';
 import { boxesView } from '../list/boxes.js';
 import { openNewList } from '../newlist.js';
+import { openImport } from '../importlists.js';
+import { listCategorySelect, listCategoryName } from '../listcats.js';
+import { editItemDialog } from '../list/additem.js';
 
 export async function mount(ctx) {
   const id = Number(ctx.params.get('id'));
@@ -45,7 +52,7 @@ export async function mount(ctx) {
   // ---------------------------------------------------------------- state
 
   const st = {
-    list: { id: detail.id, name: detail.name, is_template: detail.is_template },
+    list: { id: detail.id, name: detail.name, is_template: detail.is_template, list_category_id: detail.list_category_id, comments: detail.comments ?? '' },
     rows: detail.contents,
     tree: null,
     visible: [],          // the nodes that are drawn, in reading order
@@ -62,6 +69,8 @@ export async function mount(ctx) {
   ctx.setTitle(st.list.name);
 
   const rowById = (rowId) => st.rows.find((r) => r.id === rowId);
+  /** Is the same item, with the same notes, already in this container (an item id; null = the top level)? */
+  const taken = (node, container) => clashWith(st.rows, { ...node.row, container_id: container }) != null;
   const saveCollapsed = () => prefs.set(`collapsed.${id}`, [...st.collapsed]);
 
   function rebuild() {
@@ -120,7 +129,9 @@ export async function mount(ctx) {
   const viewHolder = el('div', { class: 'list-view' });
   // The heading of the printed page (on screen the title bar says all this).
   const printTitle = el('div', { class: 'print-only print-title' });
-  ctx.main.append(printTitle, viewHolder);
+  // The list, and beside it its comments (below).
+  const sideHolder = el('aside', { class: 'list-side', 'aria-label': 'Comments on the list' });
+  ctx.main.append(printTitle, el('div', { class: 'list-layout' }, viewHolder, sideHolder));
 
   let theView; // made below, once `act` exists
   const view = () => theView;
@@ -154,8 +165,19 @@ export async function mount(ctx) {
    * the room it has, drop the entry count, then the chips' names (which the
    * tooltips still give). Measured rather than guessed from the window's
    * width: how much room there is depends on the statuses and their names.
+   *
+   * The chips without their names are the least the legend can be
+   * (--legend-min, its min-width in css/list.css). Burrow's shell measures
+   * the controls to place them: when they do not fit beside the pages with
+   * the legend at that, it gives them a line of their own, where the legend
+   * has its names back (and wraps, on a phone).
    */
   function fitLegend() {
+    legend.classList.add('no-total', 'no-names');
+    const chips = [...legend.querySelectorAll('.status-chip')];
+    const least = Math.ceil(chips.reduce((w, c) => w + c.getBoundingClientRect().width, 0)
+      + (parseFloat(getComputedStyle(legend).columnGap) || 0) * Math.max(0, chips.length - 1));
+    if (legend.style.getPropertyValue('--legend-min') !== `${least}px`) legend.style.setProperty('--legend-min', `${least}px`);
     legend.classList.remove('no-total', 'no-names');
     const tooWide = () => legend.scrollWidth > legend.clientWidth + 1;
     if (tooWide()) legend.classList.add('no-total');
@@ -265,6 +287,18 @@ export async function mount(ctx) {
 
     cancelAdd() { st.adding = null; render(); },
 
+    /**
+     * Change the library item an entry is of, here (list/additem.js). The list is drawn again with what
+     * was saved: after a Cancel too, since a container's compartments are changed in an editor of their own.
+     */
+    async editItem(itemId) {
+      const item = ref.by.items.get(itemId);
+      if (!item) return;
+      const saved = await editItemDialog(item);
+      render();
+      if (saved) view().showSelection(false);
+    },
+
     /** Add an entry; resolves to the new row, or null when the server refused it. */
     async add(body) {
       let row;
@@ -304,7 +338,8 @@ export async function mount(ctx) {
      * Can an entry go to this place: a container (an item id; null = the top
      * level) and one of its compartments (or none)? Not where it already is,
      * not into itself or anything inside it, and not where the same item
-     * already is (an item is in a container once, whatever the compartment).
+     * already is with the same notes (an item is in a container once for each
+     * of its notes, whatever the compartment: see taken).
      */
     canMove(node, container, compartment = null) {
       const here = node.row.container_id ?? null;
@@ -315,22 +350,20 @@ export async function mount(ctx) {
         if (!target || isWithin(target, node)) return false;
         if (compartment != null && ref.by.compartments.get(compartment)?.item_id !== container) return false;
       }
-      return container === here || !st.rows.some((r) => r.id !== node.id && r.item_id === node.row.item_id && (r.container_id ?? null) === container);
+      return container === here || !taken(node, container);
     },
 
     /** Offer the places an entry can move to: the top level, every container it can go into, and their compartments. */
     openMoveMenu(anchor, node) {
       const here = node.row.container_id ?? null;
       const inCompartment = node.compartment;
-      // The same item cannot be in one container twice (whatever the compartment), nor twice at the top level.
-      const taken = (container) => st.rows.some((r) => r.id !== node.id && r.item_id === node.row.item_id && (r.container_id ?? null) === container);
       const items = [];
-      if (here != null && !taken(null)) items.push({ label: 'Top level', depth: 0, to: null, compartment: null });
+      if (here != null && !taken(node, null)) items.push({ label: 'Top level', depth: 0, to: null, compartment: null });
       for (const c of st.tree.containers) {
         if (isWithin(c, node)) continue; // not into itself, nor into anything inside it
         const itemId = c.row.item_id;
         const isHere = itemId === here;
-        if (!isHere && taken(itemId)) continue;
+        if (!isHere && taken(node, itemId)) continue;
         const compartments = compartmentsOf(itemId).filter((k) => !(isHere && k.id === inCompartment));
         // Where it already is: only its other compartments (and out of the one it is in) are places to go.
         if (isHere && !compartments.length && inCompartment == null) continue;
@@ -409,10 +442,10 @@ export async function mount(ctx) {
   const templateChip = el('span', { class: 'chip template-chip', title: 'This list is a template: a list meant to be copied from' }, 'Template');
   const expandBtn = el('button', { type: 'button', id: 'btn-expand-all', 'aria-label': 'Expand all', title: 'Open every container', onClick: () => act.expandAll() }, icon('expand-all'));
   const collapseBtn = el('button', { type: 'button', id: 'btn-collapse-all', 'aria-label': 'Collapse all', title: 'Close every container', onClick: () => act.collapseAll() }, icon('collapse-all'));
-  // "Add item" adds at the top level of the list. (Into a container: the box button on its heading; into a
-  // compartment: the + beside its name.)
+  // "Add item" adds at the top level of the list. (Into a container or one of its compartments: the + at the end
+  // of its heading.)
   const addBtn = el('button', { type: 'button', class: 'primary', id: 'btn-add-item',
-    title: 'Add an item at the top level of the list. To add inside a container, use the box button on its heading.',
+    title: 'Add an item at the top level of the list. To add inside a container or a compartment, use the + at the end of its heading.',
     onClick: () => act.startAdd(null) }, icon('plus', { size: 14 }), 'Add item');
 
   const filterBox = el('input', { type: 'search', class: 'filter-box', placeholder: 'Filter entries…', 'aria-label': 'Filter entries' });
@@ -439,10 +472,13 @@ export async function mount(ctx) {
     { label: 'Print…', onClick: () => window.print() },
     { label: 'Rename…', onClick: renameList },
     templateItem,
+    { label: 'Category…', onClick: setCategory },
+    { label: 'Comments…', onClick: () => side.open(true) },
     { label: 'Give every entry a status…', onClick: setAllStatuses },
-    { label: 'New list from this one…', onClick: () => openNewList({ lists, sources: [st.list.id], name: st.list.is_template ? '' : `Copy of ${st.list.name}`, onCreated: (l) => ctx.navigate(`#/list?id=${l.id}`) }) },
+    { label: 'Import other lists…', onClick: importLists },
+    { label: 'New list from this one…', onClick: () => openNewList({ lists, sources: [st.list.id], name: st.list.is_template ? '' : `Copy of ${st.list.name}`, category: st.list.list_category_id, onCreated: (l) => ctx.navigate(`#/list?id=${l.id}`) }) },
     { label: 'Delete this list…', onClick: deleteList },
-  ], { id: 'btn-list-menu', 'aria-label': 'List actions', title: 'Show or hide details, print, rename, template, copy, delete…' });
+  ], { id: 'btn-list-menu', 'aria-label': 'List actions', title: 'Show or hide details, print, rename, template, category, import, copy, delete…' });
 
   ctx.toolbar.append(
     switcher, templateChip,
@@ -459,7 +495,9 @@ export async function mount(ctx) {
       el('p', { class: 'print-sub' }, [
         st.filtering ? `${st.matches} of ${plural(st.rows.length, 'entry', 'entries')} (filtered)` : plural(st.rows.length, 'entry', 'entries'),
         new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }),
-      ].join(' · ')));
+      ].join(' · ')),
+      // (On paper the comments are under the heading: the panel is the screen's.)
+      ...(st.list.comments ? [el('p', { class: 'print-comments' }, st.list.comments)] : []));
     const anyOpenable = st.tree.containers.some((n) => n.children.length);
     expandBtn.disabled = !anyOpenable || st.filtering;
     collapseBtn.disabled = !anyOpenable || st.filtering;
@@ -467,12 +505,98 @@ export async function mount(ctx) {
     collapseBtn.title = st.filtering ? 'Every match is shown while the filter is on' : 'Close every container';
   }
 
+  // ---------------------------------------------------------------- the comments panel
+
+  // Notes about the list as a whole (Lists.Comments), in a sidebar: closed, a strip with a button; open, a
+  // box to type in. It starts open on a list that has comments (in a window with room beside the list), until the browser has been told otherwise
+  // (the choice is remembered for every list). What is typed is saved a moment after the typing stops, and
+  // when the box is left or the page is.
+  const side = (() => {
+    const MAX = 4000;
+    // (On a phone the panel is across the top of the list, so there it starts closed: its button shows a dot when there is something to read.)
+    let open = prefs.get('list.comments') ?? (!!st.list.comments && window.innerWidth > 760);
+    let saved = st.list.comments;   // what the server has
+    let sending = Promise.resolve();
+    let timer = 0;
+    const box = el('textarea', { id: 'list-comments', class: 'list-comments', maxlength: MAX, 'aria-label': 'Comments on the list',
+      placeholder: 'Notes about this list as a whole: dates, bookings, what to remember before leaving…' });
+    box.value = saved;
+    const state = el('span', { class: 'list-side-state muted', 'aria-live': 'polite' });
+    const toggle = el('button', { type: 'button', id: 'btn-list-comments', class: 'list-side-toggle', onClick: () => setOpen(!open, true) });
+    const dirty = () => box.value.trim() !== saved;
+
+    function draw() {
+      sideHolder.classList.toggle('open', open);
+      sideHolder.classList.toggle('has-comments', !!saved);
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.title = open ? 'Close the comments' : saved ? 'This list has comments: show them' : 'Comments on this list';
+      toggle.setAttribute('aria-label', toggle.title);
+      toggle.replaceChildren(...[icon(open ? 'collapse' : 'info', { size: 14 }), el('span', { class: 'list-side-label' }, 'Comments'), !open && saved ? el('span', { class: 'list-side-dot', 'aria-hidden': 'true' }) : null].filter(Boolean));
+      box.hidden = !open;
+      state.hidden = !open;
+    }
+    function setOpen(on, byUser = false) {
+      open = !!on;
+      if (byUser) prefs.set('list.comments', open);
+      if (!open) flush();
+      draw();
+      if (open && byUser) box.focus();
+    }
+    /** Send what is typed, after whatever is already on its way. */
+    function flush() {
+      clearTimeout(timer);
+      timer = 0;
+      if (!dirty()) return sending;
+      const text = box.value.trim();
+      state.textContent = 'Saving…';
+      sending = sending.then(async () => {
+        try {
+          const d = await tracked(() => api.updateList(st.list.id, { comments: text || null }));
+          saved = d.comments ?? '';
+          st.list.comments = saved;
+          state.textContent = dirty() ? '' : 'Saved';
+          syncToolbar(); // the printed heading carries the comments
+          draw();
+        } catch (e) {
+          state.textContent = 'Not saved';
+          toast(sentence(e.message));
+        }
+      });
+      return sending;
+    }
+    box.addEventListener('input', () => {
+      state.textContent = '';
+      clearTimeout(timer);
+      timer = setTimeout(flush, 900);
+    });
+    box.addEventListener('blur', flush);
+    // Escape leaves the box (and hands the keys back to the list); the panel stays as it is.
+    box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); box.blur(); } });
+
+    sideHolder.append(
+      el('div', { class: 'list-side-head' }, toggle, state),
+      box);
+    draw();
+    return {
+      open: (byUser) => setOpen(true, byUser),
+      flush,
+      /** What the server now has (read again when the window comes back): shown unless something is being typed. */
+      took(text) {
+        if (dirty() || document.activeElement === box) return;
+        saved = text;
+        st.list.comments = text;
+        box.value = text;
+        draw();
+      },
+    };
+  })();
+
   // ---------------------------------------------------------------- list-level actions
 
   async function patchList(body) {
     try {
       const d = await tracked(() => api.updateList(st.list.id, body));
-      st.list = { id: d.id, name: d.name, is_template: d.is_template };
+      st.list = { ...st.list, id: d.id, name: d.name, is_template: d.is_template, list_category_id: d.list_category_id };
       lists = await api.lists();
     } catch (e) {
       toast(sentence(e.message));
@@ -486,6 +610,29 @@ export async function mount(ctx) {
   async function renameList() {
     const name = await promptText({ title: 'Rename list', label: 'Name', value: st.list.name });
     if (name && name !== st.list.name) await patchList({ name });
+  }
+
+  // The category the list is shown under on the Lists page (listcats.js): picked, or made, in a small dialog.
+  function setCategory() {
+    const pick = listCategorySelect({ value: st.list.list_category_id, label: 'Category' });
+    pick.el.id = 'list-category';
+    const m = modal({
+      title: `Category of “${st.list.name}”`,
+      narrow: true,
+      body: [
+        el('div', { class: 'field' }, el('label', { for: 'list-category' }, 'Category'), pick.el),
+        el('p', { class: 'hint' }, 'The Lists page shows the lists of a category together. “New category…” at the end of the choices makes one.'),
+      ],
+      actions: [{ label: 'Cancel' }, { label: 'Save', primary: true, onClick: async () => {
+        const want = pick.value;
+        if (want === (st.list.list_category_id ?? null)) return true;
+        await patchList({ list_category_id: want });
+        if ((st.list.list_category_id ?? null) !== want) return false;
+        toast(want == null ? `“${st.list.name}” is in no category now.` : `“${st.list.name}” is now in “${listCategoryName(want)}”.`, { info: true, ms: 3000 });
+        return true;
+      } }],
+    });
+    m.el.classList.add('list-category');
   }
 
   async function toggleTemplate() {
@@ -512,6 +659,20 @@ export async function mount(ctx) {
         } }))),
       ],
       actions: [{ label: 'Cancel' }],
+    });
+  }
+
+  // Bring in what other lists have and this one does not (importlists.js). The import waits for
+  // the changes already on their way, so it is worked out from the list as it then is.
+  function importLists() {
+    openImport({
+      lists, into: st.list,
+      send: (sources) => tracked(() => queue.then(() => api.importLists(st.list.id, sources))),
+      onImported: async (result) => {
+        st.rows = result.list.contents;
+        render();
+        try { lists = await api.lists(); } catch { /* the counts in the pickers stay as they were */ }
+      },
     });
   }
 
@@ -583,7 +744,8 @@ export async function mount(ctx) {
       // What was read is only used when nothing was changed here meanwhile (else it may predate the change).
       if (seen === writes && !pendingStatus.size) {
         st.rows = fresh.contents;
-        st.list = { id: fresh.id, name: fresh.name, is_template: fresh.is_template };
+        st.list = { ...st.list, id: fresh.id, name: fresh.name, is_template: fresh.is_template, list_category_id: fresh.list_category_id };
+        side.took(fresh.comments ?? '');
         ctx.setTitle(st.list.name);
       }
       render(); // always: the statuses and the library may have changed too
@@ -609,6 +771,7 @@ export async function mount(ctx) {
     document.removeEventListener('visibilitychange', refresh);
     window.removeEventListener('focus', refresh);
     legendFit.disconnect();
+    side.flush(); // (comments still being typed)
     view().destroy();
   };
 }

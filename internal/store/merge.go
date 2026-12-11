@@ -1,8 +1,9 @@
 package store
 
-// How a new list is made from other lists. Pure functions over rows already
-// read from the database (lists.go does the reading and writing), so the
-// rules can be tested without one.
+// How a new list is made from other lists, and how lists are imported into
+// one that exists. Pure functions over rows already read from the database
+// (lists.go does the reading and writing), so the rules can be tested without
+// one.
 //
 // The new list is the union of its sources: everything that is on any of
 // them. With a single source that is a copy of it.
@@ -29,8 +30,23 @@ type Source struct {
 	Rows       []Entry
 }
 
-// place is where a row sits: an item inside a container (0 = top level).
-type place struct{ container, item int64 }
+// place is what makes a row one placement on a list (UN_List_Contents): an
+// item inside a container (0 = top level), with its notes (hasNotes false =
+// none). The same item in the same container with other notes is another
+// placement.
+type place struct {
+	container, item int64
+	hasNotes        bool
+	notes           string
+}
+
+func placeOf(e Entry) place {
+	p := place{container: containerOf(e), item: e.ItemID}
+	if e.Notes != nil {
+		p.hasNotes, p.notes = true, *e.Notes
+	}
+	return p
+}
 
 func containerOf(e Entry) int64 {
 	if e.ContainerID == nil {
@@ -39,19 +55,16 @@ func containerOf(e Entry) int64 {
 	return *e.ContainerID
 }
 
-func sameUnit(a, b *string) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return *a == *b
-}
-
 // Merge combines the sources, in the order given, into the rows of a new
-// list: every placement (an item in a container) found on any source.
+// list: every placement (an item in a container, with its notes) found on
+// any source.
 //
 //   - The same placement on several lists is one row, with the largest of
 //     their quantities (when they count in the same unit) and the
-//     compartment, unit, status and notes of the first list that has it.
+//     compartment, unit and status of the first list that has it. Entries of
+//     an item in the same container with different notes ("wool" socks and
+//     "cotton" socks in the suitcase, or socks with notes and socks without)
+//     are different placements, and stay separate rows.
 //   - A container can only be in one place on a list, so it goes where the
 //     first list that has it puts it; what later lists pack into it follows it
 //     there.
@@ -64,9 +77,9 @@ func Merge(sources []Source, isContainer map[int64]bool, defaultStatus int64) []
 	placed := map[int64]bool{} // containers already on the new list
 	for _, src := range sources {
 		for _, r := range src.Rows {
-			p := place{containerOf(r), r.ItemID}
+			p := placeOf(r)
 			if i, ok := at[p]; ok {
-				if sameUnit(out[i].Unit, r.Unit) && r.Quantity > out[i].Quantity {
+				if sameText(out[i].Unit, r.Unit) && r.Quantity > out[i].Quantity {
 					out[i].Quantity = r.Quantity
 				}
 				continue
@@ -87,6 +100,52 @@ func Merge(sources []Source, isContainer map[int64]bool, defaultStatus int64) []
 		return nil
 	}
 	return sound(out)
+}
+
+// Import works out what importing the sources into a list changes on it.
+// have is what the list holds now. The outcome is what Merge would make of
+// the list followed by the sources, except that the list's own entries stay
+// the entries they are:
+//
+//   - add is the new entries: every placement on a source that the list does
+//     not have. They get their statuses as on a new list (a template's are
+//     kept, the others start at defaultStatus).
+//   - raise gives, by index into have, the new quantity of each entry that a
+//     source has in the same placement, in the same unit, with more. Nothing
+//     else about the list's entries changes: not their status, compartment or
+//     notes, and a container already on the list stays where it is (what the
+//     sources pack into it follows it there).
+func Import(have []Entry, sources []Source, isContainer map[int64]bool, defaultStatus int64) (add []Entry, raise map[int]int64) {
+	// The list goes first, so it wins every disagreement; as a "template" so
+	// that Merge leaves its statuses alone (they are not written back anyway).
+	all := make([]Source, 0, len(sources)+1)
+	all = append(all, Source{IsTemplate: true, Rows: have})
+	all = append(all, sources...)
+	merged := Merge(all, isContainer, defaultStatus)
+
+	at := map[place]int{}
+	onList := map[int64]bool{}
+	for i, e := range have {
+		at[placeOf(e)] = i
+		onList[e.ItemID] = true
+	}
+	raise = map[int]int64{}
+	for _, e := range merged {
+		if i, ok := at[placeOf(e)]; ok {
+			if e.Quantity > have[i].Quantity {
+				raise[i] = e.Quantity
+			}
+			continue
+		}
+		// A container the list has is never added a second time. (Merge
+		// only moves one of the list's own rows when the list is not a tree,
+		// which the store does not let happen; this keeps it harmless.)
+		if isContainer[e.ItemID] && onList[e.ItemID] {
+			continue
+		}
+		add = append(add, e)
+	}
+	return add, raise
 }
 
 func statusFor(src Source, e Entry, defaultStatus int64) int64 {
@@ -150,14 +209,15 @@ func sound(rows []Entry) []Entry {
 			}
 		}
 	}
-	// Moving rows can make two of them the same placement: keep the first.
+	// Moving rows can make two of them the same placement (same container,
+	// item and notes): keep the first. Rows whose notes differ stay apart.
 	seen := map[place]bool{}
 	out := rows[:0]
 	for _, r := range rows {
 		if r.ContainerID == nil {
 			r.CompartmentID = nil // a compartment is part of a container
 		}
-		p := place{containerOf(r), r.ItemID}
+		p := placeOf(r)
 		if seen[p] {
 			continue
 		}

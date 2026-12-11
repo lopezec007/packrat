@@ -121,6 +121,13 @@ INSERT INTO Lists (Name, Is_Template) VALUES
     ('Park Day', false),
     ('Paris 2027', false);
 
+-- The categories the Lists page groups them by. (The add-on is in none.)
+INSERT INTO List_Categories (Name) VALUES ('Camping'), ('Outings'), ('Trips');
+UPDATE Lists l SET List_Category_ID = c.ID
+FROM (VALUES ('Camping Weekend', 'Camping'), ('Park Day', 'Outings'), ('Paris 2027', 'Trips')) AS v(list, category)
+JOIN List_Categories c ON c.Name = v.category
+WHERE l.Name = v.list;
+
 CREATE TEMP TABLE demo_contents (list text, container text, item text, qty int, unit text, status text, notes text, compartment text);
 INSERT INTO demo_contents VALUES
     -- Camping Weekend (template): everything rides in the car.

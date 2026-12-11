@@ -51,7 +51,9 @@ import { icon } from '../icons.js';
 import { combo } from '../widgets.js';
 import { statusChip, statusById } from '../status.js';
 import { newItemDialog } from './additem.js';
+import { itemMarks, hasWarning } from '../itemmarks.js';
 import { masonry } from './masonry.js';
+import { clashWith } from './model.js';
 
 export function boxesView(st, act) {
   const root = el('div', { class: 'pack', role: 'tree' });
@@ -131,7 +133,9 @@ export function boxesView(st, act) {
       caret,
       container ? el('span', { class: 'box-mark', title: 'A container: other items can be packed inside it' }, icon('box', { size: 14 })) : null,
       categoryIcon(n.item?.item_category_id),
-      el('span', { class: 'item-name', title: n.name }, n.name),
+      // (An item with a warning is drawn in red; the sign after its name says what the warning is.)
+      el('span', { class: 'item-name', title: n.item?.warnings ? `${n.name}: ${n.item.warnings}` : n.name, dataset: n.item?.warnings ? { warning: n.item.warnings } : {} }, n.name),
+      ...itemMarks(n.item),
       n.children.length ? insideChips(n) : null);
 
     const qty = liveInput({ class: 'num qty-input', inputmode: 'numeric', 'aria-label': `Quantity of ${n.name}`, title: 'Quantity' }, {
@@ -174,17 +178,20 @@ export function boxesView(st, act) {
     onPaper();
 
     const status = statusById(row.status_id);
-    const chip = statusChip(status, { title: `Status of ${n.name}: click to change it, or select the row and press a status’s key`, onClick: (e) => { e.stopPropagation(); act.select(n.id, { reveal: false }); act.openStatusMenu(chip, n); } });
+    // (The tooltip names the status: the chip has room for about ten characters of a name, and cuts a longer one short.)
+    const chip = statusChip(status, { title: `${n.name} is ${status?.name ?? 'Unknown'}: click to change it, or select the row and press a status’s key`, onClick: (e) => { e.stopPropagation(); act.select(n.id, { reveal: false }); act.openStatusMenu(chip, n); } });
 
     const category = nameOf('item_categories', n.item?.item_category_id);
     const location = placesText(n.item);
     const actions = el('div', { class: 'actions' },
-      container ? el('button', { type: 'button', class: 'add-inside', title: `Add an item inside ${n.name}`, 'aria-label': `Add an item inside ${n.name}`, onClick: (e) => { e.stopPropagation(); act.select(n.id, { reveal: false }); act.startAdd(row.item_id); } }, icon('add-inside', { size: 14 })) : null,
+      el('button', { type: 'button', class: 'edit-item', title: 'Edit the item itself (its name, category, where it is stored, warning, comments…)', 'aria-label': `Edit the item ${n.name}`, onClick: (e) => { e.stopPropagation(); act.select(n.id, { reveal: false }); act.editItem(row.item_id); } }, icon('edit', { size: 14 })),
       el('button', { type: 'button', class: 'move', title: 'Move into another container…', 'aria-label': `Move ${n.name}`, 'aria-haspopup': 'menu', onClick: (e) => { e.stopPropagation(); act.select(n.id, { reveal: false }); act.openMoveMenu(e.currentTarget, n); } }, icon('move', { size: 14 })),
-      el('button', { type: 'button', class: 'danger delete', title: 'Remove from the list', 'aria-label': `Remove ${n.name}`, onClick: (e) => { e.stopPropagation(); act.remove(n.id); } }, icon('trash', { size: 14 })));
+      el('button', { type: 'button', class: 'danger delete', title: 'Remove from the list', 'aria-label': `Remove ${n.name}`, onClick: (e) => { e.stopPropagation(); act.remove(n.id); } }, icon('trash', { size: 14 })),
+      // (The same + as a compartment's, and as plain to see, at the end of the heading as that one is: both add an item to the place they are the heading of.)
+      container ? el('button', { type: 'button', class: 'add-here add-inside', title: `Add an item to ${n.name}`, 'aria-label': `Add an item to ${n.name}`, onClick: (e) => { e.stopPropagation(); act.select(n.id, { reveal: false }); act.startAdd(row.item_id); } }, icon('plus', { size: 14 })) : null);
 
     const rowEl = el('div', {
-      class: `row entry${container ? ' container' : ''}${n.match ? '' : ' dim'}${n.id === st.selected ? ' selected' : ''}${row.notes ? ' has-notes' : ''}`,
+      class: `row entry${container ? ' container' : ''}${n.match ? '' : ' dim'}${n.id === st.selected ? ' selected' : ''}${row.notes ? ' has-notes' : ''}${hasWarning(n.item) ? ' has-warning' : ''}`,
       role: 'treeitem', draggable: 'true', 'aria-selected': String(n.id === st.selected), 'aria-level': n.depth + 1,
       'aria-expanded': n.children.length ? String(open) : null,
       style: `--c: ${statusColor(row.status_id)}`,
@@ -208,15 +215,22 @@ export function boxesView(st, act) {
 
   // ---------------------------------------------------------------- the add-entry row
 
-  /** The library items that can still go into `container` (an item id, or null for the top level). */
+  /**
+   * The library items that can go into `container` (an item id, or null for the top level): all but the
+   * containers that are on the list (a container has one place: move it instead). An item that is already in
+   * this place can go in again with other notes (wool socks beside cotton ones); it says so, and save() checks
+   * the notes.
+   */
   function addable(container) {
     const here = new Set(st.rows.filter((r) => (r.container_id ?? null) === container).map((r) => r.item_id));
     const onList = new Set(st.rows.map((r) => r.item_id));
     return ref.items
-      // Already in this place; or a container that is on the list (a container has one place: move it instead).
-      .filter((it) => !here.has(it.id) && !(it.is_container && onList.has(it.id)))
+      .filter((it) => !(it.is_container && onList.has(it.id)))
       .sort((a, b) => byText(a.name, b.name))
-      .map((it) => ({ value: it.id, label: it.name, hint: `${nameOf('item_categories', it.item_category_id)}${it.is_container ? ' · container' : ''}` }));
+      .map((it) => ({
+        value: it.id, label: it.name,
+        hint: `${nameOf('item_categories', it.item_category_id)}${it.is_container ? ' · container' : ''}${here.has(it.id) ? ' · already here' : ''}`,
+      }));
   }
 
   function draftRow(container, compartment = null) {
@@ -226,18 +240,27 @@ export function boxesView(st, act) {
     const picker = combo({
       options: () => addable(container), inputClass: 'cell-input',
       placeholder: container == null ? 'Item to add at the top level: type to search the library' : 'Item: type to search the library',
-      onChange: () => { picker.input.classList.remove('invalid'); describe(); },
+      onChange: () => { picker.input.classList.remove('invalid'); notes.classList.remove('invalid'); describe(); },
       onCreate: async (text) => {
-        // A name the library already has is only missing from the choices because it cannot go here.
+        // A name the library already has is only missing from the choices because it is a container on the list.
         const existing = ref.items.find((it) => fold(it.name) === fold(text));
         if (existing) {
-          toast(existing.is_container
-            ? `“${existing.name}” is a container and is already on this list: a container has one place, so move it instead.`
-            : `“${existing.name}” is already in this place: change its quantity instead.`, { info: true });
+          toast(`“${existing.name}” is a container and is already on this list: a container has one place, so move it instead.`, { info: true });
           return null;
         }
-        const item = await newItemDialog(text);
-        return item ? { value: item.id, label: item.name } : null;
+        // The dialog takes the entry's own fields too (starting with what this row has), makes the item and puts it on the list.
+        const made = await newItemDialog(text, {
+          entry: {
+            where: parent ? `in ${where}` : 'at the top level',
+            quantity: qty.value.trim(), unit: unit.value, notes: notes.value, status_id: Number(status.value),
+            add: (item, fields) => { lastStatus = fields.status_id; return act.add({ item_id: item.id, container_id: container, compartment_id: compartment, ...fields }); },
+          },
+        });
+        if (!made) return null;
+        // On the list: the row is drawn again in its place, emptied for the next item. (Not on it after all,
+        // which the list has said why: the item is in the library, and picked here to try again.)
+        if (made.row) { queueMicrotask(() => focusDraft()); return null; }
+        return { value: made.item.id, label: made.item.name };
       },
     });
     const where = parent ? `${parent.name}${compartment != null ? `, ${nameOf('compartments', compartment)}` : ''}` : '';
@@ -265,12 +288,24 @@ export function boxesView(st, act) {
       qty.classList.toggle('invalid', badQty);
       if (itemId == null) { toast('Pick the item to add (type a new name to create it).'); picker.focus(); return; }
       if (badQty) { toast('Quantity must be a whole number from 1 up.'); qty.focus(); return; }
+      // The item may be here already: then only with other notes (the server says the same, should the list have changed meanwhile).
+      const text = notes.value.trim();
+      const clash = clashWith(st.rows, { item_id: itemId, container_id: container, notes: text });
+      if (clash) {
+        const name = ref.by.items.get(itemId)?.name ?? 'This item';
+        notes.classList.add('invalid');
+        toast(text
+          ? `“${name}” is already in this place with the same notes: change its quantity instead, or give this one different notes.`
+          : `“${name}” is already in this place with no notes: change its quantity instead, or give this one notes.`);
+        notes.focus();
+        return;
+      }
       busy = true;
       lastStatus = Number(status.value);
       // On success the list is drawn again with this row still in its place, emptied for the next item.
       const row = await act.add({
         item_id: itemId, container_id: container, compartment_id: compartment, quantity: n, unit: unit.value.trim() || null,
-        status_id: lastStatus, notes: notes.value.trim() || null,
+        status_id: lastStatus, notes: text || null,
       });
       busy = false;
       if (row) { reset(); focusDraft(); }
@@ -282,7 +317,7 @@ export function boxesView(st, act) {
       qty.value = '1';
       unit.value = '';
       notes.value = '';
-      for (const input of [picker.input, qty]) input.classList.remove('invalid');
+      for (const input of [picker.input, qty, notes]) input.classList.remove('invalid');
       describe();
     }
 
@@ -339,9 +374,9 @@ export function boxesView(st, act) {
         el('span', { class: 'pk-comp-name', title: `A compartment of ${n.name}` }, c.name),
         kids.length ? null : el('span', { class: 'pk-comp-empty' }, 'empty'),
         el('button', {
-          type: 'button', class: 'bare icon add-to-compartment', title: `Add an item to ${c.name}`, 'aria-label': `Add an item to ${c.name} of ${n.name}`,
+          type: 'button', class: 'add-here add-to-compartment', title: `Add an item to ${c.name}`, 'aria-label': `Add an item to ${c.name} of ${n.name}`,
           onClick: (e) => { e.stopPropagation(); act.startAdd(n.row.item_id, c.id); },
-        }, icon('plus', { size: 12 }))),
+        }, icon('plus', { size: 14 }))),
       adding ? list([], draft.el) : null,
       boxes.length ? el('div', { class: 'pk-boxes', dataset: { parent: `k${c.id}` } }, boxes.map((b) => box(b, draftFor))) : null,
       items.length ? list(items, null, { tail: boxes.length > 0 }) : null);
@@ -406,7 +441,7 @@ export function boxesView(st, act) {
       root.replaceChildren(el('div', { class: 'empty list-empty' },
         el('p', {}, 'This list is empty.'),
         el('p', {}, el('button', { type: 'button', class: 'primary', onClick: () => act.startAdd(null) }, icon('plus', { size: 14 }), 'Add the first item')),
-        el('p', { class: 'muted' }, 'Start with a container (a car, a suitcase, a backpack) and add what goes inside it with the box button at the end of its heading.')));
+        el('p', { class: 'muted' }, 'Start with a container (a car, a suitcase, a backpack) and add what goes inside it with the + at the end of its heading.')));
     } else if (!st.visible.length && st.rows.length && !st.adding) {
       root.replaceChildren(el('div', { class: 'empty list-empty' }, 'No entries match the filter.'));
     } else {
@@ -446,8 +481,8 @@ export function boxesView(st, act) {
   //
   // The innermost place under the pointer is the one meant. A place the entry
   // cannot go (where it already is, inside itself, where the same item
-  // already is) does not take the drop: act.canMove decides, with the same
-  // rules as the Move menu.
+  // already is with the same notes) does not take the drop: act.canMove
+  // decides, with the same rules as the Move menu.
 
   let dragging = null;   // the node being dragged
   let dropEl = null;     // the place under the pointer that would take it

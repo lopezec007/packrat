@@ -159,7 +159,7 @@ test('entries are dragged between containers, into compartments and out to the t
   await drag(name('Blue Backpack'), row(page, 'Sun Hat').locator('.item-name'));
   expect((await pack.fetch(list.id)).entry('Blue Backpack')).toMatchObject({ container: null, compartment: null });
 
-  // Places that do not take the drop: where the same item already is; the entry's own place; inside itself.
+  // Places that do not take the drop: where the same item already is (with the same notes, none); the entry's own place; inside itself.
   const before = JSON.stringify((await pack.fetch(list.id)).contents);
   await drag(name('Socks', box(page, 'Blue Backpack')), row(page, 'Camp Bin').locator('.item-name'), null); // the bin has socks
   await drag(name('Headlamp'), row(page, 'Camp Bin').locator('.item-name'), null); // it is there already

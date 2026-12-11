@@ -385,3 +385,177 @@ func TestPlacesMigrationLeavesTheRowsAsTheyAre(t *testing.T) {
 		t.Errorf("after the compartment went: %q", got)
 	}
 }
+
+// 0007_notes_tell_entries_apart.sql on a database that has been in use: the
+// entries are as they were, and from then on an item can be in one place more
+// than once while the notes differ (exactly as written), but not twice with
+// the same notes or twice with none, whatever the compartment.
+func TestNotesMigrationLetsNotesTellEntriesApart(t *testing.T) {
+	const before = 6 // 0007 is the next
+	ctx := context.Background()
+	migs := migrationFiles(t)
+	if len(migs) <= before || migs[before] != "0007_notes_tell_entries_apart.sql" {
+		t.Fatalf("migration %d should be 0007_notes_tell_entries_apart.sql: %v", before+1, migs)
+	}
+	pool := scratchSchema(t)
+	migrateTo(t, pool, before)
+	exec := func(sql string, args ...any) error { _, err := pool.Exec(ctx, sql, args...); return err }
+	// Items: 1 suitcase (a container, with the compartments 1 Mesh Pocket and
+	// 2 Main), 2 socks, 3 hat. On the list: the suitcase, socks in it with the
+	// notes "wool", the hat at the top level.
+	for _, sql := range []string{
+		`INSERT INTO Item_Categories (Name) VALUES ('Gear')`,
+		`INSERT INTO Items (Item_Category_ID, Name, Is_Container) VALUES (1, 'Suitcase', true), (1, 'Socks', false), (1, 'Hat', false)`,
+		`INSERT INTO Compartments (Item_ID, Name) VALUES (1, 'Mesh Pocket'), (1, 'Main')`,
+		`INSERT INTO Lists (Name, Is_Template) VALUES ('Trip', false)`,
+		`INSERT INTO List_Contents (List_ID, Container_ID, Item_ID, Quantity, Status_ID, Compartment_ID, Notes) VALUES
+			(1, NULL, 1, 1, 1, NULL, NULL), (1, 1, 2, 2, 2, 1, 'wool'), (1, NULL, 3, 1, 1, NULL, NULL)`,
+	} {
+		if err := exec(sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	entries := func() []string {
+		return strings1(t, pool, `SELECT ID || ': ' || coalesce(Container_ID::text, '-') || ' ' || Item_ID || ' ' || coalesce(Compartment_ID::text, '-') || ' ' || coalesce(Notes, '-')
+			FROM List_Contents ORDER BY ID`)
+	}
+	was := entries()
+	if applied, err := db.Migrate(ctx, pool); err != nil || !reflect.DeepEqual(applied, migs[before:]) {
+		t.Fatalf("Migrate applied %v, %v; want %v", applied, err, migs[before:])
+	}
+	if got := entries(); !reflect.DeepEqual(got, was) {
+		t.Errorf("the entries changed:\n got  %q\n want %q", got, was)
+	}
+
+	const insert = `INSERT INTO List_Contents (List_ID, Container_ID, Compartment_ID, Item_ID, Quantity, Status_ID, Notes) VALUES (1, $1, $2, $3, 1, 1, $4)`
+	for _, ok := range []struct {
+		what                   string
+		container, compartment any
+		item                   int
+		notes                  any
+	}{
+		{"socks in the suitcase without notes", 1, nil, 2, nil},
+		{"socks in the suitcase as cotton ones", 1, 2, 2, "cotton"},
+		{"socks in the suitcase as Wool ones (another case)", 1, nil, 2, "Wool"},
+		{"the hat at the top level with notes", nil, nil, 3, "spare"},
+	} {
+		if err := exec(insert, ok.container, ok.compartment, ok.item, ok.notes); err != nil {
+			t.Errorf("%s: %v", ok.what, err)
+		}
+	}
+	for _, clash := range []struct {
+		what                   string
+		container, compartment any
+		item                   int
+		notes                  any
+	}{
+		{"wool socks in the suitcase again", 1, nil, 2, "wool"},
+		{"wool socks in the suitcase's other compartment", 1, 2, 2, "wool"},
+		{"socks in the suitcase without notes again", 1, 1, 2, nil},
+		{"the hat at the top level without notes again", nil, nil, 3, nil},
+		{"the hat at the top level as the spare again", nil, nil, 3, "spare"},
+	} {
+		wantPgError(t, clash.what, exec(insert, clash.container, clash.compartment, clash.item, clash.notes), uniqueViolation, "un_list_contents")
+	}
+	if again, err := db.Migrate(ctx, pool); err != nil || len(again) != 0 {
+		t.Errorf("a second Migrate applied %v, %v", again, err)
+	}
+}
+
+// 0008_list_categories.sql on a database that has been in use: the lists are
+// as they were, each in no category; from then on a list can be put in a
+// category that exists, and deleting the category leaves the list, in none.
+func TestListCategoriesMigration(t *testing.T) {
+	const before = 7 // 0008 is the next
+	ctx := context.Background()
+	migs := migrationFiles(t)
+	if len(migs) <= before || migs[before] != "0008_list_categories.sql" {
+		t.Fatalf("migration %d should be 0008_list_categories.sql: %v", before+1, migs)
+	}
+	pool := scratchSchema(t)
+	migrateTo(t, pool, before)
+	exec := func(sql string, args ...any) error { _, err := pool.Exec(ctx, sql, args...); return err }
+	if err := exec(`INSERT INTO Lists (Name, Is_Template) VALUES ('Trip', false), ('Camping', true)`); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := db.Migrate(ctx, pool); err != nil || !reflect.DeepEqual(applied, migs[before:]) {
+		t.Fatalf("Migrate applied %v, %v; want %v", applied, err, migs[before:])
+	}
+	lists := func() []string {
+		return strings1(t, pool, `SELECT ID || ' ' || Name || ' ' || Is_Template || ' ' || coalesce(List_Category_ID::text, '-') FROM Lists ORDER BY ID`)
+	}
+	if got, want := lists(), []string{"1 Trip false -", "2 Camping true -"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the lists after the migration: %q, want %q", got, want)
+	}
+
+	for _, sql := range []string{
+		`INSERT INTO List_Categories (Name) VALUES ('Trips'), ('Outdoors')`,
+		`UPDATE Lists SET List_Category_ID = 1 WHERE ID = 1`,
+		`UPDATE Lists SET List_Category_ID = 2 WHERE ID = 2`,
+	} {
+		if err := exec(sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	wantPgError(t, "a second category of the name", exec(`INSERT INTO List_Categories (Name) VALUES ('Trips')`), uniqueViolation, "un_list_categories")
+	wantPgError(t, "a list in a category that is not there", exec(`UPDATE Lists SET List_Category_ID = 9 WHERE ID = 1`), foreignKeyViolation, "fk_lists_list_category_id")
+	if err := exec(`DELETE FROM List_Categories WHERE ID = 1`); err != nil {
+		t.Fatalf("delete a category in use: %v", err)
+	}
+	if got, want := lists(), []string{"1 Trip false -", "2 Camping true 2"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the lists after a category went: %q, want %q", got, want)
+	}
+}
+
+// Migration 0009 adds the comments of an item and of a list and an item's
+// warning: nothing that is there changes, and the new columns start empty.
+func TestCommentsAndWarningsMigration(t *testing.T) {
+	const before = 8 // 0009 is the next
+	ctx := context.Background()
+	migs := migrationFiles(t)
+	if len(migs) <= before || migs[before] != "0009_comments_and_warnings.sql" {
+		t.Fatalf("migration %d should be 0009_comments_and_warnings.sql: %v", before+1, migs)
+	}
+	pool := scratchSchema(t)
+	migrateTo(t, pool, before)
+	exec := func(sql string, args ...any) error { _, err := pool.Exec(ctx, sql, args...); return err }
+	for _, sql := range []string{
+		`INSERT INTO Item_Categories (Name) VALUES ('Tools')`,
+		`INSERT INTO Items (Name, Item_Category_ID, Is_Container) VALUES ('Knife', 1, false), ('Rope', 1, false)`,
+		`INSERT INTO Lists (Name, Is_Template) VALUES ('Trip', false)`,
+	} {
+		if err := exec(sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	if applied, err := db.Migrate(ctx, pool); err != nil || !reflect.DeepEqual(applied, migs[before:]) {
+		t.Fatalf("Migrate applied %v, %v; want %v", applied, err, migs[before:])
+	}
+	items := func() []string {
+		return strings1(t, pool, `SELECT Name || '|' || coalesce(Warnings, '-') || '|' || coalesce(Comments, '-') FROM Items ORDER BY ID`)
+	}
+	lists := func() []string {
+		return strings1(t, pool, `SELECT Name || '|' || coalesce(Comments, '-') FROM Lists ORDER BY ID`)
+	}
+	if got, want := items(), []string{"Knife|-|-", "Rope|-|-"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the items after the migration: %q, want %q", got, want)
+	}
+	if got, want := lists(), []string{"Trip|-"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the lists after the migration: %q, want %q", got, want)
+	}
+	for _, sql := range []string{
+		`UPDATE Items SET Warnings = 'Prohibited in carry-on baggage', Comments = repeat('c', 2000) WHERE ID = 1`,
+		`UPDATE Lists SET Comments = repeat('c', 4000) WHERE ID = 1`,
+	} {
+		if err := exec(sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	if got, want := items()[1], "Rope|-|-"; got != want {
+		t.Errorf("an item nothing was written to: %q, want %q", got, want)
+	}
+	const tooLong = "22001" // string_data_right_truncation
+	wantPgError(t, "a warning of 256 characters", exec(`UPDATE Items SET Warnings = repeat('w', 256) WHERE ID = 1`), tooLong, "")
+	wantPgError(t, "an item's comments of 2001 characters", exec(`UPDATE Items SET Comments = repeat('c', 2001) WHERE ID = 1`), tooLong, "")
+	wantPgError(t, "a list's comments of 4001 characters", exec(`UPDATE Lists SET Comments = repeat('c', 4001) WHERE ID = 1`), tooLong, "")
+}

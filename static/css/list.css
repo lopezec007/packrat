@@ -4,7 +4,11 @@
 
 /* ---------- title bar: one line ----------
    The controls and the status legend share a single line: nothing wraps, and
-   what can give way does (the list name, the filter box, the legend's names). */
+   what can give way does (the list name, the filter box, the legend's names).
+   When that line does not fit beside the pages even so, Burrow's shell gives
+   the controls a line of their own (.topbar.stacked, by measuring them: what
+   none of them can do without is its min-width); the rules for that are
+   after the legend's. */
 body[data-page="list"] .toolbar { flex-wrap: nowrap; }
 .toolbar .list-switch { flex: 0 4 220px; min-width: 140px; min-height: 30px; font-weight: 650; cursor: pointer; text-overflow: ellipsis; }
 .toolbar .template-chip { flex: 0 0 auto; color: var(--header-fg); background: var(--header-bg); border-color: var(--header-border); }
@@ -16,13 +20,25 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
    that is a fraction of a pixel short of its room loses letters to an
    ellipsis): the list name and the filter box are what give way first. When
    the legend still does not fit, the script (pages/list.js fitLegend) drops
-   the entry count, then the chips' names (their tooltips still say them);
-   should there be too many statuses even so, the line is cut off at its end. */
-.legend-row { flex: 0 0.001 auto; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+   the entry count, then the chips' names (their tooltips still say them).
+   That is as small as it gets (--legend-min: the chips without their names,
+   measured by the script): with less room than that the controls do not fit
+   their line, which is what the shell goes by. */
+.legend-row { flex: 0 0.001 auto; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: var(--legend-min, 0px); overflow: hidden; }
 .legend-row .status-chip { flex: 0 0 auto; min-height: 24px; max-width: none; }
 .legend-row .status-chip .count { font-weight: 400; font-variant-numeric: tabular-nums; opacity: 0.85; }
 .legend-total { flex: 0 0 auto; margin-left: 4px; font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .legend-row.no-total .legend-total, .legend-row.no-names .status-chip > .name { display: none; }
+/* On a line of their own the controls have the window's width: the list name
+   and the filter box take what is over. The legend stays on that line while
+   at least its least fits there (and then has what room there is, names and
+   all if that is enough); else it goes to the next line. Only when even its
+   least is too wide for a line (a phone, many statuses) do its chips wrap. */
+body[data-page="list"] .topbar.stacked .toolbar { flex-wrap: wrap; }
+.topbar.stacked .toolbar .list-switch { flex: 1 1 150px; min-width: 0; max-width: 100%; }
+body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
+.topbar.stacked .legend-row { flex: 1000 1 var(--legend-min, 0px); min-width: 0; max-width: max-content; }
+.topbar.stacked .legend-row.no-names { flex-wrap: wrap; overflow: visible; }
 
 /* ---------- boxes within boxes ----------
    The cards of one parent (the boxes and compartments inside a container, or
@@ -34,12 +50,12 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
    js/list/masonry.js). Until it has, they are one column. A box is a size
    container, and so is a column of rows, so that rows lay themselves out by
    the width they get. */
-/* (The padding clears the strip that fills the gap under the title bar,
-   main::before, which lies a few pixels over the top of the page's content.) */
+/* (It starts at the gap under the title bar, as every page does: <main>'s padding. --view-h is how much
+   of the page <main> shows: Burrow's shell keeps it.) */
 .pack {
-  min-width: 0; padding-top: calc(1px + var(--gap-overlap));
+  min-width: 0;
   /* The page under the boxes is somewhere to click (to select nothing) and to drop (the top level). */
-  min-height: calc(100vh - var(--topbar-h, 48px) - 2 * var(--page-gap) - 8px);
+  min-height: calc(var(--view-h, 100vh) - 2 * var(--page-gap) - 8px);
 }
 /* Cards are each as tall as what is in them (not as tall as their neighbours). */
 .pk-boxes {
@@ -93,8 +109,17 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
 .pk-comp-head { display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 2px 2px 0; }
 .pk-comp-name { color: var(--header-fg); font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pk-comp-empty { color: var(--fg-muted); font-size: 12px; font-style: italic; }
-.pk-comp-head .add-to-compartment { margin-left: auto; width: 22px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
-.pk-comp:not(:hover):not(:focus-within) .add-to-compartment { opacity: 0.45; }
+/* "Add an item here": the + at the end of a container's heading and of a compartment's is one button, the same
+   size and as plain to see in both places (faint until its box is pointed at; never hidden, as a row's other
+   actions are until the row is). */
+.pack .add-here {
+  flex: 0 0 auto; width: 24px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; line-height: 0;
+  border: 1px solid transparent; border-radius: var(--radius); background: transparent; color: var(--fg-muted); cursor: pointer;
+}
+.pack .add-here:hover { background: var(--bg-hover); color: var(--fg); }
+.pk-comp-head .add-to-compartment { margin-left: auto; }
+.pk-comp:not(:hover):not(:focus-within) > .pk-comp-head .add-here,
+.pk-box > .row.entry.container:not(:hover):not(.selected):not(:focus-within) .add-here { opacity: 0.45; }
 /* The items packed straight into a container: in a card that spans several tracks, in as many columns of
    rows, each column a framed list of its own, as far from the next as the cards are from each other. */
 .pk-list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); overflow: hidden; }
@@ -118,14 +143,34 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
    then the category and storage location, the notes and the actions (which
    sit under the status, so the name has the first line's room). In a
    wide one (the @container rule below) they are columns of a single line.
-   --c is the colour of the entry's status: a bar down the left and a tint. */
+   --c is the colour of the entry's status: a bar down the left and a tint.
+
+   The name gets every pixel the other fields of its line do not need, and
+   those are held to what they hold: the quantity to three digits (--qty-w,
+   the text box), the status to a chip with a name of about ten characters
+   (--status-w, the cell; a longer name is cut short, and the chip's tooltip
+   says it in full). The unit's box is what is left of the quantity's column:
+   each layout's column is the two boxes and their spacing, so the unit keeps
+   the width it has always had (44px here, 56px on one line, 40px on a phone).
+
+   Here the status is the last two columns, --status-w together: the actions
+   under it have a width of their own (--actions-w: three buttons, or a
+   container's four; not "auto", which the chip above would stretch). The
+   name's room is two columns so that the second line can be shared out
+   under it: the category and storage location under the first (up to 260px
+   all of the name's room but a sliver, then three quarters of it), the
+   notes under the rest of the line. */
+.pack { --qty-w: 34px; --status-w: 102px; }
+.pack .row.entry.container { --actions-w: 114px; }
 .pack .row.entry {
-  --c: var(--fg-muted);
-  grid-template-columns: minmax(120px, 1.3fr) 88px minmax(24px, 1fr) auto;
-  grid-template-areas: "name qty status status" "meta meta notes actions";
+  --c: var(--fg-muted); --actions-w: 88px;
+  grid-template-columns:
+    minmax(clamp(120px, 100% - var(--qty-w) - var(--status-w) - 54px, 260px), 3fr) minmax(0, 1fr)
+    calc(var(--qty-w) + 50px) calc(var(--status-w) - var(--actions-w)) var(--actions-w);
+  grid-template-areas: "name name qty status status" "meta notes notes notes actions";
   min-height: 0; padding: 2px 0 2px 3px; cursor: default;
   background: color-mix(in srgb, var(--c) 12%, var(--bg)); box-shadow: inset 3px 0 0 0 var(--c);
-  scroll-margin-top: calc(var(--topbar-h, 48px) + var(--page-gap) + 8px); scroll-margin-bottom: 12px;
+  scroll-margin-top: 8px; scroll-margin-bottom: 12px;
 }
 .pack .row.entry:not(.new):hover { background: color-mix(in srgb, var(--c) 20%, var(--bg)); }
 .pack .row.entry > * { padding: 2px 6px; }
@@ -140,8 +185,23 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
 .pack .row.entry > .ed { padding-left: 2px; padding-right: 2px; }
 .pack .item-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; padding-left: 2px; }
 .pack .name > .cat-icon { width: 16px; height: 16px; margin-left: 1px; }
+/* An item with a warning (Items.Warnings): its name in bright red wherever it is on the list, and after the
+   name the sign that says what the warning is; an "i" for an item with comments. (js/itemmarks.js) */
+.pack .row.has-warning .item-name { color: var(--warn); font-weight: 650; }
+.pack, .item-mark-text { --warn: #e0101c; }
+@media (prefers-color-scheme: dark) { .pack, .item-mark-text { --warn: #ff5252; } }
+.item-mark {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0;
+  border: none; border-radius: 4px; background: none; color: var(--fg-muted); cursor: help;
+}
+.item-mark:hover, .item-mark:focus-visible { background: color-mix(in srgb, currentColor 14%, transparent); }
+.item-mark.warning { color: var(--warn, #e0101c); }
+.item-mark-text { max-width: 320px; padding: 8px 12px; font-size: 13px; line-height: 1.4; }
+.item-mark-text strong { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; color: var(--fg-muted); }
+.item-mark-text.warning strong { color: var(--warn); }
+.item-mark-text p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pk-box > .row.entry.container > .name > .cat-icon { width: 17px; height: 17px; }
-.pack .qty-input { flex: 0 0 38px; width: 38px; }
+.pack .qty-input { flex: 0 0 var(--qty-w); width: var(--qty-w); }
 .pack .unit-input { flex: 1 1 auto; min-width: 0; }
 .pack .notes-input { font-size: 12.5px; }
 .pack .status .status-chip { max-width: 100%; }
@@ -151,7 +211,7 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
 /* The actions stay out of the way until the row is pointed at or selected
    (hidden, not just transparent: a tap must not land on a button that is not
    showing). */
-.pack .row.entry:not(.new):not(:hover):not(.selected):not(:focus-within) .actions > button { visibility: hidden; }
+.pack .row.entry:not(.new):not(:hover):not(.selected):not(:focus-within) .actions > button:not(.add-here) { visibility: hidden; }
 /* An entry kept in view only because something inside it matches the filter. */
 .pack .row.dim .item-name, .pack .row.dim .qty, .pack .row.dim .meta, .pack .row.dim .notes { opacity: 0.55; }
 
@@ -202,11 +262,11 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
 @media (prefers-reduced-motion: reduce) { .pack .row > .saved { animation: none; } }
 
 /* A box with room for it: the fields in columns on one line, which line up
-   down the box (the actions column is as wide as a heading's three buttons).
+   down the box (the actions column is as wide as a heading's four buttons).
    (These layouts by width are the screen's; paper has its own, at the end.) */
 @media screen { @container (min-width: 780px) {
   .pack .row.entry {
-    grid-template-columns: minmax(150px, 2fr) 100px minmax(70px, 0.8fr) minmax(90px, 1fr) minmax(96px, 150px) minmax(80px, 1.2fr) 84px;
+    grid-template-columns: minmax(150px, 3fr) calc(var(--qty-w) + 62px) minmax(70px, 0.8fr) minmax(90px, 1fr) var(--status-w) minmax(80px, 1.2fr) 114px;
     grid-template-areas: none; padding-top: 0; padding-bottom: 0; min-height: 32px;
   }
   .pack .row.entry > .name, .pack .row.entry > .qty, .pack .row.entry > .status,
@@ -222,22 +282,29 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
 } }
 /* A container's heading in a narrow box gives its name (and the chips of
    what is inside) the room of the quantity too, which moves to the second
-   line: a card in a column is narrow, and a heading is what finds it. */
+   line: a card in a column is narrow, and a heading is what finds it. (The
+   status is over the actions and the end of the notes, --status-w in all.) */
 @media screen and (min-width: 761px) { @container (max-width: 779.98px) {
-  .pack:not(.no-meta) .pk-box > .row.entry.container { grid-template-areas: "name name status status" "meta qty notes actions"; }
+  .pack:not(.no-meta) .pk-box > .row.entry.container {
+    grid-template-columns: minmax(0, 1.3fr) calc(var(--qty-w) + 50px) minmax(24px, 1fr) calc(var(--status-w) - var(--actions-w)) var(--actions-w);
+    grid-template-areas: "name name name status status" "meta qty notes notes actions";
+  }
 } }
 
 /* Without the category and storage location (the ⋯ menu): an entry is one
    line; in a narrow box its notes take a second line, which is only there
    when there are notes or the entry is selected (to write some). */
 .pack.no-meta .row.entry > .meta { display: none; }
-.pack.no-meta .row.entry { grid-template-areas: "name qty status actions" "notes notes notes notes"; }
+.pack.no-meta .row.entry {
+  grid-template-columns: minmax(120px, 1fr) calc(var(--qty-w) + 50px) minmax(24px, var(--status-w)) auto;
+  grid-template-areas: "name qty status actions" "notes notes notes notes";
+}
 @media screen { @container (max-width: 559.98px) {
   .pack.no-meta .row.entry:not(.has-notes):not(.selected):not(.new):not(:focus-within) > .notes { display: none; }
 }
 @container (min-width: 560px) {
   .pack.no-meta .row.entry {
-    grid-template-columns: minmax(150px, 2fr) 100px minmax(96px, 150px) minmax(80px, 1.5fr) 84px;
+    grid-template-columns: minmax(150px, 3fr) calc(var(--qty-w) + 62px) var(--status-w) minmax(80px, 1.5fr) 114px;
     grid-template-areas: none; padding-top: 0; padding-bottom: 0; min-height: 32px;
   }
   .pack.no-meta .row.entry > .name, .pack.no-meta .row.entry > .qty, .pack.no-meta .row.entry > .status,
@@ -295,23 +362,18 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
 .status-pick { display: flex; flex-wrap: wrap; gap: 8px; }
 .status-pick .status-chip { min-height: 28px; padding: 2px 12px; font-size: 13px; }
 
-/* A window too narrow for the title bar's one line: its controls wrap onto
-   lines of their own, the legend on the last. */
-@media screen and (max-width: 1100px) {
-  body[data-page="list"] .toolbar { flex-wrap: wrap; }
-  .toolbar .list-switch { flex: 1 1 150px; min-width: 0; max-width: 100%; }
-  body[data-page="list"] .toolbar .filter-box { max-width: none; }
-  .legend-row { flex: 1 0 100%; flex-wrap: wrap; overflow: visible; order: 10; }
-}
-
 /* A phone: the boxes stack, and a row's actions take a line under it once it
    is selected (there is no pointer to bring them out, and no room beside the
    status). */
 @media screen and (max-width: 760px) {
+  /* (In the title bar the legend has the last line to itself, names and all, and wraps there: its keys are no use here.) */
+  .topbar.stacked .legend-row, .topbar.stacked .legend-row.no-names { flex: 1 0 100%; max-width: 100%; flex-wrap: wrap; overflow: visible; order: 10; }
   .pk-boxes { --card-gap: 6px; }
   .pk-body { padding: 6px; gap: 6px; }
   .pk-box.loose { padding: 0 6px 6px; }
-  .pack .row.entry { grid-template-columns: minmax(0, 1fr) 84px minmax(76px, 124px); grid-template-areas: "name qty status" "meta meta notes" "actions actions actions"; }
+  .pack .row.entry { grid-template-columns: minmax(0, 1fr) calc(var(--qty-w) + 46px) minmax(76px, var(--status-w)); grid-template-areas: "name qty status" "meta meta notes" "actions actions actions"; }
+  /* (Without the category and storage location too, in a box too narrow for one line: see above.) */
+  @container (max-width: 559.98px) { .pack.no-meta .row.entry { grid-template-columns: minmax(0, 1fr) calc(var(--qty-w) + 46px) minmax(76px, var(--status-w)); } }
   .pack .row.entry:not(.new) > .actions { justify-content: flex-end; gap: 10px; padding: 2px 8px 5px; }
   .pack .row.entry:not(.new):not(.selected) > .actions { display: none; }
   .pack .row.entry > .actions > button { width: 34px; height: 30px; visibility: visible; border-color: var(--border); }
@@ -337,9 +399,43 @@ body[data-page="list"] .toolbar .spacer { flex: 1 1 0; min-width: 0; }
      are replaced by .print-text, which boxes.js keeps in step with them);
    - a top-level container is kept on one page, and so is every container
      and compartment inside it, wherever that is possible. */
+/* ---------- the comments panel (js/pages/list.js) ----------
+   Beside the list: closed, a strip down the right edge with its button; open, a box to type in. It stays in
+   view while the list scrolls under the title bar. On a phone it lies across the top instead. */
+.list-layout { display: flex; align-items: flex-start; gap: 10px; }
+.list-layout > .list-view { flex: 1 1 0; min-width: 0; }
+.list-side {
+  flex: 0 0 auto; position: sticky; top: 0; display: flex; flex-direction: column; gap: 6px; width: 30px;
+  max-height: calc(var(--view-h, 100vh) - 2 * var(--page-gap)); box-sizing: border-box;
+}
+.list-side.open { width: min(320px, 30vw); padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-alt); }
+.list-side-head { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+.list-side-toggle { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; font-weight: 600; }
+.list-side:not(.open) .list-side-toggle { writing-mode: vertical-rl; padding: 8px 5px; gap: 6px; min-height: 104px; justify-content: flex-start; }
+.list-side-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.list-side-state { margin-left: auto; font-size: 11.5px; }
+.list-comments {
+  flex: 1 1 auto; width: 100%; min-height: 220px; height: 46vh; max-height: 100%; box-sizing: border-box; resize: vertical;
+  padding: 8px 10px; font: inherit; font-size: 13px; line-height: 1.45; background: var(--bg);
+}
+.print-comments { display: none; }
+@media screen and (max-width: 760px) {
+  .list-layout { flex-direction: column-reverse; align-items: stretch; gap: 6px; }
+  .list-side, .list-side.open { position: static; width: auto; max-height: none; }
+  .list-side:not(.open) .list-side-toggle { writing-mode: horizontal-tb; min-height: 0; padding: 3px 8px; }
+  .list-comments { min-height: 120px; height: 24vh; }
+}
+
 .print-title h1 { display: inline; margin: 0; font-size: 20px; }
 .print-title .print-sub { display: inline; margin: 0 0 0 8px; color: var(--fg-muted); font-size: 12px; font-weight: 400; }
 @media print {
+  .list-layout { display: block; }
+  .list-side { display: none; }
+  .print-comments { display: block; margin: 2px 0 0; font-size: 9.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .item-mark { display: none; }
+  /* (On paper a warning is the name in bold with its text after it.) */
+  .pack .row.has-warning .item-name { color: #000; font-weight: 700; }
+  .pack .row.has-warning .item-name::after { content: " ⚠ " attr(data-warning); font-weight: 400; font-style: italic; }
   .print-title { margin: 0 0 4px; }
   .print-title h1 { font-size: 13px; }
   .print-title .print-sub { font-size: 9px; }

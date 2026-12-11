@@ -108,11 +108,10 @@ test('a list shows every place an entry is stored in, filters and sorts by them'
   await option(page, 'Car').locator('input').click();
   await page.keyboard.press('Escape');
   await expect(dialog.locator('.places-btn')).toHaveText('Car, Hall Closet');
-  await dialog.locator('button.primary').click();
-  await expect(dialog).toHaveCount(0);
   const done = saved(page, 'POST');
-  await page.keyboard.press('Enter');
+  await dialog.locator('button.primary').click();
   await done;
+  await expect(dialog).toHaveCount(0);
   const item = await pack.track('items', name);
   expect(item.stored_in.sort()).toEqual([pack.itemId('Car'), pack.itemId('Hall Closet')].sort());
   await expect(row(page, name).locator('.location')).toHaveText('Car, Hall Closet');

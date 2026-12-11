@@ -13,9 +13,9 @@ portal's shared front end, the same as in the other apps.
 
 | Page | What it is |
 |---|---|
-| **Lists** | Every list, ordinary ones apart from the templates, with how its entries split between the statuses. Make a list from scratch or by combining other lists; rename, copy, delete. |
-| **A list** | The list as boxes within boxes: every container is a box, the containers inside it sit in columns in it, and the items packed into it are listed inside with all their fields (quantity, unit, category, where it is stored, status, notes). Entries and boxes are tinted by status. Containers open and close, one at a time or all at once. The arrow keys move the selection and a status's key assigns it. Add items, set quantities and notes, move things between containers. |
-| **Library** | The master list of items, each with a category, the places it is stored in when not in use (other items: a closet, a shelf, a bin), whether it is a container, and a container's compartments; and the categories themselves. Sort either table by any of its columns. The items can also be seen as a hierarchy: where everything is kept, containers as boxes holding what is stored in them, as on a list. |
+| **Lists** | Every list, ordinary ones apart from the templates, with how its entries split between the statuses. Make a list from scratch or by combining other lists; rename, copy, delete. Put lists in categories of your own (Trips, Camping, Work), which the page groups them by. |
+| **A list** | The list as boxes within boxes: every container is a box, the containers inside it sit in columns in it, and the items packed into it are listed inside with all their fields (quantity, unit, category, where it is stored, status, notes). Entries and boxes are tinted by status. Containers open and close, one at a time or all at once. The arrow keys move the selection and a status's key assigns it. Add items, set quantities and notes, move things between containers. Import other lists into it. |
+| **Library** | The master list of items, each with a category, the places it is stored in when not in use (other items: a closet, a shelf, a bin), whether it is a container, and a container's compartments; and the categories themselves. Sort either table by any of its columns. An item's “n lists” opens the lists it is on, each a link to the list. The items can also be seen as a hierarchy: where everything is kept, containers as boxes holding what is stored in them, as on a list. |
 | **Settings** (gear) | The statuses: name, colour and shortcut key, ranked from the worst to the best. A reference of the keys a list answers to. |
 
 The specification this was built from is [spec.md](spec.md); what was decided
@@ -234,6 +234,18 @@ something other items can be packed inside. A category can carry an icon
 and a colour; the icon is shown before the names of its items, in the
 library and on lists.
 
+An item can also carry a **warning** and **comments**, both optional. The
+warning is one line about something to be careful of wherever the item
+goes: "Prohibited in carry-on baggage". An item with a warning has its name
+in bright red on every list it is on (and in the Library's hierarchy), with
+a warning sign after the name: point at the sign, or click it, to read the
+warning. The comments are anything worth remembering about the item itself,
+on as many lines as it takes; an item that has some shows an "i" after its
+name, which works the same way. Both are filled in on the item's row in the
+Library (the warning in its column, the comments behind the "i" at the end
+of the row, lit when there are some), or in the item's dialog on a list
+(below).
+
 **The Library's tables sort** as a list does, and as the planner's tables
 do: click a column's header to sort by it (ascending, or for a count the
 most first), again to turn it round, a third time to stop; headers clicked
@@ -285,9 +297,13 @@ rules keep that a tree:
 
 - A container is on a list **once**: "inside the Blue Backpack" has to mean
   one place. Move it rather than add it again.
-- Anything else can be on a list **several times**, in different containers
-  (socks in the suitcase and a spare pair in the day bag), but only once per
-  container: change the quantity instead.
+- Anything else can be on a list **several times**: in different containers
+  (socks in the suitcase and a spare pair in the day bag), and in the same
+  container as long as the entries' notes differ ("wool" socks and "cotton"
+  socks in the suitcase, or one pair with notes and one without). The same
+  item in the same place with the same notes, or twice with none, is one
+  entry: change its quantity, or give the new one different notes. (Which
+  compartment it is in does not tell two entries apart.)
 
 A container can have **compartments** (a backpack's lid pocket, a car's
 boot): typed in when the container is made, the names separated by commas
@@ -309,6 +325,19 @@ report. They are in the statuses' own order, from the worst to the best,
 which is set under Settings: on a fresh install Missing, In Storage
 Location, Packed.
 
+**Categories for lists** are yours to make: "Trips", "Camping", "Work". A
+list is in one category or in none. On the Lists page each list has a
+Category picker (the last choice, *New category…*, makes one on the spot),
+and within the ordinary lists and within the templates the lists of a
+category are shown together under its name, those in no category last; the
+filter box finds a list by its category's name too. *New list* asks for the
+category along with the name (a list made from another starts in that one's),
+and a list's ⋯ menu has *Category…*, which is also how it is changed on a
+phone, where the page has no room for the picker. *Categories…* on the Lists
+page adds, renames and deletes them. Deleting a category deletes no list: its
+lists go back to being in none. A category says nothing about what is on a
+list, and has nothing to do with the categories of the items in the Library.
+
 **Templates** are ordinary lists with a flag saying they are meant to be
 copied from. The flag changes two things: templates are kept apart on the
 Lists page and offered first in *New list*; and a list made from a template
@@ -321,11 +350,30 @@ a copy of it; several are combined into everything that is on any of them
 (their union), and the dialog says how many entries that comes to before the
 list is made:
 
-- The same item in the same container on two lists is one entry, with the
-  larger of the two quantities (when they count in the same unit) and the
-  unit, status and notes of the list ticked first.
+- The same item in the same container with the same notes (or none) on two
+  lists is one entry, with the larger of the two quantities (when they count
+  in the same unit) and the compartment, unit and status of the list ticked
+  first. With different notes they stay two entries.
 - A container goes where the first list ticked puts it, and what the other
   lists pack into it follows it there.
+
+**Import other lists** (a list's ⋯ menu) brings other lists into the one you
+are on: tick one or more, and what they have and this list does not is added
+to it. The result is what *New list* would make of this list followed by the
+ticked ones, except that nothing already here is replaced:
+
+- An entry this list already has (the same item in the same container with
+  the same notes) stays as it is, with its status and compartment; only its
+  quantity goes up, when one of the other lists has more of it in the same
+  unit.
+- A container already here stays where it is, and what the other lists pack
+  into it goes into it here.
+- New entries get their statuses as on a new list: a template's are kept,
+  the rest start at the default status.
+
+The dialog says how many entries would be added and how many quantities
+raised before anything changes. The lists imported from are not changed, and
+importing the same list twice adds nothing the second time.
 
 ### Keys on a list
 
@@ -351,9 +399,33 @@ entry's status chip, or select an entry and click a status in the legend in
 the title bar. A click on empty space selects nothing.
 
 **Adding.** *Add item* in the title bar adds at the top level of the list;
-the box button on a container's heading adds inside it, and the + beside a
-compartment's name adds into that compartment. The row stays open for the
+the + at the end of a container's heading adds inside it, and the same + at
+the end of a compartment's heading adds into that compartment. The row stays open for the
 next item until Escape.
+
+**An item that is not in the library yet** is made from the list: type its
+name in the add row and choose *Create*. The New item dialog asks for the
+item (category, where it is stored, whether it is a container and its
+compartments, a warning, comments) and for the entry (quantity, unit,
+status, notes, starting with whatever the add row already had), and *Create
+and add to the list* does both: the item is in the library and on the list
+where the add row was. A new item's category and storage place start empty
+every time, here and in the Library: they are never the last item's.
+
+**Changing an item from a list.** The pencil among an entry's actions opens
+the item itself: its name, category, where it is stored, whether it is a
+container, its compartments, warning and comments. What is saved there is
+saved in the library, so it shows on every list the item is on (the dialog
+says how many that is).
+
+**Comments on a list** are notes about the list as a whole: dates,
+bookings, what to remember before leaving. They are in a panel beside the
+list (across the top on a phone) which its *Comments* button opens and
+closes; closed, the button shows a dot when the list has comments. What is
+typed is saved a moment after the typing stops. The panel starts open on a
+list that has comments, until you open or close it yourself: that choice is
+remembered in the browser for every list. Printed, the comments go under
+the list's name.
 
 **Moving.** Drag an entry by its name onto another container's box, onto
 one of its compartments, or out to the top level (onto what is in no
@@ -410,8 +482,12 @@ the place to change it is named.
 1. **A list made from several lists is their union**: everything on any of
    them (spec.md said "intersection"; confirmed as a slip). Where the lists
    disagree, the one ticked first wins: it places the containers and supplies
-   the unit, status and notes of an entry they share, which gets the larger
-   quantity. (`internal/store/merge.go`.)
+   the compartment, unit and status of an entry they share (the same item in
+   the same place with the same notes), which gets the larger quantity.
+   Entries of an item in one place with different notes stay separate
+   entries. Importing lists into one that exists follows the same rules
+   with that list counted first, and leaves its entries as they are but for
+   a quantity another list has more of. (`internal/store/merge.go`.)
 2. **A container is on a list at most once.** `List_Contents.Container_ID`
    refers to `Items.ID` (as specified), not to another `List_Contents` row,
    so a container that was on a list twice would show its contents in both
@@ -554,9 +630,58 @@ the place to change it is named.
     drawing. The colour is kept legible: drawn darker on a light page and
     lighter on a dark one (its hue kept), and plain dark grey on paper. A
     category with a colour and no icon gets a dot; with neither, nothing.
+29. **An entry's notes tell it apart** (0.7.0, `UN_List_Contents`): an item
+    can be in one place (a container, or the top level) on a list once for
+    each of its notes: "wool" socks and "cotton" socks in the suitcase, or a
+    pair with notes and a pair without. Notes are compared exactly as
+    stored ("Wool" is not "wool"; empty notes are none), and the compartment
+    does not count. A container is still on a list once, whatever its notes
+    (assumption 2). On a list, the add-entry row still offers an item that is
+    already in that place (marked "already here") and refuses it before
+    sending only when the notes typed are that entry's; editing an entry's
+    notes into another's there is refused and the old notes come back; the
+    move menu and dragging only offer places where the item is not already
+    with the same notes. Lists combined into a new one keep entries with
+    different notes apart (assumption 1).
+
+30. **A list is in one category or none** (0.7.0, `List_Categories`,
+    `Lists.List_Category_ID`). The categories are flat (no category within
+    a category), named uniquely, and shown by name; a list cannot be in two.
+    They group the Lists page inside its two existing groups (the ordinary
+    lists, the templates) rather than replacing them, and a group none of
+    whose lists is in a category looks as it did before. Deleting a category
+    leaves its lists in none (`ON DELETE SET NULL`) instead of being refused,
+    since being in no category is an ordinary state for a list. A list made
+    from other lists is in the category it is given, not its sources'; the
+    New list dialog only starts with the source's category when opened from
+    one list. (`internal/store/lists.go`, `static/js/listcats.js`,
+    `static/js/pages/lists.js`.)
+
+31. **Warnings and comments are plain text on the item and the list**
+    (0.7.0, `Items.Warnings`, `Items.Comments`, `Lists.Comments`). A warning
+    is one line of at most 255 characters and belongs to the item, not to an
+    entry: it shows wherever the item is, on every list. "Bright red" is the
+    item's name, not its row: the row's colour is its status's, which a
+    warning must not hide. An item's comments hold up to 2000 characters and
+    a list's 4000, line breaks kept; all three are trimmed and an empty one
+    is stored as null. A list made from other lists, or importing them, does
+    not take their comments. An entry's notes are a different thing (about
+    the item on that list, and part of what tells entries apart).
+    (`static/js/itemmarks.js`, `static/js/list/additem.js`,
+    `static/js/pages/list.js`.)
+
+32. **An item changed from a list is the library's item** (0.7.0). The
+    dialog a list opens edits the item itself, so the change is on every
+    list; there is no per-list copy of an item's name or category. The New
+    item dialog on a list creates the item first and then the entry: if the
+    list refuses the entry, the item is in the library all the same and
+    stays picked in the add row. A new item starts with no category and no
+    storage place wherever it is made (before 0.7.0 both started as the last
+    item's), at the owner's request: a wrong guess that goes unnoticed is
+    worse than a blank that has to be filled in.
 
 Not done, deliberately: reordering compartments, selecting several entries at
-once, and any import or export.
+once, and importing from or exporting to files.
 
 ## Database
 
@@ -567,9 +692,12 @@ statuses; `0003_compartments.sql` adds compartments and `0004_status_rank.sql`
 the statuses' rank (both 0.2.0); `0005_storage_items.sql` makes the storage
 locations items (0.4.0, below); `0006_places_and_icons.sql` lets an item be
 stored in a compartment and a category carry an icon and a colour (0.5.0,
-below). Migrations are applied on start, each in its own transaction, and
-recorded in `Schema_Migrations`. A released migration is never edited: schema
-changes are new files.
+below); `0007_notes_tell_entries_apart.sql` makes an entry's notes part of
+`UN_List_Contents`, `0008_list_categories.sql` adds the categories lists
+are grouped by and `0009_comments_and_warnings.sql` the comments of items
+and lists and an item's warning (all 0.7.0, below). Migrations are applied on start, each in
+its own transaction, and recorded in `Schema_Migrations`. A released
+migration is never edited: schema changes are new files.
 
 **Upgrading to 0.4.0** runs `0005_storage_items.sql` once, on the first
 start (after the usual dump of the schema, see Backup and restore). For
@@ -592,6 +720,16 @@ of each container it was in) and `Item_Categories.Icon` and `.Color` (empty:
 no category has an icon until one is chosen). No row is changed. The way
 back is the dump, as for every upgrade.
 
+**Upgrading to 0.7.0** runs `0007_notes_tell_entries_apart.sql`: it puts
+`Notes` into `UN_List_Contents`, so an item can be in one place on a list
+more than once with different notes. No row is changed (every entry already
+there is unique without the notes, so it is with them). Then
+`0008_list_categories.sql` adds the table `List_Categories` (empty) and the
+column `Lists.List_Category_ID` (empty: every list starts in no category).
+No list is changed otherwise. `0009_comments_and_warnings.sql` adds the
+columns `Items.Comments`, `Items.Warnings` and `Lists.Comments`, all empty.
+The way back is the dump, as for every upgrade.
+
 Since 0.3.0 the tables are the schema `packrat` of Burrow's database
 (`burrow`) rather than a database of their own; the tables themselves did
 not change (no migration came with the move). The service's search path is
@@ -611,7 +749,7 @@ Corrections of what look like slips (marked `[~]` in the schema):
 | `List_Contents.Container_ID` | `smallint` | `int` | It refers to `Items.ID`, which is `serial` (int). |
 | `List_Contents` primary key and unique constraint | named `PK_Items`, `UN_Items` | `PK_List_Contents`, `UN_List_Contents` | The names are already taken by `Items`; PostgreSQL would refuse the table. |
 | `FK_List_Contents_Status_ID` | references `Status.ID` | references `Statuses (ID)` | The table is `Statuses`. |
-| `UN_List_Contents` | `UNIQUE (List_ID, Container_ID, Item_ID)` | `UNIQUE NULLS NOT DISTINCT (...)` | Otherwise the rule would not hold at the top level, where `Container_ID` is null (nulls count as distinct by default). |
+| `UN_List_Contents` | `UNIQUE (List_ID, Container_ID, Item_ID)` | `UNIQUE NULLS NOT DISTINCT (List_ID, Container_ID, Item_ID, Notes)` | NULLS NOT DISTINCT: otherwise the rule would not hold at the top level, where `Container_ID` is null (nulls count as distinct by default), nor for entries without notes. `Notes` since 0.7.0 (migration 0007, at the owner's request): the same item can be in one place more than once while the entries' notes differ, compared exactly as stored (two with the same notes, or both with none, still clash). The compartment is not part of the key, and a container is still on a list once whatever its notes (assumption 2). |
 
 Additions (marked `[+]`):
 
@@ -623,8 +761,10 @@ Additions (marked `[+]`):
 | `CK_List_Contents_Container`: `Container_ID <> Item_ID` | Nothing is inside itself. |
 | Indexes on the foreign-key columns | So "is this in use?" checks and joins do not scan. |
 | `Schema_Migrations` table | Records which migrations have been applied. |
+| `List_Categories` (`ID`, `Name`; unique) and `Lists.List_Category_ID` (nullable, → `List_Categories`, `ON DELETE SET NULL`, indexed) | 0.7.0 (migration 0008, at the owner's request): the categories the Lists page groups lists by. A list is in one or in none; deleting a category leaves its lists in none. See assumption 30. |
+| `Items.Comments` (varchar(2000)), `Items.Warnings` (varchar(255)) and `Lists.Comments` (varchar(4000)), all nullable | 0.7.0 (migration 0009, at the owner's request): free text about an item or a list, and something to be careful of wherever an item goes. See assumption 31. |
 | `Statuses.Rank` (smallint, unique, deferrable) | 0.2.0: orders the statuses from the worst (1) to the best: the order they are shown and sorted in. |
-| `Compartments` (`ID`, `Item_ID` → `Items`, `Name`; unique per item) and `List_Contents.Compartment_ID` | 0.2.0: a container's compartments, and which one an entry is in (optional). `UN_List_Contents` is unchanged. A two-column foreign key (`Compartment_ID`, `Container_ID`) → `Compartments (ID, Item_ID)` makes sure the compartment is one of the entry's container, and a CHECK that a compartment needs a container. |
+| `Compartments` (`ID`, `Item_ID` → `Items`, `Name`; unique per item) and `List_Contents.Compartment_ID` | 0.2.0: a container's compartments, and which one an entry is in (optional). `UN_List_Contents` does not include it. A two-column foreign key (`Compartment_ID`, `Container_ID`) → `Compartments (ID, Item_ID)` makes sure the compartment is one of the entry's container, and a CHECK that a compartment needs a container. |
 | `Item_Storage.Compartment_ID` | 0.5.0: the compartment of the container an item is stored in, or null for the container as a whole. `FK_Item_Storage_Compartment_ID` (`Compartment_ID`, `Container_ID`) → `Compartments (ID, Item_ID)`, `ON DELETE SET NULL (Compartment_ID)`: the compartment is one of that container's, and deleting it leaves the item stored in the container; `IX_Item_Storage_Compartment_ID`. The primary key is unchanged, so an item is in a container once, in one compartment at most. |
 | `Item_Categories.Icon` (varchar(64)) and `.Color` (char(6)), both nullable | 0.5.0: a category's icon (a Material Design Icons name; `CK_Item_Categories_Icon` holds it to the form, the service to the set built in) and its colour (`CK_Item_Categories_Color`: six lower-case hex digits, as for statuses). |
 | `Item_Storage` (`Item_ID`, `Container_ID`, `Is_Container`) in place of `Storage_Locations` and `Items.Storage_Location_ID` | 0.4.0: where each item is stored, many to many. `PK_Item_Storage (Item_ID, Container_ID)`; `FK_Item_Storage_Item_ID` → `Items` (`ON DELETE CASCADE`: an item's places go with it); `FK_Item_Storage_Container_ID` (`Container_ID`, `Is_Container`) → `Items (ID, Is_Container)` (through the new `UN_Items_Container`) with `CK_Item_Storage_Is_Container` (always true), so a place is a container and cannot stop being one, nor be deleted, while something is stored in it; `CK_Item_Storage_Container`: nothing is stored in itself; `IX_Item_Storage_Container_ID`. |
@@ -706,11 +846,11 @@ main.go                    flags, embedded UI, the listener (a unix socket behin
 internal/db/               Packrat's migrations (migrations/*.sql), over Burrow's db package
                            (connection pool, migration runner, pre-migration backup)
 internal/store/            data access
-    ref.go                 categories, statuses, items, compartments (one generic implementation)
+    ref.go                 categories (of items, of lists), statuses, items, compartments (one generic implementation)
     storage.go             where items are stored (items.stored_in, items.places): containers and their compartments, no circles
-    lists.go               lists: create (empty or from other lists), rename, delete
+    lists.go               lists: create (empty or from other lists), import other lists, rename, delete
     contents.go            a list's entries, and the rules that keep them a tree
-    merge.go               combining lists into a new one: their union (pure functions)
+    merge.go               combining lists into a new one, or into one that exists: their union (pure functions)
 internal/api/              JSON handlers over the store; who is asking comes from the portal (api.go, me.go)
 internal/icons/            the category icons: Material Design Icons 7.4.47 (mdi.txt.gz, from scripts/mdi-import.py; LICENSE)
 internal/testdb/           a throwaway pair of schemas per test
@@ -724,7 +864,10 @@ static/                    the UI's own files (embedded); the shared front end i
     js/util.js, widgets.js, refedit.js, icons.js
                            Burrow's modules passed on, with what is Packrat's own added
     js/status.js           status chips and bars
-    js/newlist.js          the New list dialog
+    js/newlist.js          the New list dialog, and the picker of lists to draw from
+    js/importlists.js      the Import lists dialog
+    js/listcats.js         the categories lists are grouped by: the picker, and the dialog that manages them
+    js/itemmarks.js        the signs after an item's name for its warning and its comments
     js/pages/              lists.js, list.js (the list page's controller), library.js, settings.js
     js/list/model.js       entries -> tree (by container and compartment), filtering
     js/list/sort.js        the multi-column sort, its menu and sortable headers (a list's and the Library's)

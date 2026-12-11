@@ -1,5 +1,6 @@
 // Reference data shared by every page: the library (items, their categories,
-// where they are stored and compartments) and the statuses, loaded once from GET
+// where they are stored and compartments), the statuses and the categories the
+// lists are grouped by, loaded once from GET
 // api/ref and kept current as pages create, change and delete rows. The cache
 // itself is Burrow's (../_ui/js/refdata.js); the lookups below are Packrat's.
 //
@@ -14,7 +15,7 @@ import { api } from './api.js';
 import { makeRefData } from '../_ui/js/refdata.js';
 import { toast } from './util.js';
 
-export const REF_TABLES = ['item_categories', 'statuses', 'items', 'compartments'];
+export const REF_TABLES = ['item_categories', 'list_categories', 'statuses', 'items', 'compartments'];
 
 const data = makeRefData({
   tables: REF_TABLES,

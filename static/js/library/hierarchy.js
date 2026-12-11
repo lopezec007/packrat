@@ -34,6 +34,7 @@ import { ref, nameOf, placesIn, placeName, compartmentsOf, categoryIcon } from '
 import { el, plural, fold, prefs } from '../util.js';
 import { icon } from '../icons.js';
 import { masonry } from '../list/masonry.js';
+import { itemMarks, hasWarning } from '../itemmarks.js';
 
 /**
  * The library as a forest: {roots, nodes}. A node is one place an item is
@@ -162,14 +163,15 @@ export function hierarchyView({ compare, onShow }) {
     const category = nameOf('item_categories', n.item.item_category_id);
     const others = otherPlaces(n);
     const rowEl = el('div', {
-      class: `row entry${container ? ' container' : ''}${n.match ? '' : ' dim'}`,
+      class: `row entry${container ? ' container' : ''}${n.match ? '' : ' dim'}${hasWarning(n.item) ? ' has-warning' : ''}`,
       style: tint(n), dataset: { item: n.item.id, name: n.name, depth: n.depth },
     },
       el('div', { class: 'name' },
         caret,
         container ? el('span', { class: 'box-mark', title: 'A container: other items can be stored in it' }, icon('box', { size: 14 })) : null,
         categoryIcon(n.item.item_category_id),
-        el('span', { class: 'item-name', title: n.name }, n.name),
+        el('span', { class: 'item-name', title: n.item.warnings ? `${n.name}: ${n.item.warnings}` : n.name }, n.name),
+        ...itemMarks(n.item),
         count),
       el('div', { class: 'lib-meta' },
         el('span', { class: 'category', title: `Category: ${category}` }, category),

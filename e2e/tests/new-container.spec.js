@@ -47,6 +47,7 @@ test('a new row in the Library takes a container’s compartments, separated by 
   await expect(field(draft(page), 'compartments')).toBeDisabled();
   // Typed, then Container unticked again: the item is made without them.
   await field(draft(page), 'name').fill(b);
+  await field(draft(page), 'item_category_id').selectOption({ label: 'Bags' });
   await field(draft(page), 'is_container').check();
   await field(draft(page), 'compartments').fill('Front');
   await field(draft(page), 'is_container').uncheck();
@@ -101,14 +102,15 @@ test('the New item dialog of a list takes a container’s compartments', async (
   await expect(toast(page)).toContainText('too long');
   await expect(dialog).toBeVisible();
   await box.fill('Left, Right, left');
+  // Created with its compartments, and on to the list as any new item.
+  const done = saved(page, 'POST');
   await dialog.locator('button.primary').click();
+  await done;
   await expect(dialog).toHaveCount(0);
   const item = await pack.track('items', name);
   expect(item).toMatchObject({ is_container: true });
   expect(await compartmentsOf(page, item.id)).toEqual(['Left', 'Right']);
-  // On to the list, as any new item.
-  const done = saved(page, 'POST');
-  await page.keyboard.press('Enter');
-  await done;
   expect((await pack.fetch(list.id)).entry(name)).toBeTruthy();
+  // Its box on the list shows the compartments at once.
+  await expect(page.locator(`.pk-box:has(> .row.entry[data-name="${name}"]) .pk-comp`)).toHaveCount(2);
 });

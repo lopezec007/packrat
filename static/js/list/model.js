@@ -5,7 +5,9 @@
 // (row.container_id is an item id), so an entry's children are the rows whose
 // container_id is its item. A container is on a list once (the server keeps
 // that rule), which is what makes this a tree. An entry can also be in one
-// of its container's compartments (row.compartment_id).
+// of its container's compartments (row.compartment_id). Anything else can be
+// in one place (a container, or the top level) once for each of its notes:
+// wool socks and cotton socks both in the suitcase (see clashWith).
 //
 // Children are kept in reading order: compartment by compartment (in the
 // container's own order of them, then what is in none), within each the
@@ -17,6 +19,7 @@
 //   tree.containers            the container nodes, in display order
 //   applyFilter(tree, pred)    sets node.match / node.show on every node
 //   visibleNodes(tree, collapsed, filtering)   the nodes the view draws, in reading order
+//   clashWith(rows, entry)     the row an entry would clash with where it is (or is to be)
 
 import { ref, nameOf, compartmentsOf, placesText } from '../state.js';
 import { fold } from '../util.js';
@@ -112,4 +115,16 @@ export function visibleNodes(tree, collapsed, filtering = false) {
 export function isWithin(node, ancestor) {
   for (let n = node; n; n = n.parent) if (n === ancestor) return true;
   return false;
+}
+
+/**
+ * The row that an entry ({id, item_id, container_id, notes}; id null for one
+ * not yet added) would clash with: another entry of the same item in the same
+ * place (container, whatever the compartment) with the same notes, or null.
+ * The server's rule (UN_List_Contents): an item is in one place once for each
+ * of its notes. Notes are compared as they are stored (exactly; "" is none).
+ */
+export function clashWith(rows, { id = null, item_id, container_id, notes }) {
+  const place = container_id ?? null, text = notes || null;
+  return rows.find((r) => r.id !== id && r.item_id === item_id && (r.container_id ?? null) === place && (r.notes || null) === text) ?? null;
 }

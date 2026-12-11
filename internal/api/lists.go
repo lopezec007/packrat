@@ -9,11 +9,15 @@ package api
 //	PATCH  /api/lists/{id}               {name, is_template}; returns the list with its contents
 //	DELETE /api/lists/{id}               delete the list and everything on it
 //	POST   /api/lists/{id}/statuses      {status_id}: give every row that status; returns the list with its contents
+//	POST   /api/lists/{id}/import        {sources: [list ids]}: add what those lists have and this one does not; returns {added, raised, list}
+//	POST   /api/lists/{id}/import/preview  the same, without doing it: {added, raised}
+//	GET    /api/items/{id}/lists         the lists an item is on: [{id, name, is_template, entries}]
 //	POST   /api/lists/{id}/contents      add an item: {item_id, container_id, compartment_id, quantity, unit, status_id, notes}; returns the row (201)
 //	PATCH  /api/contents/{id}            {container_id, compartment_id, quantity, unit, status_id, notes}; returns the row
 //	DELETE /api/contents/{id}            remove a row; ?contents=keep moves what is inside it up instead of removing it too
 
 import (
+	"context"
 	"net/http"
 
 	"packrat/internal/store"
@@ -28,6 +32,9 @@ func init() {
 		mux.HandleFunc("PATCH /api/lists/{id}", s.updateList)
 		mux.HandleFunc("DELETE /api/lists/{id}", s.deleteList)
 		mux.HandleFunc("POST /api/lists/{id}/statuses", s.setAllStatuses)
+		mux.HandleFunc("POST /api/lists/{id}/import", s.importLists)
+		mux.HandleFunc("POST /api/lists/{id}/import/preview", s.previewImport)
+		mux.HandleFunc("GET /api/items/{id}/lists", s.listsOfItem)
 		mux.HandleFunc("POST /api/lists/{id}/contents", s.addContent)
 		mux.HandleFunc("PATCH /api/contents/{id}", s.updateContent)
 		mux.HandleFunc("DELETE /api/contents/{id}", s.deleteContent)
@@ -142,6 +149,49 @@ func (s *Server) setAllStatuses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) importLists(w http.ResponseWriter, r *http.Request) {
+	s.importInto(w, r, s.St.ImportLists)
+}
+
+func (s *Server) previewImport(w http.ResponseWriter, r *http.Request) {
+	s.importInto(w, r, s.St.PreviewImport)
+}
+
+func (s *Server) importInto(w http.ResponseWriter, r *http.Request, do func(context.Context, int64, []int64) (*store.Imported, error)) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	var body struct {
+		Sources []int64 `json:"sources"`
+	}
+	if err := decode(w, r, &body); err != nil {
+		writeErr(w, err)
+		return
+	}
+	res, err := do(r.Context(), id, body.Sources)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) listsOfItem(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	lists, err := s.St.ListsOfItem(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, lists)
 }
 
 func (s *Server) addContent(w http.ResponseWriter, r *http.Request) {

@@ -1,7 +1,7 @@
 // A list (static/js/list/boxes.js): containers as boxes within boxes with
 // their items listed inside, tinted by status; opening and closing
 // containers, the arrow keys, and the status keys.
-import { test, expect, openList, row, box, rowNames, selectedName, saved, toast } from './helpers.js';
+import { test, expect, openList, row, box, rowNames, selectedName, saved, toast, sideways } from './helpers.js';
 
 // Car > Blue Backpack > Hygiene Kit > (Comb, Toothbrush); Car > Camp Chair; and a loose Sun Hat.
 const TRIP = [
@@ -353,7 +353,7 @@ test('the filter keeps matches and the containers they are in; sorting reorders 
   expect(await rowNames(page)).toEqual(['Car', 'Blue Backpack', 'Hygiene Kit', 'Comb', 'Toothbrush', 'Camera', 'Socks', 'Camp Chair', 'Sun Hat']);
 });
 
-test('the title bar stays on one line, legend included, however many statuses there are', async ({ page, pack }) => {
+test('the title bar stays on one line, legend included, however many statuses there are; a narrower window gives the controls a line of their own', async ({ page, pack }) => {
   const list = await pack.list('One line with a fairly long name', TRIP, { template: true });
   await openList(page, list);
   const oneLine = async () => {
@@ -363,7 +363,7 @@ test('the title bar stays on one line, legend included, however many statuses th
     const menu = await page.locator('#btn-list-menu').boundingBox();
     const version = await page.locator('#app-version').boundingBox();
     expect(menu.x + menu.width).toBeLessThanOrEqual(version.x + 1);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    expect(await sideways(page)).toBeLessThanOrEqual(0);
   };
   await oneLine();
   await expect(page.locator('.legend-row .status-chip')).toHaveCount(pack.ref.statuses.length);
@@ -377,7 +377,19 @@ test('the title bar stays on one line, legend included, however many statuses th
   await oneLine();
   await expect(page.locator('.legend-row')).toHaveClass(/no-names/);
   await expect(page.locator('.legend-row .status-chip .key-cap').last()).toBeVisible();
-  // A narrower desktop window keeps to one line too.
+  // A narrower desktop window has no room for that beside the pages: Burrow's shell gives the controls a line
+  // of their own (it measures them, and the legend's least is its chips without their names), all on that
+  // one line, no chip cut off.
   await page.setViewportSize({ width: 1200, height: 800 });
-  await oneLine();
+  await expect(page.locator('.topbar')).toHaveClass(/stacked/);
+  const bar = await page.locator('.topbar').boundingBox();
+  expect(bar.height).toBeGreaterThan(60);
+  expect(bar.height).toBeLessThan(100);
+  const legend = await page.locator('.legend-row').boundingBox();
+  const lastChip = await page.locator('.legend-row .status-chip').last().boundingBox();
+  expect(lastChip.x + lastChip.width).toBeLessThanOrEqual(legend.x + legend.width + 1);
+  const menu = await page.locator('#btn-list-menu').boundingBox();
+  expect(legend.x + legend.width).toBeLessThanOrEqual(menu.x + 1);
+  expect(Math.abs(menu.y - legend.y)).toBeLessThan(12);
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
 });

@@ -213,15 +213,17 @@ func (f *fx) want(list int64, lines ...string) {
 }
 
 // row finds a row of a list by its place: "socks in bag" (whatever the
-// compartment), or "bag" for the top level.
+// compartment), or "bag" for the top level; the first such row, unless the
+// place ends in notes ("socks in bag #wool") or in "#" for none.
 func (f *fx) row(list int64, place string) store.Content {
 	f.t.Helper()
+	place, notes, byNotes := strings.Cut(place, " #")
 	for _, c := range f.get(list).Contents {
 		at := f.itemName[c.ItemID]
 		if c.ContainerID != nil {
 			at += " in " + f.itemName[*c.ContainerID]
 		}
-		if at == place {
+		if at == place && (!byNotes || (c.Notes == nil && notes == "") || (c.Notes != nil && *c.Notes == notes)) {
 			return c
 		}
 	}
@@ -349,14 +351,15 @@ func TestCreateListFromSources(t *testing.T) {
 	}{
 		// Everything on either. The bag stays in the car, where the first
 		// list has it, and what the second packs into it follows; the socks
-		// are one row with the larger quantity. The template's rows keep
-		// their statuses; the ordinary list's start at the default.
+		// in it are two rows, since only one pair has notes (with the same
+		// notes they would be one). The template's rows keep their statuses;
+		// the ordinary list's start at the default.
 		{"Both", []int64{camp, city},
-			[]string{"car @packed", "bag in car @packed", "socks in bag x4 pairs @missing #wool", "lamp in car", "towel in bag",
-				"comb in bag", "kit in bag", "towel in kit x2"}},
+			[]string{"car @packed", "bag in car @packed", "socks in bag x2 pairs @missing #wool", "lamp in car", "towel in bag",
+				"socks in bag x4 pairs", "comb in bag", "kit in bag", "towel in kit x2"}},
 		{"Both, city first", []int64{city, camp},
 			[]string{"bag", "socks in bag x4 pairs", "comb in bag", "kit in bag", "towel in kit x2",
-				"car @packed", "lamp in car", "towel in bag"}},
+				"car @packed", "socks in bag x2 pairs @missing #wool", "lamp in car", "towel in bag"}},
 		// One source is a copy (an ordinary list's statuses reset).
 		{"Copy of a template", []int64{camp}, campLines},
 		{"Copy of a list", []int64{city},
@@ -365,8 +368,8 @@ func TestCreateListFromSources(t *testing.T) {
 		{"Repeated", []int64{city, city, city},
 			[]string{"bag", "socks in bag x4 pairs", "comb in bag", "kit in bag", "towel in kit x2"}},
 		{"Both, repeated", []int64{camp, city, camp, city},
-			[]string{"car @packed", "bag in car @packed", "socks in bag x4 pairs @missing #wool", "lamp in car", "towel in bag",
-				"comb in bag", "kit in bag", "towel in kit x2"}},
+			[]string{"car @packed", "bag in car @packed", "socks in bag x2 pairs @missing #wool", "lamp in car", "towel in bag",
+				"socks in bag x4 pairs", "comb in bag", "kit in bag", "towel in kit x2"}},
 	}
 	for _, c := range cases {
 		d := create(c.name, c.sources...)
@@ -510,6 +513,310 @@ func TestPreviewMerge(t *testing.T) {
 		_, err := fx.st.PreviewMerge(ctx, ids)
 		wantValidation(t, fmt.Sprintf("preview %v", ids), err, "sources: there is no list")
 	}
+}
+
+// ---------------------------------------------------------------- the lists an item is on
+
+func TestListsOfItem(t *testing.T) {
+	fx := newFx(t)
+	ctx := context.Background()
+	zoo := fx.list("zoo trip", "bag", "socks in bag", "socks in bag #wool", "socks")
+	camp := fx.template("Camping", "car", "bag in car", "socks in bag x4")
+	alps := fx.list("Alps", "socks x2", "comb")
+	fx.list("Empty")
+
+	of := func(item int64) []string {
+		t.Helper()
+		lists, err := fx.st.ListsOfItem(ctx, item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lists == nil {
+			t.Fatal("no lists should be an empty list, not nil")
+		}
+		out := []string{}
+		for _, l := range lists {
+			out = append(out, fmt.Sprintf("%d %s template=%v x%d", l.ID, l.Name, l.IsTemplate, l.Entries))
+		}
+		return out
+	}
+	// The ordinary lists by name (whatever the case), then the templates;
+	// each once, however many entries of the item it has.
+	want := []string{
+		fmt.Sprintf("%d Alps template=false x1", alps), fmt.Sprintf("%d zoo trip template=false x3", zoo), fmt.Sprintf("%d Camping template=true x1", camp),
+	}
+	if got := of(fx.socks); !reflect.DeepEqual(got, want) {
+		t.Errorf("lists of the socks:\n got  %q\n want %q", got, want)
+	}
+	// A container counts where it is itself an entry.
+	if got, want := of(fx.bag), []string{fmt.Sprintf("%d zoo trip template=false x1", zoo), fmt.Sprintf("%d Camping template=true x1", camp)}; !reflect.DeepEqual(got, want) {
+		t.Errorf("lists of the bag: %q, want %q", got, want)
+	}
+	if got := of(fx.towel); len(got) != 0 {
+		t.Errorf("lists of the towel, which is on none: %q", got)
+	}
+	// It agrees with the item's list_count.
+	for _, r := range mustList(t, fx.st, "items") {
+		if n := len(of(rowID(r))); int64(n) != num(r["list_count"]) {
+			t.Errorf("%v: on %d lists, list_count %v", r["name"], n, r["list_count"])
+		}
+	}
+	for _, id := range []int64{9999, 0, -1, pastInt} {
+		_, err := fx.st.ListsOfItem(ctx, id)
+		wantNotFound(t, fmt.Sprintf("lists of item %d", id), err)
+	}
+}
+
+// ---------------------------------------------------------------- categories
+
+func TestListCategories(t *testing.T) {
+	fx := newFx(t)
+	ctx := context.Background()
+	cats := store.RefTableByKey("list_categories")
+	trips := rowID(mustCreate(t, fx.st, "list_categories", `{"name": "  Trips "}`))
+	work := rowID(mustCreate(t, fx.st, "list_categories", `{"name": "work"}`))
+	_, err := fx.st.CreateRef(ctx, cats, fields(t, `{"name": "Trips"}`))
+	wantConflict(t, "a second category of the name", err, "there is already a list category with that name")
+	if got := rowNames(mustList(t, fx.st, "list_categories")); !reflect.DeepEqual(got, []string{"Trips", "work"}) {
+		t.Fatalf("list categories: %v", got)
+	}
+	category := func(d *store.ListDetail) int64 {
+		if d.ListCategoryID == nil {
+			return 0
+		}
+		return *d.ListCategoryID
+	}
+	update := func(id int64, js string) (*store.ListDetail, error) { return fx.st.UpdateList(ctx, id, fields(t, js)) }
+
+	// A list is made in a category, or in none.
+	paris, err := fx.st.CreateList(ctx, store.NewList{Name: "Paris", ListCategoryID: &trips})
+	if err != nil || category(paris) != trips {
+		t.Fatalf("create in a category: %+v, %v", paris, err)
+	}
+	camp := fx.template("Camping", "bag", "socks in bag")
+	if d := fx.get(camp); d.ListCategoryID != nil {
+		t.Fatalf("a list made without a category is in %d", *d.ListCategoryID)
+	}
+	// One made from other lists is in the category it is given, not theirs.
+	if d, err := fx.st.CreateList(ctx, store.NewList{Name: "From Paris", Sources: []int64{paris.ID}}); err != nil || d.ListCategoryID != nil {
+		t.Fatalf("a copy: %+v, %v", d, err)
+	}
+	fromCamp, err := fx.st.CreateList(ctx, store.NewList{Name: "From camp", Sources: []int64{camp}, ListCategoryID: &work})
+	if err != nil || category(fromCamp) != work || fromCamp.Rows != 2 {
+		t.Fatalf("a copy into a category: %+v, %v", fromCamp, err)
+	}
+	for _, id := range []int64{99, 0, -1, pastSmallint, pastInt} {
+		_, err := fx.st.CreateList(ctx, store.NewList{Name: "Nowhere", ListCategoryID: &id})
+		wantValidation(t, fmt.Sprintf("create in category %d", id), err, fmt.Sprintf("list_category_id: there is no list category %d", id))
+	}
+	if n := fx.count(`SELECT count(*) FROM Lists WHERE Name = 'Nowhere'`); n != 0 {
+		t.Fatalf("a refused create left %d lists", n)
+	}
+
+	// It is moved, taken out, and left alone by the other fields.
+	d, err := update(camp, fmt.Sprintf(`{"list_category_id": %d}`, work))
+	if err != nil || category(d) != work || d.Name != "Camping" || !d.IsTemplate || d.Rows != 2 {
+		t.Fatalf("move: %+v, %v", d, err)
+	}
+	if d, err = update(camp, `{"name": "Camp"}`); err != nil || category(d) != work {
+		t.Fatalf("rename: %+v, %v", d, err)
+	}
+	if d, err = update(camp, fmt.Sprintf(`{"list_category_id": %d, "is_template": false}`, trips)); err != nil || category(d) != trips || d.IsTemplate {
+		t.Fatalf("move with the flag: %+v, %v", d, err)
+	}
+	for body, mention := range map[string]string{
+		`{"list_category_id": 99}`:              "list_category_id: there is no list category 99",
+		`{"list_category_id": 40000}`:           "list_category_id: there is no list category 40000",
+		`{"list_category_id": "Trips"}`:         "list_category_id",
+		`{"list_category_id": 1.5}`:             "list_category_id",
+		`{"name": "X", "list_category_id": 99}`: "list_category_id: there is no list category 99",
+		`{"list_category_id": 1, "name": ""}`:   "name is required",
+	} {
+		_, err := update(camp, body)
+		wantValidation(t, "update "+body, err, mention)
+	}
+	if d := fx.get(camp); category(d) != trips || d.Name != "Camp" {
+		t.Fatalf("after the refused updates: %+v", d)
+	}
+	// The listing carries it, and the categories count their lists.
+	in := map[string]int64{}
+	lists, err := fx.st.ListLists(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range lists {
+		if l.ListCategoryID != nil {
+			in[l.Name] = *l.ListCategoryID
+		}
+	}
+	if !reflect.DeepEqual(in, map[string]int64{"Paris": trips, "Camp": trips, "From camp": work}) {
+		t.Fatalf("categories in the listing: %v", in)
+	}
+	counts := map[string]int64{}
+	for _, r := range mustList(t, fx.st, "list_categories") {
+		counts[r["name"].(string)] = num(r["list_count"])
+	}
+	if !reflect.DeepEqual(counts, map[string]int64{"Trips": 2, "work": 1}) {
+		t.Fatalf("list counts: %v", counts)
+	}
+	if d, err = update(camp, `{"list_category_id": null}`); err != nil || d.ListCategoryID != nil {
+		t.Fatalf("out of its category: %+v, %v", d, err)
+	}
+
+	// Deleting a category deletes no list: its lists are in none.
+	if err := fx.st.DeleteRef(ctx, cats, trips); err != nil {
+		t.Fatal(err)
+	}
+	if d := fx.get(paris.ID); d.ListCategoryID != nil || d.Name != "Paris" {
+		t.Fatalf("the list after its category was deleted: %+v", d)
+	}
+	wantNotFound(t, "a second delete", fx.st.DeleteRef(ctx, cats, trips))
+	// Deleting a list leaves its category.
+	if err := fx.st.DeleteList(ctx, fromCamp.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := rowNames(mustList(t, fx.st, "list_categories")); !reflect.DeepEqual(got, []string{"work"}) {
+		t.Fatalf("list categories at the end: %v", got)
+	}
+}
+
+// ---------------------------------------------------------------- import
+
+func TestImportLists(t *testing.T) {
+	fx := newFx(t)
+	ctx := context.Background()
+	campLines := []string{"car @packed", "bag in car @packed", "socks in bag x5 pairs @missing", "lamp in car @packed", "kit in bag/pocket", "comb in kit"}
+	cityLines := []string{"bag @packed", "socks in bag x4 pairs @packed", "socks in bag @packed #wool", "comb in bag x2 @packed", "towel x3 @missing"}
+	camp := fx.template("Camping", campLines...)
+	city := fx.list("City Break", cityLines...)
+	trip := fx.list("Trip", "crate @packed", "bag in crate @missing", "socks in bag/lid x2 pairs @packed", "comb in bag x9 @packed", "towel x1")
+	before := fx.get(trip).Contents
+
+	// The preview says what would happen, and changes nothing.
+	p, err := fx.st.PreviewImport(ctx, trip, []int64{camp, city})
+	if err != nil || p.Added != 5 || p.Raised != 2 || p.List != nil {
+		t.Fatalf("preview: %+v, %v", p, err)
+	}
+	fx.want(trip, "crate @packed", "bag in crate @missing", "socks in bag/lid x2 pairs @packed", "comb in bag x9 @packed", "towel")
+
+	got, err := fx.st.ImportLists(ctx, trip, []int64{camp, city})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Added != 5 || got.Raised != 2 {
+		t.Errorf("import: added %d, raised %d, want 5 and 2", got.Added, got.Raised)
+	}
+	// The trip's own entries are the rows they were: the bag still in the
+	// crate, the socks in its lid and packed, with the most any list has;
+	// the towels as many as the city list's. What the others pack into the
+	// bag is in it. The template's entries keep their statuses; the city
+	// list's start at the default.
+	want := []string{"crate @packed", "bag in crate @missing", "socks in bag/lid x5 pairs @packed", "comb in bag x9 @packed", "towel x3",
+		"car @packed", "lamp in car @packed", "kit in bag/pocket", "comb in kit", "socks in bag #wool"}
+	// (The city list's comb in the bag is there already, with more.)
+	if lines := fx.lines(got.List.Contents); !reflect.DeepEqual(lines, want) {
+		t.Errorf("import:\n got  %q\n want %q", lines, want)
+	}
+	if again := fx.get(trip); !reflect.DeepEqual(again, got.List) || got.List.Rows != len(want) || got.List.Name != "Trip" {
+		t.Errorf("GetList differs from what ImportLists returned:\n %+v\n %+v", again, got.List)
+	}
+	for i, c := range before {
+		if got.List.Contents[i].ID != c.ID {
+			t.Errorf("row %d of the list is no longer row %d", i, c.ID)
+		}
+	}
+	// The sources are as they were.
+	fx.want(camp, campLines...)
+	fx.want(city, cityLines...)
+
+	// A second import of the same lists finds nothing to do, in any order
+	// and however often a list is named.
+	for _, sources := range [][]int64{{camp, city}, {city, camp, city}, {camp}} {
+		again, err := fx.st.ImportLists(ctx, trip, sources)
+		if err != nil || again.Added != 0 || again.Raised != 0 || !reflect.DeepEqual(again.List, got.List) {
+			t.Errorf("import of %v again: %+v, %v", sources, again, err)
+		}
+	}
+
+	// Into an empty list: what a new list made from the sources holds.
+	fresh := fx.list("Fresh")
+	made, err := fx.st.CreateList(ctx, store.NewList{Name: "Made", Sources: []int64{city, camp}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := fx.st.ImportLists(ctx, fresh, []int64{city, camp})
+	if err != nil || in.Added != made.Rows || in.Raised != 0 || !reflect.DeepEqual(fx.lines(in.List.Contents), fx.lines(made.Contents)) {
+		t.Errorf("into an empty list: %+v, %v\n got  %q\n want %q", in, err, fx.lines(in.List.Contents), fx.lines(made.Contents))
+	}
+	// An empty list brings nothing.
+	empty := fx.list("Empty")
+	if in, err := fx.st.ImportLists(ctx, city, []int64{empty}); err != nil || in.Added != 0 || in.Raised != 0 || in.List.Rows != len(cityLines) {
+		t.Errorf("import of an empty list: %+v, %v", in, err)
+	}
+	// Into a template: the same rules.
+	if in, err := fx.st.ImportLists(ctx, camp, []int64{city}); err != nil || in.Added != 3 || in.Raised != 0 {
+		t.Errorf("into a template: %+v, %v", in, err)
+	} else {
+		fx.want(camp, append(append([]string{}, campLines...), "socks in bag #wool", "comb in bag x2", "towel x3")...)
+	}
+}
+
+func TestImportListsRefused(t *testing.T) {
+	fx := newFx(t)
+	ctx := context.Background()
+	camp := fx.list("Camping", "car", "bag in car", "socks in bag")
+	city := fx.list("City Break", "bag", "comb in bag")
+	rows := fx.count(`SELECT count(*) FROM List_Contents`)
+
+	for _, do := range []func(context.Context, int64, []int64) (*store.Imported, error){fx.st.ImportLists, fx.st.PreviewImport} {
+		bad := []struct {
+			sources []int64
+			mention string
+		}{
+			{nil, "sources: name at least one list to import"},
+			{[]int64{}, "sources: name at least one list to import"},
+			{[]int64{city}, "sources: a list cannot be imported into itself"},
+			{[]int64{camp, city}, "sources: a list cannot be imported into itself"},
+			{[]int64{999}, "sources: there is no list 999"},
+			{[]int64{camp, 999}, "sources: there is no list 999"},
+			{[]int64{0}, "sources: there is no list 0"},
+			{[]int64{pastSmallint}, "sources: there is no list 40000"},
+			{[]int64{camp, pastInt}, "sources: there is no list 3000000000"},
+		}
+		for _, c := range bad {
+			_, err := do(ctx, city, c.sources)
+			wantValidation(t, fmt.Sprintf("import %v", c.sources), err, c.mention)
+		}
+		for _, id := range []int64{999, 0, -1, pastSmallint, pastInt} {
+			_, err := do(ctx, id, []int64{camp})
+			wantNotFound(t, fmt.Sprintf("import into list %d", id), err)
+		}
+	}
+	if n := fx.count(`SELECT count(*) FROM List_Contents`); n != rows {
+		t.Fatalf("refused imports left %d rows, want %d", n, rows)
+	}
+	fx.want(city, "bag", "comb in bag")
+}
+
+// Two imports going opposite ways at once both get through: each list ends
+// up with everything the other had.
+func TestImportListsBothWaysAtOnce(t *testing.T) {
+	fx := newFx(t)
+	ctx := context.Background()
+	a := fx.list("A", "car", "socks in car")
+	b := fx.list("B", "bag", "comb in bag")
+	for range 20 {
+		errs := make(chan error, 2)
+		go func() { _, err := fx.st.ImportLists(ctx, a, []int64{b}); errs <- err }()
+		go func() { _, err := fx.st.ImportLists(ctx, b, []int64{a}); errs <- err }()
+		for range 2 {
+			if err := <-errs; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	fx.want(a, "car", "socks in car", "bag", "comb in bag")
+	fx.want(b, "bag", "comb in bag", "car", "socks in car")
 }
 
 // ---------------------------------------------------------------- read

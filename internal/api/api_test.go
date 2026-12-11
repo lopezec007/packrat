@@ -369,7 +369,7 @@ func TestMalformedBodies(t *testing.T) {
 	e.fails(http.StatusRequestEntityTooLarge, "POST", "/api/ref/item_categories", huge, "request is too large")
 
 	// None of it changed anything.
-	want := jmap{"id": 1.0, "name": "Trip", "is_template": false, "rows": 1.0, "status_counts": jmap{"1": 1.0},
+	want := jmap{"id": 1.0, "name": "Trip", "is_template": false, "list_category_id": nil, "comments": nil, "rows": 1.0, "status_counts": jmap{"1": 1.0},
 		"contents": []any{jmap{"id": 1.0, "list_id": 1.0, "container_id": nil, "compartment_id": nil, "item_id": 1.0, "quantity": 1.0, "unit": nil, "status_id": 1.0, "notes": nil}}}
 	if got := e.obj(http.StatusOK, "GET", "/api/lists/1", nil); !reflect.DeepEqual(got, want) {
 		t.Fatalf("the list after the refused requests:\n got  %v\n want %v", got, want)

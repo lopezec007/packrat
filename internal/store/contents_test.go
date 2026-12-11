@@ -218,14 +218,14 @@ func TestContentsRule1ContainerIsAContainerOnTheList(t *testing.T) {
 	fx.want(trip, "bag", "socks", "comb in kit", "kit in bag", "lamp in kit")
 }
 
-// Rule 2: a container is on a list at most once; anything else can be in
-// several containers.
+// Rule 2: a container is on a list at most once (whatever its notes);
+// anything else can be in several containers.
 func TestContentsRule2ContainerOncePerList(t *testing.T) {
 	fx := newFx(t)
 	trip := fx.list("Trip", "car", "bag in car", "socks in bag", "kit")
 
 	const once = `is a container and is already on this list: a container can only be in one place, so move it instead`
-	for _, line := range []string{"bag", "bag in car", "bag in kit", "bag x2 @packed", "car", "car in bag", "kit in bag", "kit"} {
+	for _, line := range []string{"bag", "bag in car", "bag in kit", "bag x2 @packed", "bag #other", "car", "car in bag", "kit in bag", "kit", "kit #spare"} {
 		_, err := fx.addErr(trip, line)
 		wantConflict(t, "add "+line, err, `"`+strings.Fields(line)[0]+`" `+once)
 	}
@@ -248,11 +248,11 @@ func TestContentsDuplicatePlacement(t *testing.T) {
 	fx := newFx(t)
 	trip := fx.list("Trip", "bag", "socks in bag x2", "socks x3", "kit", "comb in kit")
 
-	const atTop = `"socks" is already at the top level of this list: change its quantity instead`
-	const inBag = `"socks" is already in "bag" on this list: change its quantity instead`
+	const atTop = `"socks" is already at the top level of this list with no notes: change its quantity instead, or give this one notes`
+	const inBag = `"socks" is already in "bag" on this list with no notes: change its quantity instead, or give this one notes`
 	_, err := fx.addErr(trip, "socks")
 	wantConflict(t, "add at the top level again", err, atTop)
-	_, err = fx.addErr(trip, "socks in bag x9 pairs @packed #more")
+	_, err = fx.addErr(trip, "socks in bag x9 pairs @packed")
 	wantConflict(t, "add into the bag again", err, inBag)
 	// Moving one pile onto the other is the same conflict.
 	_, err = fx.move(fx.row(trip, "socks").ID, fx.bag)
@@ -269,6 +269,104 @@ func TestContentsDuplicatePlacement(t *testing.T) {
 	if n := fx.count(`SELECT count(*) FROM List_Contents WHERE Item_ID = $1`, fx.socks); n != 5 {
 		t.Fatalf("%d rows of socks, want 5", n)
 	}
+}
+
+// The notes tell entries of an item in one place apart: the same item can be
+// there again with other notes (exactly as written), or with notes beside one
+// without, but not with the same notes or with none twice; whatever the
+// compartment.
+func TestContentsNotesTellEntriesApart(t *testing.T) {
+	fx := newFx(t)
+	trip := fx.list("Trip", "bag", "socks in bag/lid #wool", "socks #wool")
+
+	const sameInBag = `"socks" is already in "bag" on this list with the same notes: change its quantity instead, or give this one different notes`
+	const noneInBag = `"socks" is already in "bag" on this list with no notes: change its quantity instead, or give this one notes`
+	const sameAtTop = `"socks" is already at the top level of this list with the same notes: change its quantity instead, or give this one different notes`
+	const noneAtTop = `"socks" is already at the top level of this list with no notes: change its quantity instead, or give this one notes`
+	fx.add(trip, "socks in bag x2 #cotton")
+	fx.add(trip, "socks in bag/pocket")
+	fx.add(trip, "socks in bag #Wool")
+	fx.add(trip, "socks x3")
+	lines := []string{"bag", "socks in bag/lid #wool", "socks #wool", "socks in bag x2 #cotton", "socks in bag/pocket", "socks in bag #Wool", "socks x3"}
+	fx.want(trip, lines...)
+
+	for _, c := range []struct{ line, mention string }{
+		{"socks in bag #wool", sameInBag},
+		{"socks in bag/pocket x5 #wool", sameInBag},
+		{"socks in bag/lid", noneInBag},
+		{"socks in bag", noneInBag},
+		{"socks #wool", sameAtTop},
+		{"socks x2 pairs", noneAtTop},
+	} {
+		_, err := fx.addErr(trip, c.line)
+		wantConflict(t, "add "+c.line, err, c.mention)
+	}
+	fx.want(trip, lines...)
+
+	// Empty notes are none.
+	_, err := fx.st.AddContent(context.Background(), trip, fields(t, mustJSON(t, map[string]any{"item_id": fx.socks, "container_id": fx.bag, "notes": ""})))
+	wantConflict(t, "add with empty notes", err, noneInBag)
+
+	// Editing the notes into those of another entry in the same place is the
+	// same clash, and changes nothing; into notes of its own, or free ones,
+	// it is not.
+	cotton := fx.row(trip, "socks in bag #cotton").ID
+	for _, c := range []struct{ body, mention string }{
+		{`{"notes": "wool"}`, sameInBag},
+		{`{"notes": "Wool", "quantity": 9}`, sameInBag},
+		{`{"notes": ""}`, noneInBag},
+		{`{"notes": null}`, noneInBag},
+		{`{"notes": "wool", "compartment_id": null}`, sameInBag},
+		{`{"notes": "wool", "container_id": ` + fmt.Sprint(fx.bag) + `}`, sameInBag},
+	} {
+		_, err := fx.patchErr(cotton, c.body)
+		wantConflict(t, "patch "+c.body, err, c.mention)
+	}
+	_, err = fx.patchErr(fx.row(trip, "socks #wool").ID, `{"notes": null}`)
+	wantConflict(t, "notes off at the top level", err, noneAtTop)
+	fx.want(trip, lines...)
+	fx.patch(cotton, `{"notes": "cotton", "quantity": 4}`)
+	fx.patch(cotton, `{"notes": "linen"}`)
+	fx.patch(fx.row(trip, "socks in bag #wool").ID, `{"notes": "wool", "compartment_id": `+fmt.Sprint(fx.compartmentID["pocket"])+`}`)
+	fx.want(trip, "bag", "socks in bag/pocket #wool", "socks #wool", "socks in bag x4 #linen", "socks in bag/pocket", "socks in bag #Wool", "socks x3")
+
+	// A container can have notes, but is still on the list once.
+	fx.patch(fx.row(trip, "bag").ID, `{"notes": "blue"}`)
+	_, err = fx.addErr(trip, "bag #red")
+	wantConflict(t, "a second bag with other notes", err, `"bag" is a container and is already on this list`)
+}
+
+// A move is checked against where the entry ends up, with the notes it ends
+// up with: moving next to an entry with the same notes is a clash; moving and
+// changing the notes in one go is not, when the new notes are free there.
+func TestMoveContentWithNotes(t *testing.T) {
+	fx := newFx(t)
+	trip := fx.list("Trip", "bag", "kit", "socks in bag #wool", "socks in bag", "socks #wool", "socks x2", "socks in kit #cotton")
+	const sameInBag = `"socks" is already in "bag" on this list with the same notes: change its quantity instead, or give this one different notes`
+	const noneInBag = `"socks" is already in "bag" on this list with no notes: change its quantity instead, or give this one notes`
+	lines := []string{"bag", "kit", "socks in bag #wool", "socks in bag", "socks #wool", "socks x2", "socks in kit #cotton"}
+
+	_, err := fx.move(fx.row(trip, "socks #wool").ID, fx.bag)
+	wantConflict(t, "wool onto wool", err, sameInBag)
+	_, err = fx.move(fx.row(trip, "socks #").ID, fx.bag)
+	wantConflict(t, "none onto none", err, noneInBag)
+	bag := mustJSON(t, fx.bag)
+	_, err = fx.patchErr(fx.row(trip, "socks in kit #cotton").ID, `{"container_id": `+bag+`, "notes": ""}`)
+	wantConflict(t, "cotton into the bag as none", err, noneInBag)
+	_, err = fx.patchErr(fx.row(trip, "socks in kit #cotton").ID, `{"container_id": `+bag+`, "notes": "wool"}`)
+	wantConflict(t, "cotton into the bag as wool", err, sameInBag)
+	fx.want(trip, lines...)
+
+	// The cotton socks are free in the bag. A move with new notes is checked
+	// as a whole: the loose socks without notes can go into the kit as wool
+	// ones (though wool socks are loose too), and the loose wool socks into
+	// the bag as spare ones (though wool socks are in the bag too).
+	if _, err := fx.move(fx.row(trip, "socks in kit #cotton").ID, fx.bag); err != nil {
+		t.Fatalf("cotton into the bag: %v", err)
+	}
+	fx.patch(fx.row(trip, "socks #").ID, `{"container_id": `+mustJSON(t, fx.kit)+`, "notes": "wool"}`)
+	fx.patch(fx.row(trip, "socks #wool").ID, `{"container_id": `+bag+`, "notes": "spare"}`)
+	fx.want(trip, "bag", "kit", "socks in bag #wool", "socks in bag", "socks in bag #spare", "socks in kit x2 #wool", "socks in bag #cotton")
 }
 
 // Rule 3: containers do not hold one another in a circle.
@@ -357,7 +455,7 @@ func TestMoveContent(t *testing.T) {
 	// Something that is not a container moves on its own, to a free place.
 	socks := fx.row(trip, "socks in kit")
 	_, err = fx.move(socks.ID, fx.crate)
-	wantConflict(t, "onto the socks in the crate", err, `"socks" is already in "crate" on this list`)
+	wantConflict(t, "onto the socks in the crate", err, `"socks" is already in "crate" on this list with no notes`)
 	if c, err = fx.move(socks.ID, fx.bag); err != nil || *c.ContainerID != fx.bag || c.Quantity != 2 {
 		t.Fatalf("socks into the bag: %+v, %v", c, err)
 	}
@@ -515,7 +613,7 @@ func TestDeleteContentKeepingWhatIsInside(t *testing.T) {
 
 func TestDeleteContentKeepConflict(t *testing.T) {
 	fx := newFx(t)
-	const clash = `the contents cannot be kept: "socks" is already in the place they would move to`
+	const clash = `the contents cannot be kept: "socks" is already in the place they would move to, and neither has notes: give one of them notes first`
 
 	// The socks in the bag cannot come up into the car: there are socks there.
 	trip := fx.list("Trip", "car", "bag in car", "socks in bag x2", "comb in bag", "socks in car x3")
@@ -537,6 +635,16 @@ func TestDeleteContentKeepConflict(t *testing.T) {
 	// ...and removing them with the container was never in question.
 	fx.del(fx.row(day, "bag").ID, false)
 	fx.want(day, "socks")
+
+	// Entries with other notes are no clash; with the same notes they are.
+	wool := fx.list("Wool", "car", "bag in car", "socks in bag #wool", "socks in bag #cotton", "socks in car #Wool", "socks in car")
+	fx.del(fx.row(wool, "bag in car").ID, true)
+	fx.want(wool, "car", "socks in car #wool", "socks in car #cotton", "socks in car #Wool", "socks in car")
+	fx.add(wool, "bag in car")
+	fx.add(wool, "socks in bag #cotton")
+	err = fx.st.DeleteContent(context.Background(), fx.row(wool, "bag in car").ID, true)
+	wantConflict(t, "keep cotton onto cotton", err,
+		`the contents cannot be kept: "socks" is already in the place they would move to, with the same notes: give one of them different notes first`)
 }
 
 // Deleting one of several rows of the same item removes that row only.

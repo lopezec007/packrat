@@ -3,7 +3,7 @@
 // is: containers as boxes holding what is stored in them, their compartments,
 // and the items; with the Library's filter and sort, and a way back to an
 // item's row in the table.
-import { test, expect, uid } from './helpers.js';
+import { test, expect, uid, sideways } from './helpers.js';
 
 /**
  * A corner of the library of its own:
@@ -87,7 +87,7 @@ test('the Library is shown as a hierarchy: containers as boxes holding what is s
   // The boxes are a list's: in columns that fill the width, nothing running off the side.
   await settled(page);
   expect(await tree(page).locator('.pk-boxes.top > .pk-col').count()).toBeGreaterThan(1);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
 
   // The view is remembered.
   await page.reload();

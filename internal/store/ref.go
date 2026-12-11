@@ -126,6 +126,14 @@ var RefTables = []RefTable{
 				return nil
 			}},
 		}},
+	// The categories the lists are grouped by on the Lists page. A list is in
+	// one or in none (Lists.List_Category_ID); deleting a category leaves its
+	// lists in none.
+	{Key: "list_categories", Table: "List_Categories", What: "list category", OrderBy: "lower(Name)",
+		Cols: []Col{nameCol()},
+		Extras: []Extra{
+			{Key: "list_count", Expr: "(SELECT count(*) FROM Lists l WHERE l.List_Category_ID = List_Categories.ID)::int"},
+		}},
 	// Statuses are listed in the order they were created in: the first is the
 	// status a newly added item starts with (see defaultStatusID). Their rank
 	// (1 = the worst; read-only here, set by OrderStatuses) is the order they
@@ -147,6 +155,11 @@ var RefTables = []RefTable{
 			{Name: "Item_Category_ID", Kind: KInt},
 			nameCol(),
 			{Name: "Is_Container", Kind: KBool, Default: false},
+			// Anything worth remembering about the item, and something to be
+			// careful of wherever it goes ("Prohibited in carry-on baggage"):
+			// a list draws an item with a warning in red.
+			{Name: "Comments", Kind: KString, MaxLen: 2000, Null: true},
+			{Name: "Warnings", Kind: KString, MaxLen: 255, Null: true},
 		},
 		// The container items it is stored in when not in use (storage.go), by
 		// name; and the same with the compartment of each it is in, if any.

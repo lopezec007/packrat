@@ -35,7 +35,7 @@ per user.
   | 401 | Nobody is logged in (see above). The UI goes to the portal's login. |
   | 403 | The request came with an API token, or (from the portal) from another site. |
   | 404 | No such row, or no such endpoint. |
-  | 409 | The request is well formed but the data forbids it: a duplicate name, deleting a row that is in use (an item that others are stored in included), a second placement of a container. |
+  | 409 | The request is well formed but the data forbids it: a duplicate name, deleting a row that is in use (an item that others are stored in included), a second placement of a container, or a second entry of an item in one place with the same notes. |
   | 413 | The body is larger than 1 MiB. |
   | 500 | A bug or a database failure; the details are in the service's log. |
 
@@ -49,7 +49,7 @@ per user.
 
 ## Version
 
-`GET /api/version` → `{"version": "0.6.0", "date": "2026-12-03", "build": "dev"}`
+`GET /api/version` → `{"version": "0.7.0", "date": "2026-12-10", "build": "dev"}`
 
 Answered to anyone, logged in or not (the portal asks, to show what is
 running).
@@ -65,22 +65,23 @@ that changes them. The title bar is drawn from this.
 
 ## Library and settings tables
 
-Four tables share one set of routes; `{table}` is one of:
+Five tables share one set of routes; `{table}` is one of:
 
 | `{table}` | Fields | Computed (read-only) | Order |
 |---|---|---|---|
 | `item_categories` | `name`, `icon` (default `null`), `color` (default `null`) | `item_count`: items in the category; `icon_path`: the icon's drawing | by name |
+| `list_categories` | `name` | `list_count`: lists in the category | by name |
 | `statuses` | `name`, `color`, `shortcut` | `rank`: its place from the worst (1) to the best; `use_count`: list entries with the status | by id |
-| `items` | `name`, `item_category_id`, `is_container` (default `false`), `stored_in` (default `[]`), `places` (default `[]`) | `list_count`: lists the item is on; `stored_count`: items stored in this one | by name |
+| `items` | `name`, `item_category_id`, `is_container` (default `false`), `stored_in` (default `[]`), `places` (default `[]`), `warnings` (default `null`), `comments` (default `null`) | `list_count`: lists the item is on; `stored_count`: items stored in this one | by name |
 | `compartments` | `item_id` (set on create, fixed after), `name` | `use_count`: list entries in the compartment; `stored_count`: items stored in it | by item, then id |
 
 | Route | |
 |---|---|
-| `GET /api/ref` | Every table at once: `{"item_categories": [...], "statuses": [...], "items": [...], "compartments": [...]}` |
+| `GET /api/ref` | Every table at once: `{"item_categories": [...], "list_categories": [...], "statuses": [...], "items": [...], "compartments": [...]}` |
 | `GET /api/ref/{table}` | One table's rows. |
 | `POST /api/ref/{table}` | Create a row. |
 | `PATCH /api/ref/{table}/{id}` | Change a row. |
-| `DELETE /api/ref/{table}/{id}` | Delete a row; 409 while it is in use. |
+| `DELETE /api/ref/{table}/{id}` | Delete a row; 409 while it is in use (a list category never is: see Lists). |
 
 Rules:
 
@@ -106,6 +107,11 @@ Rules:
   `POST /api/statuses/order` with `{"ids": [3, 1, 2]}`, every status id once,
   the worst first, returns the statuses (as `GET /api/ref/statuses`). 400
   when an id is unknown, repeated or left out.
+- An item's `warnings` (at most 255 characters) is something to be careful
+  of wherever the item goes ("Prohibited in carry-on baggage"): a list shows
+  an item that has one in red. Its `comments` (at most 2000 characters, line
+  breaks kept) are anything else about the item. Both are optional text,
+  trimmed; `""` or `null` clears one (400 when too long or not text).
 - `is_container` cannot be set to `false` while the item holds other items
   on any list, nor to `true` while the item is on some list more than once
   (409, naming the list).
@@ -156,8 +162,9 @@ Rules:
 ```bash
 curl -s -X POST localhost:8082/api/ref/items -H 'Content-Type: application/json' \
   -d '{"name": "Kite", "item_category_id": 2, "stored_in": [5, 12]}'
-# {"id":44,"is_container":false,"item_category_id":2,"list_count":0,"name":"Kite",
-#  "places":[{"compartment_id":null,"container_id":12},{"compartment_id":null,"container_id":5}],"stored_count":0,"stored_in":[12,5]}
+# {"comments":null,"id":44,"is_container":false,"item_category_id":2,"list_count":0,"name":"Kite",
+#  "places":[{"compartment_id":null,"container_id":12},{"compartment_id":null,"container_id":5}],"stored_count":0,"stored_in":[12,5],
+#  "warnings":null}
 
 # Keep it in the suitcase's mesh pocket (item 9, compartment 4) instead
 curl -s -X PATCH localhost:8082/api/ref/items/44 -H 'Content-Type: application/json' \
@@ -211,8 +218,19 @@ set is in the binary.
 A list:
 
 ```json
-{"id": 3, "name": "Park Day", "is_template": false, "rows": 7, "status_counts": {"1": 2, "2": 4, "3": 1}}
+{"id": 3, "name": "Park Day", "is_template": false, "list_category_id": 2, "comments": "Bring the kite if it is windy.", "rows": 7, "status_counts": {"1": 2, "2": 4, "3": 1}}
 ```
+
+`comments` is free text about the list as a whole (at most 4000 characters,
+line breaks kept), or `null`. It is trimmed; `PATCH` it with `""` or `null`
+to clear it (400 when too long or not text).
+
+`list_category_id` is the list category (`/api/ref/list_categories`) the list
+is in, or `null` for none: the Lists page groups the lists by it. `PATCH` it
+to move the list (`null` takes it out of its category; an id that is not a
+list category is 400). Deleting a list category (`DELETE
+/api/ref/list_categories/{id}`) is never refused for being in use: its lists
+are then in none.
 
 `rows` is the number of entries and `status_counts` splits them by status id
 (statuses with no entries are left out). Routes that return one list add
@@ -224,28 +242,69 @@ A list:
 | `POST /api/lists` | Create a list; returns it with its contents. |
 | `POST /api/lists/preview` | `{"sources": [1, 2]}` → `{"rows": 31}`: how many entries a list made from those lists would have. Creates nothing. |
 | `GET /api/lists/{id}` | One list with its contents. |
-| `PATCH /api/lists/{id}` | `{"name": ..., "is_template": ...}`; returns the list with its contents. |
+| `PATCH /api/lists/{id}` | `{"name": ..., "is_template": ..., "list_category_id": ..., "comments": ...}`, any of them; returns the list with its contents. |
 | `DELETE /api/lists/{id}` | Delete the list and its entries. The library is not touched. |
 | `POST /api/lists/{id}/statuses` | `{"status_id": 1}`: give every entry that status; returns the list with its contents. |
+| `POST /api/lists/{id}/import` | `{"sources": [1, 2]}`: add to the list what those lists have and it does not; see below. |
+| `POST /api/lists/{id}/import/preview` | The same body → `{"added": 4, "raised": 1}`: what the import would do. Changes nothing. |
+| `GET /api/items/{id}/lists` | The lists an item is on: `[{"id": 4, "name": "Paris 2027", "is_template": false, "entries": 2}]`, the ordinary lists by name, then the templates. `entries` is how many entries of the item the list has. `[]` for an item on no list (as many rows as its `list_count`); 404 when there is no such item. |
 
 ### Creating a list
 
 ```json
-{"name": "Winter Camp", "is_template": false, "sources": [1, 2]}
+{"name": "Winter Camp", "is_template": false, "list_category_id": 2, "comments": null, "sources": [1, 2]}
 ```
 
 - `name`: required, at most 127 characters, unique.
+- `list_category_id`: the category to put the list in; `null` or absent puts
+  it in none. An id that is not a list category is 400. A list made from
+  sources does not take their categories.
+- `comments`: the list's comments; absent, `null` or blank for none. A list
+  made from sources does not take their comments (nor does an import).
 - `sources`: ids of the lists to make it from, in order; empty or absent
   starts an empty list. Repeats are ignored; an id that is not a list is 400.
   One source gives a copy of it. Several are combined into their union:
-  every placement (an item in a container) on any source.
+  every placement (an item in a container, with its notes) on any source.
   - The same placement on several sources is one entry, with the largest
-    quantity when the units match and the compartment, unit, status and
-    notes of the first source that has it.
+    quantity when the units match and the compartment, unit and status of
+    the first source that has it. The same item in the same container with
+    different notes (or with notes on one source and none on another) is two
+    placements, and two entries.
   - A container is placed where the first source that has it puts it; what
     later sources put inside it follows it there.
 - Statuses: an entry taken from a source that is a template keeps its
   status; an entry taken from an ordinary list gets the default status.
+
+### Importing lists into a list
+
+```json
+{"sources": [1, 2]}
+```
+
+→ `200`
+
+```json
+{"added": 4, "raised": 1, "list": {"id": 3, "name": "Paris 2027", "is_template": false, "list_category_id": 2, "comments": null, "rows": 21, "status_counts": {"1": 13, "2": 7, "3": 1}, "contents": [...]}}
+```
+
+The list ends up with everything that is on it or on any of the sources: what
+creating a list from `[the list, ...sources]` would give, except that the
+list's own entries stay the entries they are (same ids).
+
+- `sources`: ids of the lists to import, in order; at least one. Repeats are
+  ignored; an id that is not a list, or the list itself, is 400.
+- `added`: the entries the list gained: every placement on a source that it
+  did not have. Their statuses are as on a new list (a template's are kept,
+  an ordinary list's entries get the default status).
+- `raised`: the entries it already had whose quantity went up, to the largest
+  a source has for the same placement in the same unit. Nothing else about an
+  existing entry changes (status, compartment, unit, notes, container), and a
+  container already on the list stays where it is: what the sources put
+  inside it follows it there.
+- `list`: the list afterwards, with its contents. The preview leaves it out.
+
+The sources are not changed. Importing the same sources again gives
+`{"added": 0, "raised": 0, ...}`.
 
 ## Entries
 
@@ -265,7 +324,7 @@ compartment).
 | `POST /api/lists/{id}/contents` | Add an item to the list. |
 | `PATCH /api/contents/{id}` | Change an entry. |
 | `DELETE /api/contents/{id}` | Remove an entry and, when it is a container, everything inside it at every depth. |
-| `DELETE /api/contents/{id}?contents=keep` | Remove an entry but keep what was directly inside it, moved to where it was (and out of the removed container's compartments). 409 when one of those items is already there. |
+| `DELETE /api/contents/{id}?contents=keep` | Remove an entry but keep what was directly inside it, moved to where it was (and out of the removed container's compartments). 409 when one of those items is already there with the same notes (or both with none). |
 
 Fields:
 
@@ -277,15 +336,21 @@ Fields:
 | `quantity` | default `1` | A whole number from 1 up. |
 | `unit` | default `null` | At most 127 characters; `""` and `null` both clear it. |
 | `status_id` | default: the first status | Must exist. |
-| `notes` | default `null` | At most 255 characters; `""` and `null` both clear it. |
+| `notes` | default `null` | At most 255 characters; `""` and `null` both clear it. Tells entries of one item in one place apart (rule 2 below): a `PATCH` that would give an entry the notes of another entry of its item in the same place is refused (409). |
 
 What keeps a list a tree:
 
 1. `container_id` must be an item with `is_container` that is itself on the
    same list (400 otherwise).
-2. A container item can be on a list only once (409 on a second placement).
-   Other items can be on a list several times, but only once per container
-   (409: change the quantity instead), whatever the compartment.
+2. A container item can be on a list only once, whatever its notes (409 on
+   a second placement). Other items can be on a list several times: in
+   different containers, and in the same container (or at the top level)
+   once for each of their notes, compared exactly as stored, whatever the
+   compartment. A second entry with the same notes, or a second one with
+   none, is refused (409: change the quantity instead, or give it different
+   notes). This holds for adding, for editing `notes`, and for moving, where
+   a `PATCH` that moves an entry and changes its notes is checked with the
+   container and notes it ends up with.
 3. An entry cannot be moved into itself or into anything inside it (400).
    Moving a container takes its contents along: they refer to its item.
 

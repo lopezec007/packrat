@@ -9,7 +9,7 @@
 // that has cards too (at the top level, the box of what is in no container)
 // come after the cards: under some of the columns next to each other, where
 // there is room, or beside them in a column of their own.
-import { test, expect, openList, row, box, rowNames, saved } from './helpers.js';
+import { test, expect, openList, row, box, rowNames, saved, sideways } from './helpers.js';
 
 // Eight top-level containers of very different sizes (so that the columns have
 // something to balance), one with boxes and compartments of its own, and a few
@@ -138,7 +138,7 @@ test('within each parent the cards fill the width in columns, a column of severa
     expect(names.indexOf('Thermal Base Layer')).toBeLessThan(names.indexOf('Blue Backpack'));
     expect(names.indexOf('Suitcase, Large')).toBeLessThan(names.indexOf('Headlamp'));
     // Nothing runs off the side; on a phone every parent is one column.
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    expect(await sideways(page)).toBeLessThanOrEqual(0);
     if (width <= 760) for (const p of all) expect(p.cols.length, `${p.parent} on a phone`).toBeLessThanOrEqual(1);
   }
   // A parent inside a container: the car's boxes, and the daypack's compartments with its kit.

@@ -170,7 +170,7 @@ test('a status is added with a colour and a key, and the key then works on a lis
   expect((await pack.fetch(list.id)).entry('Sun Hat').status).toBe(name);
 });
 
-test('Enter saves a new item and opens the next one, with the same category and place', async ({ page, pack }) => {
+test('Enter saves a new item and opens the next one, empty: no category or place is carried over', async ({ page, pack }) => {
   const a = `Tarp ${uid()}`, b = `Tarp pegs ${uid()}`, c = `Tarp line ${uid()}`;
   await page.goto('/#/library');
   await page.locator('#btn-add').click();
@@ -186,13 +186,18 @@ test('Enter saves a new item and opens the next one, with the same category and 
   await expect(draft(page)).toHaveCount(1);
   await expect(field(draft(page), 'name')).toBeFocused();
   await expect(field(draft(page), 'name')).toHaveValue('');
-  await expect(field(draft(page), 'item_category_id').locator('option:checked')).toHaveText('Camp');
-  await expect(places(draft(page))).toHaveText('Garage Shelf B');
+  // Nothing of the last one is in it: the category and the place are for each item to be given.
+  await expect(field(draft(page), 'item_category_id').locator('option:checked')).toHaveText('Category…');
+  await expect(places(draft(page))).toHaveText('Nowhere');
   await expect(field(draft(page), 'is_container')).not.toBeChecked();
-  // So the next one is just its name and Enter.
-  done = refSaved(page, 'POST');
+  // A name alone is not enough, then: the category is asked for.
   await page.keyboard.type(b);
   await page.keyboard.press('Enter');
+  await expect(toast(page)).toContainText('Category is required');
+  await expect(refRow(page, b)).toHaveCount(0);
+  await field(draft(page), 'item_category_id').selectOption({ label: 'Clothing' });
+  done = refSaved(page, 'POST');
+  await field(draft(page), 'name').press('Enter');
   await done;
   await pack.track('items', b);
   await expect(draft(page)).toHaveCount(1);
@@ -202,13 +207,13 @@ test('Enter saves a new item and opens the next one, with the same category and 
   await expect(draft(page)).toHaveCount(0);
   const items = await (await page.request.get('/api/ref/items')).json();
   const camp = pack.ref.item_categories.find((x) => x.name === 'Camp').id, shelf = pack.itemId('Garage Shelf B');
-  for (const name of [a, b]) expect(items.find((i) => i.name === name)).toMatchObject({ item_category_id: camp, stored_in: [shelf] });
+  expect(items.find((i) => i.name === a)).toMatchObject({ item_category_id: camp, stored_in: [shelf] });
+  expect(items.find((i) => i.name === b)).toMatchObject({ item_category_id: pack.ref.item_categories.find((x) => x.name === 'Clothing').id, stored_in: [] });
   // The tick button saves just the one.
   await page.locator('#btn-add').click();
   await field(draft(page), 'name').fill(c);
   await field(draft(page), 'item_category_id').selectOption({ label: 'Camp' });
-  // (The places carried over from the last one are changed: Hall Closet instead of Garage Shelf B.)
-  await pick(page, places(draft(page)), ['Garage Shelf B', 'Hall Closet']);
+  await pick(page, places(draft(page)), ['Hall Closet']);
   done = refSaved(page, 'POST');
   await draft(page).locator('button.save').click();
   await done;
@@ -239,4 +244,104 @@ test('a container’s compartments are cut short only when their cell is too nar
   await expect.poll(() => cut('Daypack')).toBe(true);
   await expect(refRow(page, 'Daypack').locator('.compartments-btn')).toHaveCSS('text-overflow', 'ellipsis');
   expect(await cut('Suitcase, Large')).toBe(false);
+});
+
+test('an item’s “n lists” opens the lists it is on, each a link to the list', async ({ page, pack }) => {
+  const cat = pack.ref.item_categories[0].id;
+  const item = await pack.createRef('items', { name: `Whistle ${uid()}`, item_category_id: cat });
+  const loose = await pack.createRef('items', { name: `Unpacked ${uid()}`, item_category_id: cat });
+  const post = async (list, data) => expect((await page.request.post(`/api/lists/${list.id}/contents`, { data: { item_id: item.id, ...data } })).status()).toBe(201);
+  const trip = await pack.list('Zz On Trip', [['Daypack', null]]);
+  await post(trip, {});
+  await post(trip, { container_id: pack.itemId('Daypack'), notes: 'spare' });
+  const hike = await pack.list('Aa On Hike');
+  await post(hike, {});
+  const tpl = await pack.list('On Tpl', [], { template: true });
+  await post(tpl, {});
+
+  await page.goto('/#/library');
+  const cell = refRow(page, item.name).locator('[data-col="list_count"]');
+  await expect(cell).toHaveText('3 lists');
+  // An item on no list has nothing to open.
+  await expect(refRow(page, loose.name).locator('[data-col="list_count"] button')).toHaveCount(0);
+
+  await cell.locator('button').click();
+  const panel = page.locator('.popover .item-lists');
+  await expect(panel).toContainText(`${item.name} is on 3 lists`);
+  // The ordinary lists by name, then the templates; a list with several entries of the item says so.
+  await expect(panel.locator('a')).toHaveText([hike.name, new RegExp(`^${trip.name}\\s*2 entries$`), tpl.name]);
+  await expect(panel.locator('.menu-note')).toHaveText([/is on 3 lists/, 'Template']);
+  await expect(panel.locator('a').nth(1)).toHaveAttribute('href', `#/list?id=${trip.id}`);
+  // Escape closes it without going anywhere.
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/library/);
+
+  // A click on a list goes to it.
+  await cell.locator('button').click();
+  await panel.locator('a', { hasText: trip.name }).click();
+  await expect(page).toHaveURL(new RegExp(`#/list\\?id=${trip.id}$`));
+  await expect(page.locator('.list-switch')).toHaveValue(String(trip.id));
+  await expect(page.locator(`.pack .row.entry[data-name="${item.name}"]`)).toHaveCount(2);
+  await expect(page.locator('.popover')).toHaveCount(0);
+});
+
+test('an item’s warning is typed in its row, and its comments behind the “i” among the row’s buttons', async ({ page, pack }) => {
+  const item = await pack.createRef('items', { name: `Flare ${uid()}`, item_category_id: pack.ref.item_categories[0].id });
+  const fresh = async () => (await (await page.request.get('/api/ref/items')).json()).find((i) => i.id === item.id);
+  await page.goto('/#/library');
+  const r = refRow(page, item.name);
+  const warn = field(r, 'warnings');
+  await expect(warn).toHaveValue('');
+  let done = refSaved(page);
+  await warn.fill('Prohibited in carry-on baggage');
+  await warn.press('Enter');
+  await done;
+  expect(await fresh()).toMatchObject({ warnings: 'Prohibited in carry-on baggage', comments: null });
+  // Written in red, as a list draws the item; and the filter finds the item by it.
+  const rgb = (await warn.evaluate((e) => getComputedStyle(e).color)).match(/\d+/g).map(Number);
+  expect(rgb[0]).toBeGreaterThan(200);
+  expect(rgb[1]).toBeLessThan(110);
+  await page.locator('.filter-box').fill('carry-on');
+  await expect(r).toBeVisible();
+  await page.locator('.filter-box').fill('');
+  // The comments: the "i" is faint until there are some, and opens a box of as many lines as it takes.
+  const btn = r.locator('.comments-btn');
+  await expect(btn).not.toHaveClass(/has/);
+  await expect(btn).toHaveAttribute('title', `Add comments on ${item.name}`);
+  await btn.click();
+  const dialog = page.locator('.modal.item-comments');
+  await expect(dialog.locator('textarea')).toBeFocused();
+  await dialog.locator('textarea').fill('Two in the box.\nThey expire in 2029.');
+  done = refSaved(page);
+  await dialog.locator('button.primary').click();
+  expect((await done).request().postDataJSON()).toEqual({ comments: 'Two in the box.\nThey expire in 2029.' });
+  await expect(dialog).toHaveCount(0);
+  await expect(btn).toHaveClass(/has/);
+  await expect(btn).toHaveAttribute('title', /^Comments: Two in the box\.\nThey expire in 2029\./);
+  expect(await fresh()).toMatchObject({ warnings: 'Prohibited in carry-on baggage', comments: 'Two in the box.\nThey expire in 2029.' });
+  // Cancel changes nothing; emptied and saved, the comments are gone.
+  await btn.click();
+  await dialog.locator('textarea').fill('Something else');
+  await dialog.locator('button', { hasText: 'Cancel' }).click();
+  await expect(btn).toHaveAttribute('title', /Two in the box/);
+  await btn.click();
+  await dialog.locator('textarea').fill('  ');
+  done = refSaved(page);
+  await dialog.locator('button.primary').click();
+  await done;
+  await expect(btn).not.toHaveClass(/has/);
+  // In the hierarchy the item is red too, with its warning sign.
+  await page.locator('.filter-box').fill(item.name);
+  await page.locator('#btn-view-hierarchy').click();
+  const h = page.locator(`.pack.lib .row.entry[data-name="${item.name}"]`);
+  await expect(h).toHaveClass(/has-warning/);
+  await expect(h.locator('.item-mark.warning')).toHaveAttribute('title', 'Warning: Prohibited in carry-on baggage');
+  await page.locator('#btn-view-table').click();
+  // The warning emptied: the item has none.
+  done = refSaved(page);
+  await field(refRow(page, item.name), 'warnings').fill('');
+  await field(refRow(page, item.name), 'warnings').press('Enter');
+  await done;
+  expect(await fresh()).toMatchObject({ warnings: null, comments: null });
 });

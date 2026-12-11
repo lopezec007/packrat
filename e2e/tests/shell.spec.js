@@ -2,7 +2,7 @@
 // under _ui/): the same in every app. These tests are about how Packrat sits
 // in it: who the user is, what the bar holds, and that the pages keep their
 // shape under it at a desk and on a phone.
-import { test, expect, openList } from './helpers.js';
+import { test, expect, openList, sideways } from './helpers.js';
 
 const TRIP = [
   ['Blue Backpack', null], ['Toothbrush', 'Blue Backpack'], ['Phone Charger', 'Blue Backpack'],
@@ -57,8 +57,11 @@ test('the title bar stays put, and table headers pin just under it', async ({ pa
   await page.goto('/#/library');
   await expect(page.locator('.ref-table .row[data-name="Blue Backpack"]')).toBeVisible();
   const bar0 = await page.locator('.topbar').boundingBox();
+  // The page scrolls inside <main>, under the bar (Burrow's frame): the window itself never scrolls.
+  await page.locator('main').hover();
   await page.mouse.wheel(0, 600);
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
+  await expect.poll(() => page.evaluate(() => document.querySelector('main').scrollTop)).toBeGreaterThan(300);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
   const bar = await page.locator('.topbar').boundingBox();
   expect(bar.y).toBe(0);
   expect(bar.height).toBe(bar0.height);
@@ -76,7 +79,7 @@ test('the title bar stays put, and table headers pin just under it', async ({ pa
 
 test('on a phone the bar wraps onto lines of its own and nothing spills sideways', async ({ page, pack }) => {
   await page.setViewportSize({ width: 400, height: 800 });
-  const noOverflow = async (what) => expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), what).toBeLessThanOrEqual(0);
+  const noOverflow = async (what) => expect(await sideways(page), what).toBeLessThanOrEqual(0);
 
   await page.goto('/#/lists');
   await expect(page.locator('.lists-table .row[data-name]').first()).toBeVisible();

@@ -40,8 +40,11 @@ import { compartmentsDialog, compartmentsInput } from '../compartments.js';
 import { placesPicker } from '../places.js';
 import { iconPicker } from '../caticons.js';
 import { normalizeSort, compareBy, sortButton, sortableHeader } from '../list/sort.js';
-import { el, toast, plural, prefs } from '../util.js';
+import { api } from '../api.js';
+import { el, toast, sentence, plural, prefs } from '../util.js';
 import { icon } from '../icons.js';
+import { popover, menu, modal } from '../widgets.js';
+import { saveRef } from '../state.js';
 import { refTable } from '../refedit.js';
 import { hierarchyView } from '../library/hierarchy.js';
 
@@ -52,9 +55,84 @@ const count = (key, label, title, one, many) => ({
   sortBy: (r) => r[key] ?? 0, sortDir: 'desc',
 });
 
+// On lists: how many lists an item is on, as a button that opens the lists
+// themselves: each a link to the list, the ordinary ones first, then the
+// templates. (Asked of the server when it is opened: the count in the row is
+// as old as the page.)
+let listsSeq = 0;
+function listsButton(r) {
+  if (!r.list_count) return el('span', { class: 'muted' }, '—');
+  const btn = el('button', {
+    type: 'button', class: 'link lists-btn', title: `Show the lists ${r.name} is on`, 'aria-label': `${r.name} is on ${plural(r.list_count, 'list')}: show them`, 'aria-haspopup': 'menu',
+    onClick: async () => {
+      const seq = ++listsSeq;
+      let lists;
+      try {
+        lists = await api.itemLists(r.id);
+      } catch (e) {
+        toast(sentence(e.message));
+        return;
+      }
+      if (seq !== listsSeq || !btn.isConnected) return; // another one was asked for meanwhile, or the row is gone
+      const link = (l) => ({ label: l.name, href: `#/list?id=${l.id}`, title: `Open ${l.name}`, hint: l.entries > 1 ? `${l.entries} entries` : '' });
+      const plain = lists.filter((l) => !l.is_template), templates = lists.filter((l) => l.is_template);
+      const close = popover(btn, el('div', { class: 'item-lists', dataset: { item: r.id } }, menu([
+        { note: lists.length ? `${r.name} is on ${plural(lists.length, 'list')}` : `${r.name} is on no list any more` },
+        ...plain.map(link),
+        templates.length ? { separator: true } : null,
+        templates.length ? { note: templates.length === 1 ? 'Template' : 'Templates' } : null,
+        ...templates.map(link),
+      ], () => close())));
+      close.element?.querySelector('a')?.focus();
+    },
+  }, plural(r.list_count, 'list'));
+  return btn;
+}
+const onLists = { ...count('list_count', 'On lists', 'How many lists the item is on: click the number to see them', 'list'), render: listsButton };
+
+// Comments: anything worth remembering about the item, on as many lines as it takes. Not a column (a line
+// of a long text says little, and the table has columns enough): an "i" among the row's buttons, as after
+// the item's name on a list. It is lit when the item has comments, which pointing at it shows; clicking it
+// opens a box to write them in.
+function commentsAction(handle) {
+  const btn = el('button', { type: 'button', class: 'comments-btn', dataset: { item: handle.row.id }, onClick: () => editComments(handle.row) }, icon('info', { size: 14 }));
+  paintComments(btn);
+  return btn;
+}
+function paintComments(btn) {
+  const it = ref.by.items.get(Number(btn.dataset.item));
+  if (!it) return;
+  btn.classList.toggle('has', !!it.comments);
+  btn.title = it.comments ? `Comments: ${it.comments}\n\n(Click to change them)` : `Add comments on ${it.name}`;
+  btn.setAttribute('aria-label', it.comments ? `Comments on ${it.name}: ${it.comments}` : `Add comments on ${it.name}`);
+}
+function editComments(r) {
+  const text = r.comments || '';
+  const box = el('textarea', { id: 'item-comments', rows: 6, maxlength: 2000, placeholder: 'Anything worth remembering about the item' });
+  box.value = text;
+  const m = modal({
+    title: `Comments on “${r.name}”`,
+    body: el('div', { class: 'field' }, el('label', { for: 'item-comments' }, 'Comments'), box),
+    actions: [{ label: 'Cancel' }, { label: 'Save', primary: true, onClick: async () => {
+      const next = box.value.trim();
+      if (next === text) return true;
+      try {
+        await saveRef('items', r.id, { comments: next || null });
+      } catch (e) {
+        toast(sentence(e.message));
+        return false;
+      }
+      refreshTable();
+      return true;
+    } }],
+  });
+  m.el.classList.add('item-comments');
+  box.focus();
+}
+
 // Stored in: the container items an item is kept in, or compartments of them (any number; none is fine).
 const storedIn = {
-  key: 'places', label: 'Stored in', carry: true, title: 'Where the item lives when it is not in use: any containers (a closet, a shelf, a bin), or a compartment of one', width: 'minmax(150px, 0.9fr)',
+  key: 'places', label: 'Stored in', title: 'Where the item lives when it is not in use: any containers (a closet, a shelf, a bin), or a compartment of one', width: 'minmax(130px, 0.9fr)',
   searchText: (r) => placesText(r),
   sortBy: (r) => placesText(r) || null,
   editor: (col, ctx) => {
@@ -115,7 +193,7 @@ function compartmentsButton(r) {
   }, names.length ? names.join(', ') : 'Add…');
 }
 const compartments = {
-  key: 'compartments', label: 'Compartments', width: 'minmax(170px, 1.15fr)',
+  key: 'compartments', label: 'Compartments', width: 'minmax(170px, 1.6fr)',
   title: 'The parts of a container that things can be packed into: a backpack’s lid pocket, a car’s boot',
   sortBy: (r) => (r.is_container ? compartmentsOf(r.id).length : null), sortDir: 'desc',
   editor: (col, ctx) => {
@@ -159,18 +237,24 @@ const itemStore = {
 const SECTIONS = [
   {
     table: 'items', title: 'Items', noun: 'item', label: (r) => r.name, store: itemStore, hierarchy: true,
+    // (The row's buttons: its comments, and Delete.)
+    actions: (handle) => [commentsAction(handle)], actionsWidth: '94px',
     hierarchyHint: 'Where everything is kept. Each container is a box holding what is stored in it: the containers kept there as boxes of their own, its compartments, and its items. What is stored nowhere comes last; an item stored in several places is shown in each of them. Nothing is changed here: the button at the end of a row shows the item in the table.',
     hint: 'Everything you own that might go on a list. An item belongs to one category and is stored when not in use in any number of places, which are containers in the library themselves: a “Hall Closet”, a “Camp Bin” kept on “Garage Shelf A”. Its name is unique across the whole library. Tick Container for anything other items can be packed inside or stored in (a car, a backpack, a toiletry kit, a shelf): on a list, a container can hold items and other containers, as deep as you like, and can be given compartments to put them in (typed in its row when it is added, separated by commas, or later with the button in its row). When adding items, Enter saves one and starts the next. Click a column’s header to sort by it.',
     emptyText: 'The library is empty. Add the first item with the button above.',
     columns: [
-      name({ width: 'minmax(180px, 1.4fr)', lead: iconSlot }),
-      // (carry: a run of new items, Enter after Enter, starts each with the last one's category and place.)
-      { key: 'item_category_id', label: 'Category', kind: 'select', options: 'item_categories', required: true, create: { noun: 'category' }, carry: true, width: 'minmax(130px, 0.75fr)', sortBy: (r) => nameOf('item_categories', r.item_category_id) || null },
+      name({ width: 'minmax(160px, 1.4fr)', lead: iconSlot }),
+      // (A new item's category and place start empty every time, in a run of new items too: they are not the last one's.)
+      { key: 'item_category_id', label: 'Category', kind: 'select', options: 'item_categories', required: true, create: { noun: 'category' }, width: 'minmax(126px, 0.75fr)', sortBy: (r) => nameOf('item_categories', r.item_category_id) || null },
       storedIn,
       // (Sorted ascending, the containers come first. 104px: room for the label and a sort arrow.)
       { key: 'is_container', label: 'Container', kind: 'check', title: 'Other items can be packed inside it, or stored in it', width: '104px', sortBy: (r) => (r.is_container ? 0 : 1) },
       compartments,
-      count('list_count', 'On lists', 'How many lists the item is on', 'list'),
+      // Something to be careful of wherever the item goes: a list draws the item in red, with this text to hand.
+      { key: 'warnings', label: 'Warning', kind: 'text', maxLength: 255, cls: 'warn-cell', width: 'minmax(100px, 0.7fr)', placeholder: ' ',
+        title: 'Something to be careful of wherever the item goes, such as “Prohibited in carry-on baggage”. A list shows an item with a warning in red.',
+        sortBy: (r) => r.warnings || null },
+      onLists,
       // (Counted from the rows here rather than read from stored_count, which only a reload brings up to date when another row changes.)
       {
         ...count('stored_count', 'Stored here', 'How many items are stored in this one', 'item'),
@@ -243,8 +327,9 @@ export async function mount(ctx) {
 
   // After any change: the counts beside the sections, and every row's choices (a category made from one row's list is offered in the others).
   // (Built in the order of the section's sort; resort() puts the rows in order again when it changes.)
-  table = refTable({ ...section, keepAdding: true, sort: compareRows(section.table), onChange: () => { renderNav(); table.refresh(); paintIcons(table.el); } });
-  refreshTable = () => { table.refresh(); paintIcons(table.el); };
+  table = refTable({ ...section, keepAdding: true, sort: compareRows(section.table), onChange: () => { renderNav(); table.refresh(); paint(); } });
+  const paint = () => { paintIcons(table.el); table.el.querySelectorAll('.comments-btn').forEach(paintComments); };
+  refreshTable = () => { table.refresh(); paint(); };
 
   /** Put the rows in the order of the sort, moving the ones out of place (a draft stays right under the header). */
   function resort() {

@@ -15,7 +15,7 @@ export const api = {
   version: () => req('GET', 'api/version'),
 
   // The library and settings tables; `table` is 'item_categories',
-  // 'statuses', 'items' or 'compartments'.
+  // 'list_categories', 'statuses', 'items' or 'compartments'.
   ref: () => req('GET', 'api/ref'),
   createRef: (table, body) => req('POST', `api/ref/${table}`, body),
   updateRef: (table, id, body) => req('PATCH', `api/ref/${table}/${id}`, body),
@@ -28,14 +28,21 @@ export const api = {
   // Lists
   lists: () => req('GET', 'api/lists'),
   list: (id) => req('GET', `api/lists/${id}`),
-  /** {name, is_template, sources: [list ids to combine]} -> the new list with its contents. */
+  /** {name, is_template, list_category_id, sources: [list ids to combine]} -> the new list with its contents. */
   createList: (body) => req('POST', 'api/lists', body),
   /** How many entries a list made from these sources would have: {rows}. */
   previewList: (sources) => req('POST', 'api/lists/preview', { sources }),
+  /** Add to a list what these other lists have and it does not: {added, raised, list} (the list with its contents). */
+  importLists: (id, sources) => req('POST', `api/lists/${id}/import`, { sources }),
+  /** What importLists would do, without doing it: {added, raised}. */
+  previewImport: (id, sources) => req('POST', `api/lists/${id}/import/preview`, { sources }),
   updateList: (id, body) => req('PATCH', `api/lists/${id}`, body),
   deleteList: (id) => req('DELETE', `api/lists/${id}`),
   /** Give every entry of a list the same status; returns the list with its contents. */
   setAllStatuses: (id, statusId) => req('POST', `api/lists/${id}/statuses`, { status_id: statusId }),
+
+  /** The lists an item is on, ordinary ones first: [{id, name, is_template, entries}]. */
+  itemLists: (itemId) => req('GET', `api/items/${itemId}/lists`),
 
   // What is on a list
   addContent: (listId, body) => req('POST', `api/lists/${listId}/contents`, body),

@@ -142,10 +142,10 @@ func TestSeedsAndListAll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all) != len(store.RefTables) || len(all) != 4 {
+	if len(all) != len(store.RefTables) || len(all) != 5 {
 		t.Fatalf("got %d tables, want %d", len(all), len(store.RefTables))
 	}
-	for _, table := range []string{"item_categories", "items", "compartments"} {
+	for _, table := range []string{"item_categories", "list_categories", "items", "compartments"} {
 		if rows, ok := all[table]; !ok || rows == nil || len(rows) != 0 {
 			t.Errorf("%s should start as an empty, non-nil list: %v", table, rows)
 		}
@@ -159,7 +159,7 @@ func TestSeedsAndListAll(t *testing.T) {
 		t.Fatalf("seeded statuses:\n got  %v\n want %v", all["statuses"], want)
 	}
 	if store.RefTableByKey("lists") != nil || store.RefTableByKey("Items") != nil {
-		t.Fatal("RefTableByKey should only know the four reference tables, by their lower-case keys")
+		t.Fatal("RefTableByKey should only know the five reference tables, by their lower-case keys")
 	}
 }
 
@@ -273,7 +273,7 @@ func TestItemCRUD(t *testing.T) {
 
 	socks := mustCreate(t, st, "items", mustJSON(t, map[string]any{"name": " Socks ", "item_category_id": clothing, "stored_in": []int64{closet}}))
 	want := store.Row{"id": int32(3), "item_category_id": int16(clothing), "name": "Socks", "stored_in": []int64{closet},
-		"is_container": false, "list_count": int32(0), "stored_count": int32(0),
+		"is_container": false, "comments": nil, "warnings": nil, "list_count": int32(0), "stored_count": int32(0),
 		"places": []any{map[string]any{"container_id": float64(closet), "compartment_id": nil}}}
 	socks["stored_in"] = storedIn(t, socks)
 	if !reflect.DeepEqual(socks, want) {

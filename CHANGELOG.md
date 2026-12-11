@@ -5,6 +5,31 @@ shows these entries when a release is installed, so every release adds its
 own: a `## X.Y.Z (date)` line, then `### Changed` and `### Fixed` with one
 plain line per bullet.
 
+## 0.7.0 (2026-12-10)
+
+### Changed
+- On a list, an item's name gets much more of its row: the quantity box is sized for three digits and the status for a name of about ten characters. The unit box is as wide as it was.
+- A status name too long for its chip is cut short on a row; pointing at the chip shows it in full.
+- The same item can be in the same place on a list more than once, as long as the entries' notes differ: wool socks and cotton socks in one suitcase.
+- Other lists can be imported into a list (its ⋯ menu, "Import other lists…"): what they have and the list does not is added to it, and the dialog says how much that is first.
+- An import leaves what is already on the list as it is; only a quantity goes up, when an imported list has more of the same thing.
+- Lists can be put in categories of your own making, such as Trips, Camping or Work. The Lists page shows the lists of a category together, and its filter finds a list by its category.
+- A list's category is picked on its row of the Lists page, when the list is made, or from the list's ⋯ menu ("Category…"); the last choice there makes a new category.
+- In the Library, an item's "n lists" can be clicked to see the lists it is on; clicking one of them opens that list.
+- "Categories…" on the Lists page adds, renames and deletes categories. Deleting one deletes no list: its lists go back to being in no category.
+- An item can be changed from a list: the pencil on an entry's row opens the item itself (its name, category, where it is stored, compartments, warning and comments) without a trip to the Library.
+- An item can carry a warning, such as "Prohibited in carry-on baggage". On a list its name is then bright red, with a sign after it that shows the warning when pointed at or clicked.
+- Items and lists have comments. An item's are shown by an "i" after its name; a list's are in a panel beside the list that opens and closes, and are saved as they are typed.
+- Creating a new item from a list asks for the entry too (quantity, unit, status, notes) and puts the item on the list as soon as it is created.
+- A new item no longer starts with the last item's category or storage place: both start empty, in the Library and from a list.
+- The button that adds an item inside a container is the same + as the one on its compartments, and as easy to see.
+- The Library's Items table has a Warning column, and an "i" at the end of each row for the item's comments.
+- The title bar is Burrow 0.7's: a fixed frame above the page, so only the page under it scrolls.
+- On a list, when the controls and the statuses do not fit beside the page links they get a line of their own, and the statuses share it when there is room.
+
+### Fixed
+- On a list in a window of middling width, the statuses in the title bar are no longer cut off at its edge.
+
 ## 0.6.0 (2026-12-03)
 
 ### Changed

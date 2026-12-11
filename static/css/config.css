@@ -37,6 +37,14 @@
 .ref-table button.link.none { color: var(--fg-muted); }
 .ref-table .row:not(:hover) button.link.none { opacity: 0; }
 .ref-table .row:not(:hover) button.link.none:focus-visible { opacity: 1; }
+/* An item's warning (js/pages/library.js): written in the red a list draws the item in. */
+.ref-table .warn-cell .cell-input { color: var(--red); font-weight: 600; }
+/* An item's comments: the "i" among its row's buttons, lit when there are some. */
+.ref-table .actions > .comments-btn:not(.has) { opacity: 0.4; }
+.ref-table .row:hover .actions > .comments-btn:not(.has), .ref-table .actions > .comments-btn:focus-visible { opacity: 1; }
+.ref-table .actions > .comments-btn.has { color: var(--accent); }
+.modal.item-comments { width: min(520px, 100%); }
+.modal.item-comments textarea, .modal.new-item textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; line-height: 1.4; padding: 6px 8px; }
 .modal.compartments { width: min(480px, 100%); }
 .comp-list { display: flex; flex-direction: column; gap: 4px; }
 .comp-row { display: flex; align-items: center; gap: 8px; }

@@ -387,7 +387,7 @@ func TestAddContentInCompartment(t *testing.T) {
 
 	// The compartment does not make a placement a different one: the socks
 	// are in the bag once, whichever compartment.
-	const inBag = `"socks" is already in "bag" on this list: change its quantity instead`
+	const inBag = `"socks" is already in "bag" on this list with no notes: change its quantity instead, or give this one notes`
 	for _, line := range []string{"socks in bag/pocket", "socks in bag/lid", "socks in bag"} {
 		_, err := fx.addErr(trip, line)
 		wantConflict(t, "add "+line, err, inBag)
@@ -495,25 +495,26 @@ func TestUpdateContentCompartment(t *testing.T) {
 	}
 	step("after the refused changes", map[string]any{}, bag, lid)
 
-	// The unique rule is the old one: socks cannot be moved into the bag
-	// while socks are in it, whatever the compartments.
-	loose := fx.add(trip, "socks in car/boot")
+	// The compartment does not tell placements apart: socks cannot be moved
+	// into the bag while socks with the same notes are in it, whatever the
+	// compartments.
+	loose := fx.add(trip, "socks in car/boot #thick")
 	for _, body := range []map[string]any{
 		{"container_id": fx.bag},
 		{"container_id": fx.bag, "compartment_id": fx.pocket},
 		{"container_id": fx.bag, "compartment_id": nil},
 	} {
 		_, err := fx.patchErr(loose.ID, mustJSON(t, body))
-		wantConflict(t, fmt.Sprintf("patch %v", body), err, `"socks" is already in "bag" on this list`)
+		wantConflict(t, fmt.Sprintf("patch %v", body), err, `"socks" is already in "bag" on this list with the same notes`)
 	}
 
 	// A container that moves takes its contents along, each still in the
 	// compartment of its own container; only the moved row loses its own.
-	fx.want(trip, "car", "bag in car/boot", "socks in bag/lid x4 pairs @packed #thick", "kit in bag/pocket", "comb in kit/mesh", "towel", "crate", "socks in car/boot")
+	fx.want(trip, "car", "bag in car/boot", "socks in bag/lid x4 pairs @packed #thick", "kit in bag/pocket", "comb in kit/mesh", "towel", "crate", "socks in car/boot #thick")
 	fx.patch(fx.row(trip, "bag in car").ID, mustJSON(t, map[string]any{"container_id": fx.crate}))
-	fx.want(trip, "car", "bag in crate", "socks in bag/lid x4 pairs @packed #thick", "kit in bag/pocket", "comb in kit/mesh", "towel", "crate", "socks in car/boot")
+	fx.want(trip, "car", "bag in crate", "socks in bag/lid x4 pairs @packed #thick", "kit in bag/pocket", "comb in kit/mesh", "towel", "crate", "socks in car/boot #thick")
 	fx.patch(fx.row(trip, "kit in bag").ID, mustJSON(t, map[string]any{"container_id": fx.car, "compartment_id": fx.boot}))
-	fx.want(trip, "car", "bag in crate", "socks in bag/lid x4 pairs @packed #thick", "kit in car/boot", "comb in kit/mesh", "towel", "crate", "socks in car/boot")
+	fx.want(trip, "car", "bag in crate", "socks in bag/lid x4 pairs @packed #thick", "kit in car/boot", "comb in kit/mesh", "towel", "crate", "socks in car/boot #thick")
 }
 
 // Keeping a removed container's contents moves them up one level, out of

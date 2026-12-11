@@ -154,18 +154,39 @@ func merge(sources ...Source) []Entry {
 
 func TestMergeSamePlacement(t *testing.T) {
 	a := list("bag", "socks in bag x2", "comb in bag x3 #mine", "lamp x4 l", "towel x2 kg")
-	b := list("bag x2", "socks in bag x5", "comb in bag #yours", "lamp x6 l", "towel x9 lb")
+	b := list("bag x2", "socks in bag x5", "comb in bag #mine", "lamp x6 l", "towel x9 lb")
 	// One row per placement: the larger quantity when both count in the same
 	// unit (none, or the same one); otherwise the first list's row stands.
-	// Unit and notes are the first list's.
+	// The unit is the first list's.
 	wantRows(t, "a+b", merge(a, b),
 		"bag x2", "socks in bag x5", "comb in bag x3 #mine", "lamp x6 l", "towel x2 kg")
 	wantRows(t, "b+a", merge(b, a),
-		"bag x2", "socks in bag x5", "comb in bag x3 #yours", "lamp x6 l", "towel x9 lb")
+		"bag x2", "socks in bag x5", "comb in bag x3 #mine", "lamp x6 l", "towel x9 lb")
 
 	// A unit on one side only is a different unit.
 	wantRows(t, "unit against none", merge(list("socks x2"), list("socks x5 pairs")), "socks x2")
 	wantRows(t, "none against unit", merge(list("socks x2 pairs"), list("socks x5")), "socks x2 pairs")
+}
+
+// The notes are part of the placement: the same item in the same container
+// with other notes (or with notes and without) is another row, on one list or
+// across several; with the same notes, exactly as written, it is one.
+func TestMergeNotesTellPlacementsApart(t *testing.T) {
+	a := list("bag", "socks in bag #wool", "socks in bag x2 #cotton", "socks in bag", "comb #mine")
+	b := list("bag", "socks in bag x3 #wool", "socks in bag #Wool", "socks in bag x4", "comb #yours", "comb")
+	wantRows(t, "a", merge(a), "bag", "socks in bag #wool", "socks in bag x2 #cotton", "socks in bag", "comb #mine")
+	wantRows(t, "a+b", merge(a, b),
+		"bag", "socks in bag x3 #wool", "socks in bag x2 #cotton", "socks in bag x4", "comb #mine", "socks in bag #Wool", "comb #yours", "comb")
+	wantRows(t, "b+a", merge(b, a),
+		"bag", "socks in bag x3 #wool", "socks in bag #Wool", "socks in bag x4", "comb #yours", "comb", "socks in bag x2 #cotton", "comb #mine")
+
+	// Compartments still do not tell placements apart: the first list's stands.
+	wantRows(t, "compartments", merge(list("bag", "socks in bag/lid #wool", "socks in bag/pocket"), list("bag", "socks in bag/pocket x2 #wool", "socks in bag/lid #cotton")),
+		"bag", "socks in bag/lid x2 #wool", "socks in bag/pocket", "socks in bag/lid #cotton")
+
+	// A container is in one place whatever its notes: the first list's row.
+	wantRows(t, "containers", merge(list("bag #red", "socks in bag"), list("bag #blue", "comb in bag")),
+		"bag #red", "socks in bag", "comb in bag")
 }
 
 func TestMergeEverythingOnAnyList(t *testing.T) {
@@ -333,6 +354,13 @@ func TestSound(t *testing.T) {
 		{"duplicate placements",
 			[]string{"bag", "socks in bag x2", "socks in bag x3 pairs", "socks"},
 			[]string{"bag", "socks in bag x2", "socks"}},
+		// Notes tell placements apart: only a repair onto the same notes is a duplicate.
+		{"repair onto other notes",
+			[]string{"socks #wool", "socks in ghost #cotton", "socks in ghost x2", "socks in ghost x3 #wool", "comb in ghost #mine", "comb #mine"},
+			[]string{"socks #wool", "socks #cotton", "socks x2", "comb #mine"}},
+		{"same item, same container, other notes",
+			[]string{"bag", "socks in bag/lid #wool", "socks in bag/lid #cotton", "socks in bag", "socks in bag/pocket #wool"},
+			[]string{"bag", "socks in bag/lid #wool", "socks in bag/lid #cotton", "socks in bag"}},
 		// Compartments are left alone in a sound list...
 		{"sound, with compartments",
 			[]string{"car", "bag in car/boot", "socks in bag/lid", "kit in bag/pocket", "comb in kit/mesh"},
@@ -390,8 +418,9 @@ func TestMergeOfUnsoundLists(t *testing.T) {
 // ---------------------------------------------------------------- properties
 
 // checkTree reports the first way in which rows fail to be a tree: a
-// container that is not among the rows, a placement that is there twice, or
-// containers that hold one another in a circle.
+// container that is not among the rows, a placement (container, item and
+// notes) that is there twice, or containers that hold one another in a
+// circle.
 func checkTree(rows []Entry) error {
 	items := map[int64]bool{}
 	for _, r := range rows {
@@ -404,8 +433,8 @@ func checkTree(rows []Entry) error {
 		if c != 0 && !items[c] {
 			return fmt.Errorf("item %d is in container %d, which is not among the rows", r.ItemID, c)
 		}
-		if p := (place{c, r.ItemID}); seen[p] {
-			return fmt.Errorf("item %d is in container %d twice", r.ItemID, c)
+		if p := placeOf(r); seen[p] {
+			return fmt.Errorf("item %d is in container %d twice with the same notes", r.ItemID, c)
 		} else {
 			seen[p] = true
 		}
@@ -505,8 +534,10 @@ func randomRow(r *rand.Rand, container, item int64) Entry {
 	if u := []string{"", "", "kg", "pairs"}[r.IntN(4)]; u != "" {
 		e.Unit = &u
 	}
-	if r.IntN(4) == 0 {
-		e.Notes = new(fmt.Sprintf("note %d", r.IntN(100)))
+	// Few notes, so that lists share some and an item can be in one place
+	// with each.
+	if n := []string{"", "", "", "", "wool", "cotton", "Wool"}[r.IntN(7)]; n != "" {
+		e.Notes = &n
 	}
 	return e
 }
@@ -514,7 +545,8 @@ func randomRow(r *rand.Rand, container, item int64) Entry {
 // randomList makes a list that keeps the rules of contents.go, as every list
 // in the database does: some of the containers, each once, nested in one
 // another without a circle, and the other items scattered over them (some
-// of them in several places). The rows are in no particular order.
+// of them in several places, some in one place more than once with other
+// notes, never twice with the same). The rows are in no particular order.
 func randomList(r *rand.Rand) Source {
 	var rows []Entry
 	places := []int64{0} // the top level and the containers placed so far
@@ -527,9 +559,13 @@ func randomList(r *rand.Rand) Source {
 		places = append(places, id)
 	}
 	for item := int64(randContainers + 1); item <= randItems; item++ {
-		n := min(r.IntN(4), len(places))
-		for _, p := range r.Perm(len(places))[:n] {
-			rows = append(rows, randomRow(r, places[p], item))
+		taken := map[place]bool{}
+		for range r.IntN(5) {
+			e := randomRow(r, places[r.IntN(len(places))], item)
+			if p := placeOf(e); !taken[p] {
+				taken[p] = true
+				rows = append(rows, e)
+			}
 		}
 	}
 	r.Shuffle(len(rows), func(i, j int) { rows[i], rows[j] = rows[j], rows[i] })
@@ -599,14 +635,14 @@ func TestMergeOfRandomListsIsATree(t *testing.T) {
 		// was; each holds at least as many as any source counting in its unit.
 		at := map[place]Entry{}
 		for _, e := range got {
-			at[place{containerOf(e), e.ItemID}] = e
+			at[placeOf(e)] = e
 		}
 		onSources := map[place]bool{}
 		firstCompartment := map[place]*int64{}       // the compartment a placement has on the first list that has it
 		templateStatus := map[int64]map[int64]bool{} // item -> the statuses it has on templates
 		for i, src := range sources {
 			for _, r := range src.Rows {
-				p := place{containerOf(r), r.ItemID}
+				p := placeOf(r)
 				if !onSources[p] {
 					firstCompartment[p] = r.CompartmentID
 				}
@@ -621,15 +657,15 @@ func TestMergeOfRandomListsIsATree(t *testing.T) {
 				switch {
 				case !ok && (i == 0 || !randIsContainer[r.ItemID]):
 					fail("list %d's item %d in %d is missing", i, p.item, p.container)
-				case ok && i == 0 && !sameUnit(e.Unit, r.Unit):
+				case ok && i == 0 && !sameText(e.Unit, r.Unit):
 					fail("the first list's item %d in %d changed its unit", p.item, p.container)
-				case ok && sameUnit(e.Unit, r.Unit) && e.Quantity < r.Quantity:
+				case ok && sameText(e.Unit, r.Unit) && e.Quantity < r.Quantity:
 					fail("list %d's item %d in %d (x%d) came out as x%d", i, p.item, p.container, r.Quantity, e.Quantity)
 				}
 			}
 		}
 		for _, e := range got {
-			p := place{containerOf(e), e.ItemID}
+			p := placeOf(e)
 			if !onSources[p] {
 				fail("item %d in %d is on no source", e.ItemID, containerOf(e))
 			}
@@ -660,7 +696,7 @@ func TestMergeOfRandomListsIsATree(t *testing.T) {
 // while each container is still on the list at most once (as the unique
 // placement of a container guarantees for anything Merge builds from sound
 // lists): containers that are missing, inside themselves or in circles, and
-// placements repeated.
+// placements repeated (with the same notes, or other ones).
 func randomMess(r *rand.Rand) []Entry {
 	inside := func() int64 { // anywhere: the top level, a container, a container that is not there
 		return []int64{0, 0, 1, 2, 3, 4, 5, 6, 99}[r.IntN(9)]
@@ -715,6 +751,94 @@ func TestSoundOfRandomRowsIsATree(t *testing.T) {
 			} else if err := checkCompartments(got); err != nil {
 				t.Errorf("seed %d: merge of %d lists: %v\n sources %v", seed, len(sources), err, sources)
 			}
+		}
+	}
+}
+
+// ---------------------------------------------------------------- importing
+
+func TestImportAddsWhatTheListLacks(t *testing.T) {
+	have := []string{"car @packed", "bag in car/boot @packed", "socks in bag x2 pairs @missing", "comb in bag x3", "towel x4"}
+	sources := []Source{
+		// The template's bag is somewhere else, with other socks in it; its
+		// kit and what is in the kit are new.
+		template("bag @missing", "socks in bag/lid x5 pairs @packed", "comb in bag", "kit in bag/pocket @packed", "towel in kit"),
+		// An ordinary list: the same socks again (fewer than the template's),
+		// other socks (with notes, and loose), a comb counted another way.
+		list("lamp @packed", "socks in bag x4 pairs", "socks in bag #wool", "socks x9 pairs @missing", "comb in bag x7 pcs", "towel x2"),
+	}
+	before := rows(have...)
+	add, raise := Import(before, sources, mergeContainers, stored)
+	// What is new, in the order the sources have it: a template's rows with
+	// their statuses, an ordinary list's at the default.
+	wantRows(t, "added", add, "kit in bag/pocket @packed", "towel in kit", "lamp", "socks in bag #wool", "socks x9 pairs")
+	// Only the socks in the bag go up: to the most any source has. The comb
+	// is counted in another unit there, and the list has more towels already.
+	if want := map[int]int64{2: 5}; !reflect.DeepEqual(raise, want) {
+		t.Errorf("raised %v, want %v", raise, want)
+	}
+	// The list's own rows were not touched: the bag is where it was, the
+	// socks in no compartment and still missing.
+	wantRows(t, "the list afterwards", before, have...)
+}
+
+func TestImportIntoAnEmptyListAndOfNothing(t *testing.T) {
+	// Into an empty list: what a new list made from the sources would hold.
+	a, b := template("bag @packed", "socks in bag x2"), list("car", "bag in car", "socks in bag x3", "comb in bag @missing")
+	add, raise := Import(nil, []Source{a, b}, mergeContainers, stored)
+	wantRows(t, "into an empty list", add, show(merge(a, b))...)
+	if len(raise) != 0 {
+		t.Errorf("into an empty list: raised %v", raise)
+	}
+	// Nothing, an empty list, or the list's own rows over again: no change.
+	have := rows("car", "bag in car", "socks in bag x3 #wool")
+	for what, sources := range map[string][]Source{
+		"no sources": nil, "an empty source": {list()}, "itself": {list("car", "bag in car", "socks in bag x3 #wool")},
+		"less of the same": {template("bag", "socks in bag x2 #wool")},
+	} {
+		if add, raise := Import(have, sources, mergeContainers, stored); len(add) != 0 || len(raise) != 0 {
+			t.Errorf("%s: added %v, raised %v", what, show(add), raise)
+		}
+	}
+}
+
+// Importing gives the list what a new list made from it and the sources, the
+// list first, would hold: its own rows first, as they were but for the
+// quantities, then the new ones.
+func TestImportOfRandomListsIsTheMergeWithTheListFirst(t *testing.T) {
+	const defaultStatus = 9
+	for seed := range uint64(1500) {
+		r := rand.New(rand.NewPCG(seed, 3))
+		have := randomList(r).Rows
+		sources := make([]Source, 1+r.IntN(3))
+		for i := range sources {
+			sources[i] = randomList(r)
+		}
+		haveBefore, sourcesBefore := append([]Entry(nil), have...), copySources(sources)
+
+		add, raise := Import(have, sources, randIsContainer, defaultStatus)
+		if !reflect.DeepEqual(have, haveBefore) || !reflect.DeepEqual(sources, sourcesBefore) {
+			t.Fatalf("seed %d: Import changed what it was given", seed)
+		}
+		after := append([]Entry(nil), have...)
+		for i, q := range raise {
+			if q <= after[i].Quantity {
+				t.Errorf("seed %d: row %d goes from x%d to x%d, which is no more", seed, i, after[i].Quantity, q)
+			}
+			after[i].Quantity = q
+		}
+		after = append(after, add...)
+		if err := checkRules(after, randIsContainer); err != nil {
+			t.Errorf("seed %d: %v\n list    %v\n sources %v\n after   %v", seed, err, haveBefore, sourcesBefore, after)
+			continue
+		}
+		want := Merge(append([]Source{{IsTemplate: true, Rows: have}}, sources...), randIsContainer, defaultStatus)
+		if !reflect.DeepEqual(after, want) {
+			t.Errorf("seed %d: not the merge with the list first\n list    %v\n sources %v\n after   %v\n want    %v", seed, haveBefore, sourcesBefore, after, want)
+		}
+		// Importing the same lists again changes nothing more.
+		if add, raise := Import(after, sources, randIsContainer, defaultStatus); len(add) != 0 || len(raise) != 0 {
+			t.Errorf("seed %d: a second import added %v and raised %v", seed, add, raise)
 		}
 	}
 }

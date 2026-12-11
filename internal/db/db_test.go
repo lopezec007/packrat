@@ -39,7 +39,9 @@ func TestMigrateFromScratch(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"0001_schema.sql", "0002_seed.sql", "0003_compartments.sql", "0004_status_rank.sql", "0005_storage_items.sql"}
+	want := []string{"0001_schema.sql", "0002_seed.sql", "0003_compartments.sql", "0004_status_rank.sql", "0005_storage_items.sql",
+		"0006_places_and_icons.sql", "0007_notes_tell_entries_apart.sql", "0008_list_categories.sql",
+		"0009_comments_and_warnings.sql"}
 	if len(names) < len(want) || !reflect.DeepEqual(names[:len(want)], want) {
 		t.Fatalf("applied migrations %v, want %v first", names, want)
 	}
@@ -51,7 +53,7 @@ func TestMigrateFromScratch(t *testing.T) {
 
 	// The tables are there: the statuses seeded, the rest empty.
 	for table, want := range map[string]int{
-		"Lists": 0, "Item_Categories": 0, "Items": 0, "Item_Storage": 0, "Statuses": 3, "Compartments": 0, "List_Contents": 0,
+		"Lists": 0, "List_Categories": 0, "Item_Categories": 0, "Items": 0, "Item_Storage": 0, "Statuses": 3, "Compartments": 0, "List_Contents": 0,
 	} {
 		var n int
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM `+table).Scan(&n); err != nil || n != want {
@@ -177,7 +179,7 @@ func TestCompartmentConstraints(t *testing.T) {
 	must(`UPDATE List_Contents SET Compartment_ID = 2 WHERE ID = $1`, socks)
 	must(`UPDATE List_Contents SET Container_ID = 2, Compartment_ID = 3 WHERE ID = $1`, socks)
 	must(`UPDATE List_Contents SET Container_ID = 1, Compartment_ID = 1 WHERE ID = $1`, socks)
-	// Still one row per item and container, whatever the compartment.
+	// Still one row per item, container and notes (here none), whatever the compartment.
 	wantPgError(t, "socks in the bag's pocket as well", exec(insert, 1, 2, 4), uniqueViolation, "un_list_contents")
 	wantPgError(t, "socks in the bag as well, in no compartment", exec(insert, 1, nil, 4), uniqueViolation, "un_list_contents")
 

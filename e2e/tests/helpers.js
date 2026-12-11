@@ -70,7 +70,8 @@ export const test = base.extend({
         const compartments = new Map(fresh.compartments.map((c) => [c.id, c.name]));
         const d = await (await request.get(`/api/lists/${listId}`)).json();
         d.entries = d.contents.map((c) => ({ ...c, item: names.get(c.item_id), container: c.container_id == null ? null : names.get(c.container_id), compartment: c.compartment_id == null ? null : compartments.get(c.compartment_id), status: statuses.get(c.status_id) }));
-        d.entry = (item, container) => d.entries.find((e) => e.item === item && (container === undefined || e.container === container));
+        // (notes: undefined for any, null for none.)
+        d.entry = (item, container, notes) => d.entries.find((e) => e.item === item && (container === undefined || e.container === container) && (notes === undefined || e.notes === notes));
         return d;
       },
       /** Remember a list made through the UI, so it is deleted afterwards. */
@@ -99,7 +100,7 @@ export const test = base.extend({
     for (const id of made.lists) await request.delete(`/api/lists/${id}`);
     // Items before the categories they use; the items made last first (a place
     // cannot go while something made after it is still stored in it).
-    const order = { compartments: 0, items: 1, statuses: 2, item_categories: 3 };
+    const order = { compartments: 0, items: 1, statuses: 2, item_categories: 3, list_categories: 4 };
     const rows = made.rows.map((r, i) => [...r, i]).sort((a, b) => order[a[0]] - order[b[0]] || b[2] - a[2]);
     for (const [table, id] of rows) await request.delete(`/api/ref/${table}/${id}`);
   },
@@ -114,6 +115,8 @@ export async function openList(page, list) {
 
 /** An entry's row by item name: a container's heading, or an item in a list (the first one, when the item is on the list more than once). */
 export const row = (page, name) => page.locator(`.pack .row.entry[data-name="${name}"]`).first();
+/** An entry's row by its id (one of several of the same item: pack.list's rows[i].id). */
+export const rowById = (page, id) => page.locator(`.pack .row.entry[data-id="${id}"]`);
 /** A container's box (its heading and everything inside it) by item name. */
 export const box = (page, name) => row(page, name).locator('xpath=..');
 /** The names of the rows in view, in reading order. */
@@ -128,5 +131,13 @@ export async function listMenu(page, label) {
   await page.locator('.menu button', { hasText: label }).click();
 }
 export const toast = (page) => page.locator('#toast');
+/**
+ * How far anything runs off the side, in pixels (0 or less: nothing does). The page scrolls inside <main>
+ * (Burrow's frame), so that is measured as well as the window.
+ */
+export const sideways = (page) => page.evaluate(() => {
+  const main = document.querySelector('main');
+  return Math.max(document.documentElement.scrollWidth - window.innerWidth, main ? main.scrollWidth - main.clientWidth : 0);
+});
 /** Resolves when the next change to a list entry has been answered. */
 export const saved = (page, method = 'PATCH') => page.waitForResponse((r) => /\/api\/(contents|lists)\//.test(r.url()) && r.request().method() === method);

@@ -12,11 +12,11 @@ func TestRefAPIListAll(t *testing.T) {
 	e := newEnv(t)
 	status, v, raw := e.call("GET", "/api/ref", nil)
 	all, _ := v.(jmap)
-	if status != http.StatusOK || !reflect.DeepEqual(jsonKeys(all), []string{"compartments", "item_categories", "items", "statuses"}) {
+	if status != http.StatusOK || !reflect.DeepEqual(jsonKeys(all), []string{"compartments", "item_categories", "items", "list_categories", "statuses"}) {
 		t.Fatalf("GET /api/ref: %d %s", status, raw)
 	}
 	// Empty tables are empty arrays, not null.
-	for _, table := range []string{"item_categories", "items", "compartments"} {
+	for _, table := range []string{"item_categories", "list_categories", "items", "compartments"} {
 		if !reflect.DeepEqual(all[table], []any{}) {
 			t.Errorf("%s: %v, want []", table, all[table])
 		}
@@ -93,7 +93,7 @@ func TestRefAPICreateUpdateDelete(t *testing.T) {
 
 	// Items.
 	item := e.obj(http.StatusCreated, "POST", "/api/ref/items", jmap{"name": "Socks", "item_category_id": 1})
-	want := jmap{"id": 1.0, "item_category_id": 1.0, "name": "Socks", "stored_in": []any{}, "places": []any{}, "is_container": false, "list_count": 0.0, "stored_count": 0.0}
+	want := jmap{"id": 1.0, "item_category_id": 1.0, "name": "Socks", "stored_in": []any{}, "places": []any{}, "is_container": false, "comments": nil, "warnings": nil, "list_count": 0.0, "stored_count": 0.0}
 	if !reflect.DeepEqual(item, want) {
 		t.Fatalf("POST item: %v, want %v", item, want)
 	}

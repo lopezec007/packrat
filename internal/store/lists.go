@@ -1,7 +1,8 @@
 package store
 
 // Lists: the packing/equipment lists themselves. What is on a list is in
-// contents.go; how lists are combined into a new one is in merge.go.
+// contents.go; how lists are combined into a new one, or imported into one
+// that exists, is in merge.go.
 
 import (
 	"context"
@@ -16,6 +17,11 @@ type List struct {
 	ID         int64  `json:"id"`
 	Name       string `json:"name"`
 	IsTemplate bool   `json:"is_template"`
+	// ListCategoryID is the category (List_Categories) the list is in; null
+	// = in none.
+	ListCategoryID *int64 `json:"list_category_id"`
+	// Comments is notes about the list as a whole; null = none.
+	Comments *string `json:"comments"`
 	// Rows is the number of List_Contents rows; StatusCounts splits them by
 	// status ID (statuses with no rows are left out).
 	Rows         int           `json:"rows"`
@@ -70,7 +76,7 @@ func queryContents(ctx context.Context, q querier, listID int64) ([]Content, err
 
 // ListLists returns every list, by name, with its row and status counts.
 func (s *Store) ListLists(ctx context.Context) ([]List, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT ID, Name, Is_Template FROM Lists ORDER BY lower(Name), ID`)
+	rows, err := s.Pool.Query(ctx, `SELECT ID, Name, Is_Template, List_Category_ID, Comments FROM Lists ORDER BY lower(Name), ID`)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +84,7 @@ func (s *Store) ListLists(ctx context.Context) ([]List, error) {
 	at := map[int64]int{}
 	for rows.Next() {
 		l := List{StatusCounts: map[int64]int{}}
-		if err := rows.Scan(&l.ID, &l.Name, &l.IsTemplate); err != nil {
+		if err := rows.Scan(&l.ID, &l.Name, &l.IsTemplate, &l.ListCategoryID, &l.Comments); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -114,7 +120,7 @@ func getList(ctx context.Context, q querier, id int64) (*ListDetail, error) {
 		return nil, ErrNotFound
 	}
 	d := &ListDetail{List: List{StatusCounts: map[int64]int{}}}
-	err := q.QueryRow(ctx, `SELECT ID, Name, Is_Template FROM Lists WHERE ID = $1`, id).Scan(&d.ID, &d.Name, &d.IsTemplate)
+	err := q.QueryRow(ctx, `SELECT ID, Name, Is_Template, List_Category_ID, Comments FROM Lists WHERE ID = $1`, id).Scan(&d.ID, &d.Name, &d.IsTemplate, &d.ListCategoryID, &d.Comments)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -136,11 +142,90 @@ func (s *Store) GetList(ctx context.Context, id int64) (*ListDetail, error) {
 	return getList(ctx, s.Pool, id)
 }
 
+// ItemList is a list an item is on.
+type ItemList struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	IsTemplate bool   `json:"is_template"`
+	// Entries is how many entries of the item the list has (more than one
+	// when it is in several places on it, or in one with different notes).
+	Entries int `json:"entries"`
+}
+
+// ListsOfItem returns the lists an item is on: the ordinary lists first,
+// then the templates, each by name. (As many as the item's list_count.)
+func (s *Store) ListsOfItem(ctx context.Context, itemID int64) ([]ItemList, error) {
+	if !fitsInt(itemID) {
+		return nil, ErrNotFound
+	}
+	var one int
+	err := s.Pool.QueryRow(ctx, `SELECT 1 FROM Items WHERE ID = $1`, itemID).Scan(&one)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT l.ID, l.Name, l.Is_Template, count(*)::int
+		FROM List_Contents lc JOIN Lists l ON l.ID = lc.List_ID
+		WHERE lc.Item_ID = $1
+		GROUP BY l.ID, l.Name, l.Is_Template
+		ORDER BY l.Is_Template, lower(l.Name), l.ID`, itemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ItemList{}
+	for rows.Next() {
+		var l ItemList
+		if err := rows.Scan(&l.ID, &l.Name, &l.IsTemplate, &l.Entries); err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
 // NewList is what CreateList needs.
 type NewList struct {
-	Name       string  `json:"name"`
-	IsTemplate bool    `json:"is_template"`
-	Sources    []int64 `json:"sources"` // lists to combine into it, in order; empty = start from scratch
+	Name           string  `json:"name"`
+	IsTemplate     bool    `json:"is_template"`
+	ListCategoryID *int64  `json:"list_category_id"` // the category to put it in; null or absent = none
+	Comments       *string `json:"comments"`         // notes about the list; null, absent or blank = none
+	Sources        []int64 `json:"sources"`          // lists to combine into it, in order; empty = start from scratch
+}
+
+// listCategoryExists checks that a list can be put in the category. FOR
+// SHARE: it cannot be deleted before the list is written.
+func listCategoryExists(ctx context.Context, q querier, id int64) error {
+	if fitsSmallint(id) {
+		var one int
+		err := q.QueryRow(ctx, `SELECT 1 FROM List_Categories WHERE ID = $1 FOR SHARE`, id).Scan(&one)
+		if err == nil || !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+	}
+	return Invalid("list_category_id: there is no list category %d", id)
+}
+
+// maxListComments is the length of Lists.Comments.
+const maxListComments = 4000
+
+// listComments tidies a list's comments as sent: trimmed, and none when
+// nothing is left.
+func listComments(text *string) (*string, error) {
+	if text == nil {
+		return nil, nil
+	}
+	s := strings.TrimSpace(*text)
+	if s == "" {
+		return nil, nil
+	}
+	if len([]rune(s)) > maxListComments {
+		return nil, Invalid("comments is too long (at most %d characters)", maxListComments)
+	}
+	return &s, nil
 }
 
 func checkListName(name string) (string, error) {
@@ -225,6 +310,10 @@ func (s *Store) CreateList(ctx context.Context, n NewList) (*ListDetail, error) 
 	if err != nil {
 		return nil, err
 	}
+	comments, err := listComments(n.Comments)
+	if err != nil {
+		return nil, err
+	}
 	var out *ListDetail
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		var entries []Entry
@@ -245,19 +334,17 @@ func (s *Store) CreateList(ctx context.Context, n NewList) (*ListDetail, error) 
 				entries = Merge(sources, isContainer, def)
 			}
 		}
-		var id int64
-		if err := tx.QueryRow(ctx, `INSERT INTO Lists (Name, Is_Template) VALUES ($1, $2) RETURNING ID`, name, n.IsTemplate).Scan(&id); err != nil {
-			return err
-		}
-		if len(entries) > 0 {
-			rows := make([][]any, len(entries))
-			for i, e := range entries {
-				rows[i] = []any{id, e.ContainerID, e.CompartmentID, e.ItemID, e.Quantity, e.Unit, e.StatusID, e.Notes}
-			}
-			if _, err := tx.CopyFrom(ctx, pgx.Identifier{"list_contents"},
-				[]string{"list_id", "container_id", "compartment_id", "item_id", "quantity", "unit", "status_id", "notes"}, pgx.CopyFromRows(rows)); err != nil {
+		if n.ListCategoryID != nil {
+			if err := listCategoryExists(ctx, tx, *n.ListCategoryID); err != nil {
 				return err
 			}
+		}
+		var id int64
+		if err := tx.QueryRow(ctx, `INSERT INTO Lists (Name, Is_Template, List_Category_ID, Comments) VALUES ($1, $2, $3, $4) RETURNING ID`, name, n.IsTemplate, n.ListCategoryID, comments).Scan(&id); err != nil {
+			return err
+		}
+		if err := insertEntries(ctx, tx, id, entries); err != nil {
+			return err
 		}
 		out, err = getList(ctx, tx, id)
 		return err
@@ -294,10 +381,132 @@ func (s *Store) PreviewMerge(ctx context.Context, ids []int64) (*MergePreview, e
 	return p, nil
 }
 
-// UpdateList renames a list or changes its template flag (fields: name,
-// is_template) and returns it with its contents.
+// Imported is what importing lists into a list did (or, for a preview, would
+// do) to it.
+type Imported struct {
+	Added  int `json:"added"`  // entries the list gained
+	Raised int `json:"raised"` // entries it already had whose quantity went up
+	// List is the list afterwards, with its contents; absent from a preview.
+	List *ListDetail `json:"list,omitempty"`
+}
+
+// ImportLists adds to a list what other lists have and it does not (see
+// Import in merge.go): the list ends up holding everything that is on it or
+// on any of the sources. Nothing is taken off it and the sources are not
+// changed.
+func (s *Store) ImportLists(ctx context.Context, id int64, sources []int64) (*Imported, error) {
+	return s.importLists(ctx, id, sources, true)
+}
+
+// PreviewImport counts what ImportLists would do, without doing it.
+func (s *Store) PreviewImport(ctx context.Context, id int64, sources []int64) (*Imported, error) {
+	return s.importLists(ctx, id, sources, false)
+}
+
+func (s *Store) importLists(ctx context.Context, id int64, ids []int64, write bool) (*Imported, error) {
+	if !fitsSmallint(id) {
+		return nil, ErrNotFound
+	}
+	if len(ids) == 0 {
+		return nil, Invalid("sources: name at least one list to import")
+	}
+	for _, src := range ids {
+		if src == id {
+			return nil, Invalid("sources: a list cannot be imported into itself")
+		}
+	}
+	out := &Imported{}
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		// Every list involved is locked first, in id order, so that two
+		// imports going opposite ways (A into B while B goes into A) wait
+		// for each other instead of deadlocking. Then the list's own lock,
+		// which also says whether it exists.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM Lists WHERE ID = ANY($1) ORDER BY ID FOR UPDATE`, lockable(append([]int64{id}, ids...))); err != nil {
+			return err
+		}
+		if err := lockList(ctx, tx, id); err != nil {
+			return err
+		}
+		srcs, isContainer, err := loadSources(ctx, tx, ids)
+		if err != nil {
+			return err
+		}
+		contents, err := queryContents(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		have := make([]Entry, len(contents))
+		for i, c := range contents {
+			have[i] = Entry{ContainerID: c.ContainerID, CompartmentID: c.CompartmentID, ItemID: c.ItemID, Quantity: c.Quantity, Unit: c.Unit, StatusID: c.StatusID, Notes: c.Notes}
+		}
+		total := 0
+		for _, src := range srcs {
+			total += len(src.Rows)
+		}
+		var add []Entry
+		var raise map[int]int64
+		if total > 0 {
+			// The statuses only matter when something is written.
+			var def int64
+			if write {
+				if def, err = defaultStatusID(ctx, tx); err != nil {
+					return err
+				}
+			}
+			add, raise = Import(have, srcs, isContainer, def)
+		}
+		out.Added, out.Raised = len(add), len(raise)
+		if !write {
+			return nil
+		}
+		for i, q := range raise {
+			if _, err := tx.Exec(ctx, `UPDATE List_Contents SET Quantity = $1 WHERE ID = $2`, q, contents[i].ID); err != nil {
+				return err
+			}
+		}
+		if err := insertEntries(ctx, tx, id, add); err != nil {
+			return err
+		}
+		out.List, err = getList(ctx, tx, id)
+		return err
+	})
+	if err != nil {
+		return nil, TranslateErr(err, "list")
+	}
+	return out, nil
+}
+
+// lockable is the ids that can be a list's, for a query over several of them.
+func lockable(ids []int64) []int64 {
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if fitsSmallint(id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// insertEntries writes entries to a list as new rows.
+func insertEntries(ctx context.Context, tx pgx.Tx, listID int64, entries []Entry) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	rows := make([][]any, len(entries))
+	for i, e := range entries {
+		rows[i] = []any{listID, e.ContainerID, e.CompartmentID, e.ItemID, e.Quantity, e.Unit, e.StatusID, e.Notes}
+	}
+	_, err := tx.CopyFrom(ctx, pgx.Identifier{"list_contents"},
+		[]string{"list_id", "container_id", "compartment_id", "item_id", "quantity", "unit", "status_id", "notes"}, pgx.CopyFromRows(rows))
+	return err
+}
+
+// UpdateList renames a list, changes its template flag, puts it in a
+// category or changes its comments (fields: name, is_template,
+// list_category_id, comments; null = in no category, no comments) and
+// returns it with its contents.
 func (s *Store) UpdateList(ctx context.Context, id int64, f Fields) (*ListDetail, error) {
-	if err := f.only("a list", "name", "is_template"); err != nil {
+	if err := f.only("a list", "name", "is_template", "list_category_id", "comments"); err != nil {
 		return nil, err
 	}
 	if !fitsSmallint(id) {
@@ -319,6 +528,27 @@ func (s *Store) UpdateList(ctx context.Context, id int64, f Fields) (*ListDetail
 			return err
 		} else if ok {
 			if _, err := tx.Exec(ctx, `UPDATE Lists SET Is_Template = $1 WHERE ID = $2`, v, id); err != nil {
+				return err
+			}
+		}
+		if text, ok, err := optionalText(f, "comments", maxListComments); err != nil {
+			return err
+		} else if ok {
+			if _, err := tx.Exec(ctx, `UPDATE Lists SET Comments = $1 WHERE ID = $2`, text, id); err != nil {
+				return err
+			}
+		}
+		if v, isNull, ok, err := f.Int("list_category_id"); err != nil {
+			return err
+		} else if ok {
+			var category *int64
+			if !isNull {
+				if err := listCategoryExists(ctx, tx, v); err != nil {
+					return err
+				}
+				category = &v
+			}
+			if _, err := tx.Exec(ctx, `UPDATE Lists SET List_Category_ID = $1 WHERE ID = $2`, category, id); err != nil {
 				return err
 			}
 		}

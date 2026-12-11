@@ -47,7 +47,7 @@ func TestCompartmentsAPI(t *testing.T) {
 		t.Fatalf("GET /api/ref/compartments:\n got  %v\n want %v", got, want)
 	}
 	all := a.obj(http.StatusOK, "GET", "/api/ref", nil)
-	if !reflect.DeepEqual(all["compartments"], any(want)) || len(all) != 4 {
+	if !reflect.DeepEqual(all["compartments"], any(want)) || len(all) != 5 {
 		t.Fatalf("GET /api/ref: compartments %v among %v", all["compartments"], jsonKeys(all))
 	}
 
@@ -205,7 +205,7 @@ func TestContentsAPICompartments(t *testing.T) {
 		{400, jmap{"item_id": a.comb, "container_id": a.car, "compartment_id": a.lid}, `that compartment is not one of "car"'s`},
 		{400, jmap{"item_id": a.comb, "container_id": a.bag, "compartment_id": "lid"}, "compartment_id must be a whole number"},
 		{400, jmap{"item_id": a.comb, "container_id": a.bag, "compartment": a.lid}, `unknown field "compartment"`},
-		// Once in a container, whichever compartment.
+		// Once in a container with the same notes (here none), whichever compartment.
 		{409, jmap{"item_id": a.socks, "container_id": a.bag, "compartment_id": a.pocket}, `"socks" is already in "bag" on this list`},
 		{409, jmap{"item_id": a.socks, "container_id": a.bag}, `"socks" is already in "bag" on this list`},
 	} {
@@ -253,7 +253,7 @@ func TestContentsAPICompartments(t *testing.T) {
 	}
 	patch("after the refused requests", jmap{}, a.bag, a.lid)
 
-	// The same item cannot be moved into a second compartment of the bag.
+	// The same item, with the same notes, cannot be moved into a second compartment of the bag.
 	loose := a.add(trip, a.socks, a.car, jmap{"compartment_id": a.boot})
 	a.fails(http.StatusConflict, "PATCH", fmt.Sprintf("/api/contents/%v", loose), jmap{"container_id": a.bag, "compartment_id": a.pocket},
 		`"socks" is already in "bag" on this list`)
