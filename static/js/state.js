@@ -15,7 +15,7 @@ import { api } from './api.js';
 import { makeRefData } from '../_ui/js/refdata.js';
 import { toast } from './util.js';
 
-export const REF_TABLES = ['item_categories', 'list_categories', 'statuses', 'items', 'compartments'];
+export const REF_TABLES = ['item_categories', 'list_categories', 'list_statuses', 'statuses', 'items', 'compartments'];
 
 const data = makeRefData({
   tables: REF_TABLES,

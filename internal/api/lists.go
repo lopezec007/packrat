@@ -2,16 +2,19 @@ package api
 
 // Lists and what is on them.
 //
-//	GET    /api/lists                    every list with its row and status counts
-//	POST   /api/lists                    create: {name, is_template, sources: [list ids to combine]}; returns the list with its contents (201)
-//	POST   /api/lists/preview            {sources: [list ids]} -> {rows: n}: how many entries a list made from them would have
-//	GET    /api/lists/{id}               one list with its contents
-//	PATCH  /api/lists/{id}               {name, is_template}; returns the list with its contents
+//	GET    /api/lists                    every list with its row and status counts, the lists it links and how many link it
+//	POST   /api/lists                    create: {name, list_category_id, list_status_id, comments, sources: [list ids to combine]}; returns the list with its contents (201)
+//	POST   /api/lists/preview            {sources: [list ids]} -> {rows: n, linked: n}: how many entries a list made from them would have, and how many lists it would link
+//	GET    /api/lists/{id}               one list with its contents, and those of the lists it links (linked)
+//	PATCH  /api/lists/{id}               {name, list_category_id, list_status_id, comments}; returns the list with its contents
 //	DELETE /api/lists/{id}               delete the list and everything on it
-//	POST   /api/lists/{id}/statuses      {status_id}: give every row that status; returns the list with its contents
-//	POST   /api/lists/{id}/import        {sources: [list ids]}: add what those lists have and this one does not; returns {added, raised, list}
-//	POST   /api/lists/{id}/import/preview  the same, without doing it: {added, raised}
-//	GET    /api/items/{id}/lists         the lists an item is on: [{id, name, is_template, entries}]
+//	POST   /api/lists/{id}/statuses      {status_id}: give every row, and every linked entry, that status; returns the list with its contents
+//	POST   /api/lists/{id}/import        {sources: [list ids]}: add what those lists have and this one does not, and link what they link; returns {added, raised, linked, list}
+//	POST   /api/lists/{id}/import/preview  the same, without doing it: {added, raised, linked}
+//	POST   /api/lists/{id}/links         {sources: [list ids]}: link those lists; returns the list with its contents
+//	DELETE /api/lists/{id}/links/{source}  stop linking that list; returns the list with its contents
+//	PATCH  /api/lists/{id}/linked/{content}  {status_id, notes}: a linked entry's status and notes on this list; returns the entry as the list shows it
+//	GET    /api/items/{id}/lists         the lists an item is on: [{id, name, list_category_id, entries}], by name
 //	POST   /api/lists/{id}/contents      add an item: {item_id, parent_id (or container_id), compartment_id, quantity, unit, status_id, notes}; returns the row (201)
 //	PATCH  /api/contents/{id}            {parent_id (or container_id), compartment_id, quantity, unit, status_id, notes}; returns the row
 //	DELETE /api/contents/{id}            remove a row; ?contents=keep moves what is inside it up instead of removing it too
@@ -34,6 +37,9 @@ func init() {
 		mux.HandleFunc("POST /api/lists/{id}/statuses", s.setAllStatuses)
 		mux.HandleFunc("POST /api/lists/{id}/import", s.importLists)
 		mux.HandleFunc("POST /api/lists/{id}/import/preview", s.previewImport)
+		mux.HandleFunc("POST /api/lists/{id}/links", s.linkLists)
+		mux.HandleFunc("DELETE /api/lists/{id}/links/{source}", s.unlinkList)
+		mux.HandleFunc("PATCH /api/lists/{id}/linked/{content}", s.updateLinked)
 		mux.HandleFunc("GET /api/items/{id}/lists", s.listsOfItem)
 		mux.HandleFunc("POST /api/lists/{id}/contents", s.addContent)
 		mux.HandleFunc("PATCH /api/contents/{id}", s.updateContent)
@@ -178,6 +184,70 @@ func (s *Server) importInto(w http.ResponseWriter, r *http.Request, do func(cont
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) linkLists(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	var body struct {
+		Sources []int64 `json:"sources"`
+	}
+	if err := decode(w, r, &body); err != nil {
+		writeErr(w, err)
+		return
+	}
+	list, err := s.St.LinkLists(r.Context(), id, body.Sources)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) unlinkList(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	source, err := pathValueID(r, "source")
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	list, err := s.St.UnlinkList(r.Context(), id, source)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) updateLinked(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	content, err := pathValueID(r, "content")
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	f, err := decodeFields(w, r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	entry, err := s.St.UpdateLinked(r.Context(), id, content, f)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, entry)
 }
 
 func (s *Server) listsOfItem(w http.ResponseWriter, r *http.Request) {

@@ -115,3 +115,28 @@ export function iconPicker({ label = 'Icon', color = () => null, onPick }) {
     focus: () => btn.focus(),
   };
 }
+
+/**
+ * The column of an editable table (refedit.js refTable) that holds a row's icon: the picker above, drawn in
+ * the row's colour (its `color`). The row has `icon` (the name, saved) and `icon_path` (its drawing).
+ *
+ *   columns: [name, iconColumn('Shown before the names of the category’s items'), ...]
+ */
+export function iconColumn(title, width = 'minmax(150px, 0.8fr)') {
+  return {
+    key: 'icon', label: 'Icon', width, title,
+    searchText: (r) => r.icon || '',
+    sortBy: (r) => r.icon || null,
+    editor: (col, ctx) => {
+      const p = iconPicker({ label: ctx.label, color: () => ctx.row()?.color || null, onPick: () => { if (!ctx.draft) ctx.commit(); } });
+      return {
+        nodes: [p.el], control: p.el,
+        show: (v, row) => p.set(v, row?.icon_path),
+        read: () => ({ value: p.value }),
+        mark: () => {},
+        focus: () => p.focus(),
+        relabel: (label) => p.el.setAttribute('aria-label', label),
+      };
+    },
+  };
+}

@@ -256,7 +256,8 @@ test('an item’s “n lists” opens the lists it is on, each a link to the lis
   await post(trip, { container_id: pack.itemId('Daypack'), notes: 'spare' });
   const hike = await pack.list('Aa On Hike');
   await post(hike, {});
-  const tpl = await pack.list('On Tpl', [], { template: true });
+  const tpl = await pack.list('On Tpl');
+  expect((await page.request.patch(`/api/lists/${tpl.id}`, { data: { list_category_id: pack.ref.list_categories.find((c) => c.name === 'Template').id } })).status()).toBe(200);
   await post(tpl, {});
 
   await page.goto('/#/library');
@@ -268,10 +269,10 @@ test('an item’s “n lists” opens the lists it is on, each a link to the lis
   await cell.locator('button').click();
   const panel = page.locator('.popover .item-lists');
   await expect(panel).toContainText(`${item.name} is on 3 lists`);
-  // The ordinary lists by name, then the templates; a list with several entries of the item says so.
-  await expect(panel.locator('a')).toHaveText([hike.name, new RegExp(`^${trip.name}\\s*2 entries$`), tpl.name]);
-  await expect(panel.locator('.menu-note')).toHaveText([/is on 3 lists/, 'Template']);
-  await expect(panel.locator('a').nth(1)).toHaveAttribute('href', `#/list?id=${trip.id}`);
+  // The lists by name; one in a category says which, and one with several entries of the item says so.
+  await expect(panel.locator('a')).toHaveText([hike.name, new RegExp(`^${tpl.name}\\s*Template$`), new RegExp(`^${trip.name}\\s*2 entries$`)]);
+  await expect(panel.locator('.menu-note')).toHaveText([/is on 3 lists/]);
+  await expect(panel.locator('a').nth(2)).toHaveAttribute('href', `#/list?id=${trip.id}`);
   // Escape closes it without going anywhere.
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);

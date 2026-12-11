@@ -11,7 +11,6 @@
    after the legend's. */
 body[data-page="list"] .toolbar { flex-wrap: nowrap; }
 .toolbar .list-switch { flex: 0 4 220px; min-width: 140px; min-height: 30px; font-weight: 650; cursor: pointer; text-overflow: ellipsis; }
-.toolbar .template-chip { flex: 0 0 auto; color: var(--header-fg); background: var(--header-bg); border-color: var(--header-border); }
 .toolbar #btn-list-menu { flex: 0 0 auto; padding: 4px 7px; }
 .toolbar #btn-add-item, .toolbar .multi-btn, .toolbar .group { flex: 0 0 auto; }
 body[data-page="list"] .toolbar .filter-box { flex: 1 4 130px; min-width: 84px; max-width: 200px; }
@@ -95,6 +94,25 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
    is one too, above the cards, across the whole width.) */
 .pk-box.loose { border-style: dashed; border-color: var(--border-strong); background: transparent; padding: 0 8px 8px; }
 .pk-box.loose.adding { margin-bottom: 8px; }
+/* A list this one links (js/list/boxes.js linkedBox): a box in the accent colour, with a double frame to say
+   it is another list's, headed by that list's name. What is inside is drawn as it is on its own list; the
+   quantity and unit of its rows are not this list's to change, and look like plain text. */
+.pk-box.linked { --c: var(--accent); border-style: double; border-width: 4px; background: color-mix(in srgb, var(--accent) 4%, var(--bg-alt)); }
+.pk-link-head {
+  display: flex; align-items: center; gap: 7px; min-height: 30px; padding: 4px 6px 4px 9px;
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg)); border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  border-radius: 4px 4px 0 0;
+}
+.pk-link-mark { flex: 0 0 auto; display: inline-flex; color: var(--accent); }
+.pk-link-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15.5px; font-weight: 700; color: var(--fg); text-decoration: none; }
+.pk-link-name:hover { color: var(--accent); text-decoration: underline; }
+.pk-link-what { flex: 0 0 auto; padding: 1px 7px; border-radius: 9px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); color: var(--header-fg); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.pk-link-count { flex: 1 1 auto; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pk-link-head > button.unlink { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border-color: transparent; background: none; color: var(--fg-muted); }
+.pk-link-head > button.unlink:hover, .pk-link-head > button.unlink:focus-visible { border-color: var(--border); background: var(--bg); color: var(--red); }
+.pk-link-empty { padding: 4px 2px; font-size: 13px; }
+.pack .row.entry.linked:not(.new) > .name { cursor: default; }
+.pack .row.entry.linked .cell-input[readonly] { border-color: transparent; background: none; cursor: default; }
 .pk-box.loose > .pk-list:first-child { margin-top: 8px; }
 .pk-loose-head { padding: 6px 2px 5px; color: var(--fg-muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 /* A compartment of a container: a plain box of its own inside the container's,
@@ -165,12 +183,28 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
    the actions gave up in 0.8.0, 26px each, all of which is the name's. See the one-line layouts below.) */
 .pack { --qty-w: 34px; --status-w: 76px; --name-more: 52px; }
 .pack .row.entry.container { --actions-w: 88px; }
+/* The notes are only on a row that has some (.has-notes), and then on its second line: in a narrow box beside
+   the category and storage location, which have that line to themselves otherwise; in a one-line row (below)
+   on a line of their own under it. No layout keeps a column for notes, so the name has that room. To write
+   notes on an entry without any, select it: the box for them is on the selected row (and on the one the
+   cursor is in), in room taken from the end of the name's or beside the category, so that no other field
+   of the row moves and the row is no taller: selecting must not move what the pointer is on.
+   Each layout says what it is in these, and the rules after this one pick by the row's state:
+     --g-cols, --g-plain   the columns, and the areas of a row without notes;
+     --g-notes             the areas of a row with notes (and of the add-entry row);
+     --g-ask-cols, --g-ask the selected row without notes, where that is not --g-cols and --g-notes;
+     --g-new-cols, --g-new the add-entry row, likewise: on one line its notes are a column still, after the
+                           status (the order the Tab key takes them in, and clear of the list of items that
+                           opens under the name).
+   (.pack.lib is the Library's hierarchy, css/library.css: rows of its own, without any of this.) */
 .pack .row.entry {
   --c: var(--fg-muted); --actions-w: 62px;
-  grid-template-columns:
+  --g-cols:
     minmax(clamp(120px, 100% - var(--qty-w) - var(--status-w) - 54px, 260px), 3fr) minmax(0, 1fr)
     calc(var(--qty-w) + 50px) max(0px, var(--status-w) - var(--actions-w)) var(--actions-w);
-  grid-template-areas: "name name qty status status" "meta notes notes notes actions";
+  --g-plain: "name name qty status status" "meta meta meta meta actions";
+  --g-notes: "name name qty status status" "meta notes notes notes actions";
+  grid-template-columns: var(--g-cols); grid-template-areas: var(--g-plain);
   min-height: 0; padding: 2px 0 2px 3px; cursor: default;
   background: color-mix(in srgb, var(--c) 12%, var(--bg)); box-shadow: inset 3px 0 0 0 var(--c);
   scroll-margin-top: 8px; scroll-margin-bottom: 12px;
@@ -182,6 +216,14 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
 .pack .row.entry > .status { grid-area: status; overflow: visible; }
 .pack .row.entry > .actions { grid-area: actions; gap: 2px; }
 .pack .row.entry > .notes { grid-area: notes; }
+@media screen {
+  .pack:not(.lib) .row.entry.has-notes { grid-template-areas: var(--g-notes); }
+  .pack:not(.lib) .row.entry.new { grid-template-columns: var(--g-new-cols, var(--g-cols)); grid-template-areas: var(--g-new, var(--g-notes)); }
+  .pack:not(.lib) .row.entry:not(.has-notes):not(.new):is(.selected, :focus-within) { grid-template-columns: var(--g-ask-cols, var(--g-cols)); grid-template-areas: var(--g-ask, var(--g-notes)); }
+  .pack .row.entry:not(.has-notes):not(.new):not(.selected):not(:focus-within) > .notes { display: none; }
+  /* (Notes on a line of their own start under the name's text, and sit close under it.) */
+  .pack .row.entry.has-notes > .notes { padding: var(--notes-pad, 2px 6px); }
+}
 .pack .row.entry > .meta { grid-area: meta; gap: 0; padding-top: 0; color: var(--fg-muted); font-size: 12px; }
 .pack .meta > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .pack .meta > .location:not(:empty)::before { content: "·"; margin: 0 6px; }
@@ -210,7 +252,7 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
 .pack .status .status-chip { max-width: 100%; }
 /* Placeholders ("unit", "notes") only show where the pointer or the cursor is. */
 .pack .row:not(.new) .unit-input::placeholder, .pack .row:not(.new) .notes-input::placeholder { color: transparent; }
-.pack .row:not(.new):hover .cell-input::placeholder, .pack .row .cell-input:focus::placeholder { color: var(--fg-muted); }
+.pack .row:not(.new):hover .cell-input::placeholder, .pack .row .cell-input:focus::placeholder, .pack .row.selected .notes-input::placeholder { color: var(--fg-muted); }
 /* The actions stay out of the way until the row is pointed at or selected
    (hidden, not just transparent: a tap must not land on a button that is not
    showing). */
@@ -270,19 +312,29 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
 /* A box with room for it: the fields in columns on one line, which line up
    down the box (the actions column is as wide as a heading's three buttons).
    The name is two columns: its share of the row, and --name-more beside it.
+   Its share is what it always had and the notes' column's (3fr and 1.2fr),
+   which is only there on a selected row without notes (after the name,
+   in the same room, so the columns after it stay put); notes that are
+   written are on a second line, the width of the row.
    (These layouts by width are the screen's; paper has its own, at the end.) */
 @media screen { @container (min-width: 780px) {
   .pack .row.entry {
-    grid-template-columns: minmax(98px, 3fr) var(--name-more) calc(var(--qty-w) + 62px) minmax(70px, 0.8fr) minmax(90px, 1fr) var(--status-w) minmax(80px, 1.2fr) 88px;
-    grid-template-areas: none; padding-top: 0; padding-bottom: 0; min-height: 32px;
+    --g-cols: minmax(98px, 4.2fr) var(--name-more) calc(var(--qty-w) + 62px) minmax(70px, 0.8fr) minmax(90px, 1fr) var(--status-w) 88px;
+    --g-plain: "name name qty cat loc status actions";
+    --g-notes: "name name qty cat loc status actions" "notes notes notes notes notes notes notes";
+    --g-ask-cols: minmax(98px, 3fr) var(--name-more) minmax(80px, 1.2fr) calc(var(--qty-w) + 62px) minmax(70px, 0.8fr) minmax(90px, 1fr) var(--status-w) 88px;
+    --g-ask: "name name notes qty cat loc status actions";
+    --g-new-cols: minmax(98px, 3fr) var(--name-more) calc(var(--qty-w) + 62px) minmax(70px, 0.8fr) minmax(90px, 1fr) var(--status-w) minmax(80px, 1.2fr) 88px;
+    --g-new: "name name qty cat loc status notes actions";
+    --notes-pad: 0 6px 4px 26px;
+    grid-template-rows: 1fr auto; padding-top: 0; padding-bottom: 0; min-height: 32px;
   }
-  .pack .row.entry > .name, .pack .row.entry > .qty, .pack .row.entry > .status,
-  .pack .row.entry > .notes, .pack .row.entry > .actions { grid-area: auto; }
-  .pack .row.entry > .name { grid-column: span 2; }
   .pack .row.entry > .meta { display: contents; }
+  .pack .meta > .category { grid-area: cat; }
+  .pack .meta > .location { grid-area: loc; }
   .pack .meta > span { padding: 2px 6px; font-size: 13px; color: var(--fg-muted); align-self: center; }
   .pack .meta > .location:not(:empty)::before { content: none; }
-  .pack .notes-input { font-size: inherit; }
+  .pack .row.entry:not(.has-notes) .notes-input { font-size: inherit; }
   .pack .row.entry > .actions { justify-content: flex-end; }
 }
 @container (min-width: 1000px) {
@@ -294,31 +346,33 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
    status is over the actions and the end of the notes, --status-w in all.) */
 @media screen and (min-width: 761px) { @container (max-width: 779.98px) {
   .pack:not(.no-meta) .pk-box > .row.entry.container {
-    grid-template-columns: minmax(0, 1.3fr) calc(var(--qty-w) + 50px) minmax(24px, 1fr) max(0px, var(--status-w) - var(--actions-w)) var(--actions-w);
-    grid-template-areas: "name name name status status" "meta qty notes notes actions";
+    --g-cols: minmax(0, 1.3fr) calc(var(--qty-w) + 50px) minmax(24px, 1fr) max(0px, var(--status-w) - var(--actions-w)) var(--actions-w);
+    --g-plain: "name name name status status" "meta qty . . actions";
+    --g-notes: "name name name status status" "meta qty notes notes actions";
   }
 } }
 
 /* Without the category and storage location (the ⋯ menu): an entry is one
-   line; in a narrow box its notes take a second line, which is only there
-   when there are notes or the entry is selected (to write some). */
+   line, and its notes are a second one. The box to write notes in, on a
+   selected entry without any, is after the name, in the name's room. */
 .pack.no-meta .row.entry > .meta { display: none; }
 .pack.no-meta .row.entry {
-  grid-template-columns: minmax(120px, 1fr) calc(var(--qty-w) + 50px) minmax(24px, var(--status-w)) auto;
-  grid-template-areas: "name qty status actions" "notes notes notes notes";
+  --g-cols: minmax(120px, 1fr) calc(var(--qty-w) + 50px) minmax(24px, var(--status-w)) auto;
+  --g-plain: "name qty status actions";
+  --g-notes: "name qty status actions" "notes notes notes notes";
+  --g-ask-cols: minmax(60px, 2fr) minmax(60px, 1fr) calc(var(--qty-w) + 50px) minmax(24px, var(--status-w)) auto;
+  --g-ask: "name notes qty status actions";
+  --g-new-cols: initial; --g-new: initial; --notes-pad: 0 6px 4px 26px;
 }
-@media screen { @container (max-width: 559.98px) {
-  .pack.no-meta .row.entry:not(.has-notes):not(.selected):not(.new):not(:focus-within) > .notes { display: none; }
-}
-@container (min-width: 560px) {
+@media screen { @container (min-width: 560px) {
   .pack.no-meta .row.entry {
-    grid-template-columns: minmax(98px, 3fr) var(--name-more) calc(var(--qty-w) + 62px) var(--status-w) minmax(80px, 1.5fr) 88px;
-    grid-template-areas: none; padding-top: 0; padding-bottom: 0; min-height: 32px;
+    --g-cols: minmax(120px, 1fr) calc(var(--qty-w) + 62px) var(--status-w) 88px;
+    --g-ask-cols: minmax(60px, 2fr) minmax(60px, 1fr) calc(var(--qty-w) + 62px) var(--status-w) 88px;
+    --g-new-cols: minmax(98px, 3fr) var(--name-more) calc(var(--qty-w) + 62px) var(--status-w) minmax(80px, 1.5fr) 88px;
+    --g-new: "name name qty status notes actions";
+    grid-template-rows: 1fr auto; padding-top: 0; padding-bottom: 0; min-height: 32px;
   }
-  .pack.no-meta .row.entry > .name, .pack.no-meta .row.entry > .qty, .pack.no-meta .row.entry > .status,
-  .pack.no-meta .row.entry > .notes, .pack.no-meta .row.entry > .actions { grid-area: auto; }
-  .pack.no-meta .row.entry > .name { grid-column: span 2; }
-  .pack.no-meta .notes-input { font-size: inherit; }
+  .pack.no-meta .row.entry:not(.has-notes) .notes-input { font-size: inherit; }
   .pack.no-meta .row.entry > .actions { justify-content: flex-end; }
 } }
 
@@ -380,14 +434,21 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
   .pk-boxes { --card-gap: 6px; }
   .pk-body { padding: 6px; gap: 6px; }
   .pk-box.loose { padding: 0 6px 6px; }
-  .pack .row.entry { grid-template-columns: minmax(0, 1fr) calc(var(--qty-w) + 46px) minmax(76px, var(--status-w)); grid-template-areas: "name qty status" "meta meta notes" "actions actions actions"; }
-  /* (Without the category and storage location too, in a box too narrow for one line: see above.) */
-  @container (max-width: 559.98px) { .pack.no-meta .row.entry { grid-template-columns: minmax(0, 1fr) calc(var(--qty-w) + 46px) minmax(76px, var(--status-w)); } }
+  /* (An entry's notes have a line to themselves here, under the category and storage location: beside them
+     there is no room to read any. A selected entry is taller for its actions as it is, so the box to write
+     notes in is a line too.) */
+  .pack .row.entry, .pack.no-meta .row.entry {
+    --g-cols: minmax(0, 1fr) calc(var(--qty-w) + 46px) minmax(76px, var(--status-w));
+    --g-plain: "name qty status" "meta meta meta" "actions actions actions";
+    --g-notes: "name qty status" "meta meta meta" "notes notes notes" "actions actions actions";
+    --g-ask-cols: initial; --g-ask: initial; --g-new-cols: initial; --g-new: initial; --notes-pad: 0 6px 3px 26px;
+    grid-template-rows: none;
+  }
+  .pack.no-meta .row.entry { --g-plain: "name qty status" "actions actions actions"; --g-notes: "name qty status" "notes notes notes" "actions actions actions"; }
   .pack .row.entry:not(.new) > .actions { justify-content: flex-end; gap: 10px; padding: 2px 8px 5px; }
   .pack .row.entry:not(.new):not(.selected) > .actions { display: none; }
   .pack .row.entry > .actions > button { width: 34px; height: 30px; visibility: visible; border-color: var(--border); }
   .pack .row.entry.new > .actions { justify-content: flex-end; }
-  .pack.no-meta .row.entry { grid-template-areas: "name qty status" "notes notes notes" "actions actions actions"; }
 }
 
 /* ---------- print ----------
@@ -438,6 +499,11 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
 .print-title h1 { display: inline; margin: 0; font-size: 20px; }
 .print-title .print-sub { display: inline; margin: 0 0 0 8px; color: var(--fg-muted); font-size: 12px; font-weight: 400; }
 @media print {
+  .pk-box.linked { border-width: 3px; }
+  .pk-link-head { min-height: 0; padding: 2px 4px; background: none; border-bottom: 1px solid #8b949e; }
+  .pk-link-head > button.unlink, .pk-link-mark { display: none; }
+  .pk-link-name { font-size: 10.5px; color: #000; }
+  .pk-link-what, .pk-link-count { font-size: 8px; border: none; padding: 0; }
   .list-layout { display: block; }
   .list-side { display: none; }
   .print-comments { display: block; margin: 2px 0 0; font-size: 9.5px; white-space: pre-wrap; overflow-wrap: anywhere; }

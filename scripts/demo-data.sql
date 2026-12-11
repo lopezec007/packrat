@@ -115,23 +115,35 @@ JOIN Items i ON i.Name = d.name
 JOIN Items p ON p.Name = split_part(place.name, ' › ', 1)
 LEFT JOIN Compartments k ON k.Item_ID = p.ID AND k.Name = split_part(place.name, ' › ', 2);
 
-INSERT INTO Lists (Name, Is_Template) VALUES
-    ('Camping Weekend', true),
-    ('Cold Weather Add-on', true),
-    ('Park Day', false),
-    ('Paris 2027', false);
+INSERT INTO Lists (Name) VALUES
+    ('Camping Weekend'),
+    ('Cold Weather Add-on'),
+    ('Park Day'),
+    ('Paris 2027');
 
--- The categories the Lists page groups them by. (The add-on is in none.)
-INSERT INTO List_Categories (Name) VALUES ('Camping'), ('Outings'), ('Trips');
+-- The categories the Lists page groups them by. The two lists meant to be
+-- combined into others are in "Template".
+INSERT INTO List_Categories (Name) VALUES ('Outings'), ('Template'), ('Trips');
 UPDATE Lists l SET List_Category_ID = c.ID
-FROM (VALUES ('Camping Weekend', 'Camping'), ('Park Day', 'Outings'), ('Paris 2027', 'Trips')) AS v(list, category)
+FROM (VALUES ('Camping Weekend', 'Template'), ('Cold Weather Add-on', 'Template'), ('Park Day', 'Outings'), ('Paris 2027', 'Trips')) AS v(list, category)
 JOIN List_Categories c ON c.Name = v.category
+WHERE l.Name = v.list;
+
+-- How far along a list is, each status with an icon (Material Design Icons)
+-- and a colour. The trip is being worked on and the camping list is done;
+-- the other two have no status, as a list starts out.
+INSERT INTO List_Statuses (Name, Icon, Color) VALUES
+    ('In-Progress', 'progress-pencil', 'f57c00'),
+    ('Final', 'check-decagram', '2e7d32');
+UPDATE Lists l SET List_Status_ID = s.ID
+FROM (VALUES ('Paris 2027', 'In-Progress'), ('Camping Weekend', 'Final')) AS v(list, status)
+JOIN List_Statuses s ON s.Name = v.status
 WHERE l.Name = v.list;
 
 -- (n numbers the entries in the order written here; id is the entry's own, given below.)
 CREATE TEMP TABLE demo_contents (list text, container text, item text, qty int, unit text, status text, notes text, compartment text, n serial, id int);
 INSERT INTO demo_contents VALUES
-    -- Camping Weekend (template): everything rides in the car.
+    -- Camping Weekend (in Template): everything rides in the car.
     ('Camping Weekend', NULL,            'Car',                1, NULL,    'In Storage Location', NULL),
     ('Camping Weekend', 'Car',           'Camp Bin',           1, NULL,    'In Storage Location', NULL),
     ('Camping Weekend', 'Camp Bin',      'Tent, 3-Person',     1, NULL,    'In Storage Location', 'Check the pole bag is inside'),
@@ -158,7 +170,7 @@ INSERT INTO demo_contents VALUES
     ('Camping Weekend', 'Car',           'Camp Chair',         2, NULL,    'In Storage Location', NULL),
     ('Camping Weekend', 'Car',           'First Aid Kit',      1, NULL,    'In Storage Location', NULL),
 
-    -- Cold Weather Add-on (template): loose items to combine with another list.
+    -- Cold Weather Add-on (in Template): loose items to combine with another list.
     ('Cold Weather Add-on', NULL, 'Down Jacket',        1, NULL,    'In Storage Location', NULL),
     ('Cold Weather Add-on', NULL, 'Wool Hat',           1, NULL,    'In Storage Location', NULL),
     ('Cold Weather Add-on', NULL, 'Gloves',             1, 'pairs', 'In Storage Location', NULL),
@@ -240,6 +252,9 @@ BEGIN
     END IF;
     IF (SELECT count(*) FROM Item_Categories WHERE Icon IS NOT NULL) <> 8 THEN
         RAISE EXCEPTION 'demo-data.sql: a category given an icon does not exist';
+    END IF;
+    IF (SELECT count(*) FROM Lists WHERE List_Status_ID IS NOT NULL) <> 2 THEN
+        RAISE EXCEPTION 'demo-data.sql: a list given a status, or the status, does not exist';
     END IF;
     IF (SELECT count(*) FROM List_Contents) <> (SELECT count(*) FROM demo_contents) THEN
         RAISE EXCEPTION 'demo-data.sql: a list entry names a list, item or status that does not exist';

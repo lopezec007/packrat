@@ -146,9 +146,10 @@ func rows(lines ...string) []Entry {
 	return out
 }
 
-// list is an ordinary source list; template is one flagged as a template.
-func list(lines ...string) Source     { return Source{Rows: rows(lines...)} }
-func template(lines ...string) Source { return Source{IsTemplate: true, Rows: rows(lines...)} }
+// list is a source list; keeping is one that keeps its statuses, as Import
+// has the list being imported into.
+func list(lines ...string) Source    { return Source{Rows: rows(lines...)} }
+func keeping(lines ...string) Source { return Source{KeepStatus: true, Rows: rows(lines...)} }
 
 // containerOf is the item a row is inside, or 0 at the top level.
 func containerOf(e Entry) int64 {
@@ -254,7 +255,7 @@ func TestMergeContainerCopies(t *testing.T) {
 		"bag #red", "socks in bag~red", "bag #blue", "comb in bag~blue")
 	// A list with two bags is copied bag for bag, the same socks in each.
 	two := []string{"car", "bag in car #red", "bag #blue", "socks in bag~red x2", "socks in bag~blue x3", "kit in bag~blue", "comb in kit"}
-	wantRows(t, "a copy", merge(template(two...)), two...)
+	wantRows(t, "a copy", merge(list(two...)), two...)
 	// The same copy on two lists is one container: where the first list has
 	// it, with what both pack into it; a placement inside it on both is one
 	// row. The other list's copies stay their own.
@@ -305,20 +306,24 @@ func TestMergeContainerStaysWhereTheFirstListPutsIt(t *testing.T) {
 }
 
 func TestMergeStatuses(t *testing.T) {
-	tpl := template("bag @packed", "socks in bag @missing", "towel")
+	a := list("bag @packed", "socks in bag @missing", "towel")
 	old := list("bag @missing", "comb in bag @packed", "socks in bag @packed")
-	// A template's rows keep their status; an ordinary list's rows start at
-	// the default. A placement on both takes the first list's.
-	wantRows(t, "template first", merge(tpl, old),
+	// Every row taken from a list starts at the default status, whatever
+	// status it has there.
+	wantRows(t, "a+old", merge(a, old), "bag", "socks in bag", "towel", "comb in bag")
+	wantRows(t, "old+a", merge(old, a), "bag", "comb in bag", "socks in bag", "towel")
+
+	// A source that keeps its statuses (Import's list itself) keeps them. A
+	// placement on it and on another list takes the first list's.
+	kept := keeping("bag @packed", "socks in bag @missing", "towel")
+	wantRows(t, "kept first", merge(kept, old),
 		"bag @packed", "socks in bag @missing", "towel", "comb in bag")
-	wantRows(t, "template second", merge(old, tpl),
+	wantRows(t, "kept second", merge(old, kept),
 		"bag", "comb in bag", "socks in bag", "towel")
-	wantRows(t, "two templates", merge(tpl, template("comb @packed", "towel @missing")),
-		"bag @packed", "socks in bag @missing", "towel", "comb @packed")
 
 	// The default is whatever the caller says it is.
-	got := Merge([]Source{old, tpl}, mergeContainers, missing)
-	wantRows(t, "default missing", got, "bag @missing", "comb in bag @missing", "socks in bag @missing", "towel")
+	got := Merge([]Source{old, a}, mergeContainers, missing)
+	wantRows(t, "default missing", got, "bag @missing", "comb in bag @missing", "socks in bag @missing", "towel @missing")
 }
 
 // ---------------------------------------------------------------- compartments
@@ -327,7 +332,6 @@ func TestMergeCompartments(t *testing.T) {
 	// A copy keeps every row in its compartment.
 	lines := []string{"car", "bag in car/boot", "socks in bag/lid x2", "kit in bag/pocket", "comb in kit/mesh", "towel in bag", "lamp in car"}
 	wantRows(t, "copy of a list", merge(list(lines...)), lines...)
-	wantRows(t, "copy of a template", merge(template(lines...)), lines...)
 
 	// The same placement in different compartments is still one row: the
 	// first list's compartment stands (and "none" is a compartment like any
@@ -355,13 +359,13 @@ func TestMergeCompartments(t *testing.T) {
 func TestMergeSingleSourceIsACopy(t *testing.T) {
 	lines := []string{"car x2", "bag in car @packed", "socks in bag x2 pairs @missing #wool", "socks in car", "towel x3 kg #big", "kit in bag"}
 	reset := []string{"car x2", "bag in car", "socks in bag x2 pairs #wool", "socks in car", "towel x3 kg #big", "kit in bag"}
-	// A template is copied as it is; an ordinary list with every status back
-	// at the default.
-	wantRows(t, "a template", merge(template(lines...)), lines...)
+	// A list is copied with every status back at the default; one that keeps
+	// its statuses, as it is.
 	wantRows(t, "a list", merge(list(lines...)), reset...)
+	wantRows(t, "a list keeping its statuses", merge(keeping(lines...)), lines...)
 	// Twice the same list is that list.
-	wantRows(t, "a template and itself", merge(template(lines...), template(lines...)), lines...)
 	wantRows(t, "a list and itself", merge(list(lines...), list(lines...)), reset...)
+	wantRows(t, "a list keeping its statuses and itself", merge(keeping(lines...), keeping(lines...)), lines...)
 }
 
 func TestMergeEmptySources(t *testing.T) {
@@ -372,12 +376,12 @@ func TestMergeEmptySources(t *testing.T) {
 	if got := merge(list()); len(got) != 0 {
 		t.Errorf("an empty list: %v", show(got))
 	}
-	if got := merge(list(), template()); len(got) != 0 {
+	if got := merge(list(), keeping()); len(got) != 0 {
 		t.Errorf("two empty lists: %v", show(got))
 	}
 	wantRows(t, "a list and an empty one", merge(a, list()), "bag", "socks in bag")
 	wantRows(t, "an empty list and another", merge(list(), a), "bag", "socks in bag")
-	wantRows(t, "a list between empty ones", merge(template(), a, list()), "bag", "socks in bag")
+	wantRows(t, "a list between empty ones", merge(keeping(), a, list()), "bag", "socks in bag")
 }
 
 func TestMergeLeavesItsSourcesAlone(t *testing.T) {
@@ -385,7 +389,7 @@ func TestMergeLeavesItsSourcesAlone(t *testing.T) {
 		{"car", "bag in car", "kit in bag", "socks in kit x2", "socks in bag x3", "comb in ghost"},
 		{"kit", "bag in kit", "socks in bag x9", "towel @packed"},
 	}
-	sources := []Source{list(lines[0]...), template(lines[1]...)}
+	sources := []Source{list(lines[0]...), keeping(lines[1]...)}
 	merge(sources...)
 	for i, src := range sources {
 		wantRows(t, fmt.Sprintf("source %d afterwards", i), src.Rows, lines[i]...)
@@ -698,7 +702,7 @@ func randomList(r *rand.Rand) Source {
 		}
 	}
 	r.Shuffle(len(rows), func(i, j int) { rows[i], rows[j] = rows[j], rows[i] })
-	return Source{IsTemplate: r.IntN(2) == 0, Rows: rows}
+	return Source{KeepStatus: r.IntN(2) == 0, Rows: rows}
 }
 
 // where says what a row is on its list whichever list that is: a copy of a
@@ -741,7 +745,7 @@ func itemSet(rows []Entry) map[int64]bool {
 func copySources(in []Source) []Source {
 	out := make([]Source, len(in))
 	for i, s := range in {
-		out[i] = Source{IsTemplate: s.IsTemplate, Rows: append([]Entry(nil), s.Rows...)}
+		out[i] = Source{KeepStatus: s.KeepStatus, Rows: append([]Entry(nil), s.Rows...)}
 	}
 	return out
 }
@@ -798,9 +802,9 @@ func TestMergeOfRandomListsIsATree(t *testing.T) {
 			at[w] = i
 		}
 		onSources := map[where]bool{}
-		firstCompartment := map[where]*int64{}       // the compartment a row has on the first list that has it
-		firstInside := map[where]copyKey{}           // and what it is inside there
-		templateStatus := map[int64]map[int64]bool{} // item -> the statuses it has on templates
+		firstCompartment := map[where]*int64{}   // the compartment a row has on the first list that has it
+		firstInside := map[where]copyKey{}       // and what it is inside there
+		keptStatus := map[int64]map[int64]bool{} // item -> the statuses it has on sources that keep theirs
 		for i, src := range sources {
 			srcAt, srcInside := wheres(src.Rows, randIsContainer)
 			for k, r := range src.Rows {
@@ -809,11 +813,11 @@ func TestMergeOfRandomListsIsATree(t *testing.T) {
 					firstCompartment[w], firstInside[w] = r.CompartmentID, srcInside[k]
 				}
 				onSources[w] = true
-				if src.IsTemplate {
-					if templateStatus[r.ItemID] == nil {
-						templateStatus[r.ItemID] = map[int64]bool{}
+				if src.KeepStatus {
+					if keptStatus[r.ItemID] == nil {
+						keptStatus[r.ItemID] = map[int64]bool{}
 					}
-					templateStatus[r.ItemID][r.StatusID] = true
+					keptStatus[r.ItemID][r.StatusID] = true
 				}
 				j, ok := at[w]
 				switch {
@@ -840,15 +844,15 @@ func TestMergeOfRandomListsIsATree(t *testing.T) {
 			if !sameID(e.CompartmentID, firstCompartment[w]) {
 				fail("item %d in %d is not in the compartment the first list with it has it in", e.ItemID, containerOf(e))
 			}
-			if e.StatusID != defaultStatus && !templateStatus[e.ItemID][e.StatusID] {
-				fail("item %d has status %d, which is neither the default nor a template's", e.ItemID, e.StatusID)
+			if e.StatusID != defaultStatus && !keptStatus[e.ItemID][e.StatusID] {
+				fail("item %d has status %d, which is neither the default nor one a source keeping its statuses has", e.ItemID, e.StatusID)
 			}
 		}
 
 		if len(sources) == 1 {
 			// A copy: the same rows in the same order, statuses aside.
 			want := append([]Entry(nil), sources[0].Rows...)
-			if !sources[0].IsTemplate {
+			if !sources[0].KeepStatus {
 				for i := range want {
 					want[i].StatusID = defaultStatus
 				}
@@ -935,18 +939,18 @@ func TestSoundOfRandomRowsIsATree(t *testing.T) {
 func TestImportAddsWhatTheListLacks(t *testing.T) {
 	have := []string{"car @packed", "bag in car/boot @packed", "socks in bag x2 pairs @missing", "comb in bag x3", "towel x4"}
 	sources := []Source{
-		// The template's bag is somewhere else, with other socks in it; its
-		// kit and what is in the kit are new.
-		template("bag @missing", "socks in bag/lid x5 pairs @packed", "comb in bag", "kit in bag/pocket @packed", "towel in kit"),
-		// An ordinary list: the same socks again (fewer than the template's),
-		// other socks (with notes, and loose), a comb counted another way.
+		// This list's bag is somewhere else, with other socks in it; its kit
+		// and what is in the kit are new.
+		list("bag @missing", "socks in bag/lid x5 pairs @packed", "comb in bag", "kit in bag/pocket @packed", "towel in kit"),
+		// Another: the same socks again (fewer than the first's), other socks
+		// (with notes, and loose), a comb counted another way.
 		list("lamp @packed", "bag", "socks in bag x4 pairs", "socks in bag #wool", "socks x9 pairs @missing", "comb in bag x7 pcs", "towel x2"),
 	}
 	before := rows(have...)
 	add, raise := Import(before, sources, mergeContainers, stored)
-	// What is new, in the order the sources have it: a template's rows with
-	// their statuses, an ordinary list's at the default.
-	wantRows(t, "added", add, "kit in bag/pocket @packed", "towel in kit", "lamp", "socks in bag #wool", "socks x9 pairs")
+	// What is new, in the order the sources have it, at the default status
+	// whatever status it has there.
+	wantRows(t, "added", add, "kit in bag/pocket", "towel in kit", "lamp", "socks in bag #wool", "socks x9 pairs")
 	// Only the socks in the bag go up: to the most any source has. The comb
 	// is counted in another unit there, and the list has more towels already.
 	if want := map[int]int64{2: 5}; !reflect.DeepEqual(raise, want) {
@@ -959,7 +963,7 @@ func TestImportAddsWhatTheListLacks(t *testing.T) {
 
 func TestImportIntoAnEmptyListAndOfNothing(t *testing.T) {
 	// Into an empty list: what a new list made from the sources would hold.
-	a, b := template("bag @packed", "socks in bag x2"), list("car", "bag in car", "socks in bag x3", "comb in bag @missing")
+	a, b := list("bag @packed", "socks in bag x2"), list("car", "bag in car", "socks in bag x3", "comb in bag @missing")
 	add, raise := Import(nil, []Source{a, b}, mergeContainers, stored)
 	wantRows(t, "into an empty list", add, show(merge(a, b))...)
 	if len(raise) != 0 {
@@ -969,7 +973,7 @@ func TestImportIntoAnEmptyListAndOfNothing(t *testing.T) {
 	have := rows("car", "bag in car", "socks in bag x3 #wool")
 	for what, sources := range map[string][]Source{
 		"no sources": nil, "an empty source": {list()}, "itself": {list("car", "bag in car", "socks in bag x3 #wool")},
-		"less of the same": {template("bag", "socks in bag x2 #wool")},
+		"less of the same": {list("bag", "socks in bag x2 #wool")},
 	} {
 		if add, raise := Import(have, sources, mergeContainers, stored); len(add) != 0 || len(raise) != 0 {
 			t.Errorf("%s: added %v, raised %v", what, show(add), raise)
@@ -1007,7 +1011,7 @@ func TestImportOfRandomListsIsTheMergeWithTheListFirst(t *testing.T) {
 			t.Errorf("seed %d: %v\n list    %v\n sources %v\n after   %v", seed, err, haveBefore, sourcesBefore, after)
 			continue
 		}
-		want := Merge(append([]Source{{IsTemplate: true, Rows: have}}, sources...), randIsContainer, defaultStatus)
+		want := Merge(append([]Source{{KeepStatus: true, Rows: have}}, sources...), randIsContainer, defaultStatus)
 		if !reflect.DeepEqual(after, want) {
 			t.Errorf("seed %d: not the merge with the list first\n list    %v\n sources %v\n after   %v\n want    %v", seed, haveBefore, sourcesBefore, after, want)
 		}

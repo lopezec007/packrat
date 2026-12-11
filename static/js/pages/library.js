@@ -38,7 +38,7 @@
 import { ref, refStore, reloadRef, createItem, nameOf, compartmentsOf, placesText, storedHere, categoryIcon } from '../state.js';
 import { compartmentsDialog, compartmentsInput } from '../compartments.js';
 import { placesPicker } from '../places.js';
-import { iconPicker } from '../caticons.js';
+import { iconColumn } from '../caticons.js';
 import { normalizeSort, compareBy, sortButton, sortableHeader } from '../list/sort.js';
 import { api } from '../api.js';
 import { el, toast, sentence, plural, prefs } from '../util.js';
@@ -47,6 +47,7 @@ import { popover, menu, modal } from '../widgets.js';
 import { saveRef } from '../state.js';
 import { refTable } from '../refedit.js';
 import { hierarchyView } from '../library/hierarchy.js';
+import { listCategoryName } from '../listcats.js';
 
 const name = (extra = {}) => ({ key: 'name', label: 'Name', kind: 'text', required: true, maxLength: 127, primary: true, sortBy: (r) => r.name, ...extra });
 const count = (key, label, title, one, many) => ({
@@ -56,8 +57,8 @@ const count = (key, label, title, one, many) => ({
 });
 
 // On lists: how many lists an item is on, as a button that opens the lists
-// themselves: each a link to the list, the ordinary ones first, then the
-// templates. (Asked of the server when it is opened: the count in the row is
+// themselves: each a link to the list, with its category beside it. (Asked of
+// the server when it is opened: the count in the row is
 // as old as the page.)
 let listsSeq = 0;
 function listsButton(r) {
@@ -74,14 +75,10 @@ function listsButton(r) {
         return;
       }
       if (seq !== listsSeq || !btn.isConnected) return; // another one was asked for meanwhile, or the row is gone
-      const link = (l) => ({ label: l.name, href: `#/list?id=${l.id}`, title: `Open ${l.name}`, hint: l.entries > 1 ? `${l.entries} entries` : '' });
-      const plain = lists.filter((l) => !l.is_template), templates = lists.filter((l) => l.is_template);
+      const link = (l) => ({ label: l.name, href: `#/list?id=${l.id}`, title: `Open ${l.name}`, hint: [listCategoryName(l.list_category_id), l.entries > 1 ? `${l.entries} entries` : ''].filter(Boolean).join(' · ') });
       const close = popover(btn, el('div', { class: 'item-lists', dataset: { item: r.id } }, menu([
         { note: lists.length ? `${r.name} is on ${plural(lists.length, 'list')}` : `${r.name} is on no list any more` },
-        ...plain.map(link),
-        templates.length ? { separator: true } : null,
-        templates.length ? { note: templates.length === 1 ? 'Template' : 'Templates' } : null,
-        ...templates.map(link),
+        ...lists.map(link),
       ], () => close())));
       close.element?.querySelector('a')?.focus();
     },
@@ -161,22 +158,7 @@ function paintIcons(root) {
 }
 
 // A category's icon: chosen from the set built in, drawn in the category's colour.
-const catIcon = {
-  key: 'icon', label: 'Icon', width: 'minmax(150px, 0.8fr)', title: 'Shown before the names of the category’s items (Material Design Icons)',
-  searchText: (r) => r.icon || '',
-  sortBy: (r) => r.icon || null,
-  editor: (col, ctx) => {
-    const p = iconPicker({ label: ctx.label, color: () => ctx.row()?.color || null, onPick: () => { if (!ctx.draft) ctx.commit(); } });
-    return {
-      nodes: [p.el], control: p.el,
-      show: (v, row) => p.set(v, row?.icon_path),
-      read: () => ({ value: p.value }),
-      mark: () => {},
-      focus: () => p.focus(),
-      relabel: (label) => p.el.setAttribute('aria-label', label),
-    };
-  },
-};
+const catIcon = iconColumn('Shown before the names of the category’s items (Material Design Icons)');
 
 // A container's compartments. In a saved row: their names, as the button that
 // opens the editor (../compartments.js), or "—" for an item that is not a

@@ -111,12 +111,12 @@ func TestListsAPIShapes(t *testing.T) {
 	}
 
 	status, _, raw := a.call("POST", "/api/lists", jmap{"name": "  Trip "})
-	if status != http.StatusCreated || raw != `{"id":1,"name":"Trip","is_template":false,"list_category_id":null,"comments":null,"rows":0,"status_counts":{},"contents":[]}` {
+	if status != http.StatusCreated || raw != `{"id":1,"name":"Trip","list_category_id":null,"list_status_id":null,"comments":null,"rows":0,"status_counts":{},"links":[],"linked_by":0,"contents":[],"linked":[]}` {
 		t.Fatalf("POST /api/lists: %d %s", status, raw)
 	}
-	tpl := a.obj(http.StatusCreated, "POST", "/api/lists", jmap{"name": "Basics", "is_template": true, "sources": []int{}})
-	if tpl["id"] != 2.0 || tpl["is_template"] != true {
-		t.Fatalf("POST a template: %v", tpl)
+	basics := a.obj(http.StatusCreated, "POST", "/api/lists", jmap{"name": "Basics", "sources": []int{}})
+	if basics["id"] != 2.0 || basics["rows"] != 0.0 {
+		t.Fatalf("POST with no sources: %v", basics)
 	}
 
 	// A row with nothing optional, and one with everything.
@@ -133,15 +133,15 @@ func TestListsAPIShapes(t *testing.T) {
 	}
 
 	// The list with its contents; status counts are keyed by status id.
-	wantList := jmap{"id": 1.0, "name": "Trip", "is_template": false, "list_category_id": nil, "comments": nil, "rows": 2.0,
-		"status_counts": jmap{"1": 1.0, "2": 1.0}, "contents": []any{wantBare, wantFull}}
+	wantList := jmap{"id": 1.0, "name": "Trip", "list_category_id": nil, "list_status_id": nil, "comments": nil, "rows": 2.0,
+		"status_counts": jmap{"1": 1.0, "2": 1.0}, "links": []any{}, "linked_by": 0.0, "contents": []any{wantBare, wantFull}, "linked": []any{}}
 	if got := a.obj(http.StatusOK, "GET", "/api/lists/1", nil); !reflect.DeepEqual(got, wantList) {
 		t.Fatalf("GET /api/lists/1:\n got  %v\n want %v", got, wantList)
 	}
 	// The listing has the summaries, by name, without the contents.
 	wantAll := []any{
-		jmap{"id": 2.0, "name": "Basics", "is_template": true, "list_category_id": nil, "comments": nil, "rows": 0.0, "status_counts": jmap{}},
-		jmap{"id": 1.0, "name": "Trip", "is_template": false, "list_category_id": nil, "comments": nil, "rows": 2.0, "status_counts": jmap{"1": 1.0, "2": 1.0}},
+		jmap{"id": 2.0, "name": "Basics", "list_category_id": nil, "list_status_id": nil, "comments": nil, "rows": 0.0, "status_counts": jmap{}, "links": []any{}, "linked_by": 0.0},
+		jmap{"id": 1.0, "name": "Trip", "list_category_id": nil, "list_status_id": nil, "comments": nil, "rows": 2.0, "status_counts": jmap{"1": 1.0, "2": 1.0}, "links": []any{}, "linked_by": 0.0},
 	}
 	if got := a.arr(http.StatusOK, "GET", "/api/lists", nil); !reflect.DeepEqual(got, wantAll) {
 		t.Fatalf("GET /api/lists:\n got  %v\n want %v", got, wantAll)
@@ -162,7 +162,7 @@ func TestListsAPIShapes(t *testing.T) {
 		t.Fatalf("PATCH /api/contents/2:\n got  %v\n want %v", got, wantFull)
 	}
 	// The preview is one count.
-	if status, _, raw := a.call("POST", "/api/lists/preview", jmap{"sources": []int{1, 2}}); status != http.StatusOK || raw != `{"rows":2}` {
+	if status, _, raw := a.call("POST", "/api/lists/preview", jmap{"sources": []int{1, 2}}); status != http.StatusOK || raw != `{"rows":2,"linked":0}` {
 		t.Fatalf("POST /api/lists/preview: %d %s", status, raw)
 	}
 	// Deletes answer 204 with no body.
@@ -176,7 +176,7 @@ func TestListsAPIShapes(t *testing.T) {
 
 func TestListsAPICreateFromSources(t *testing.T) {
 	a := newListAPI(t)
-	camp := a.obj(http.StatusCreated, "POST", "/api/lists", jmap{"name": "Camping", "is_template": true})["id"].(float64)
+	camp := a.list("Camping")
 	a.add(camp, a.car, 0, jmap{"status_id": packed})
 	a.add(camp, a.bag, a.car, nil)
 	a.add(camp, a.socks, a.bag, jmap{"quantity": 2, "status_id": missing})
@@ -190,7 +190,7 @@ func TestListsAPICreateFromSources(t *testing.T) {
 	preview := func(sources ...float64) float64 {
 		t.Helper()
 		p := a.obj(http.StatusOK, "POST", "/api/lists/preview", jmap{"sources": sources})
-		if !reflect.DeepEqual(jsonKeys(p), []string{"rows"}) {
+		if !reflect.DeepEqual(jsonKeys(p), []string{"linked", "rows"}) || p["linked"] != 0.0 {
 			t.Fatalf("preview %v: %v", sources, p)
 		}
 		return p["rows"].(float64)
@@ -203,7 +203,7 @@ func TestListsAPICreateFromSources(t *testing.T) {
 			t.Fatalf("preview of %v: %v rows, want %v", c.sources, got, c.rows)
 		}
 	}
-	if got := a.obj(http.StatusOK, "POST", "/api/lists/preview", jmap{}); !reflect.DeepEqual(got, jmap{"rows": 0.0}) {
+	if got := a.obj(http.StatusOK, "POST", "/api/lists/preview", jmap{}); !reflect.DeepEqual(got, jmap{"rows": 0.0, "linked": 0.0}) {
 		t.Fatalf("preview without sources: %v", got)
 	}
 
@@ -211,22 +211,22 @@ func TestListsAPICreateFromSources(t *testing.T) {
 	both := a.obj(http.StatusCreated, "POST", "/api/lists", jmap{"name": "Both", "sources": []float64{camp, city}})
 	id := both["id"].(float64)
 	a.wantPlaces(id, "car", "bag in car", "socks in bag", "towel in car", "comb in bag")
-	if both["rows"] != 5.0 || both["is_template"] != false || len(both["contents"].([]any)) != 5 ||
-		!reflect.DeepEqual(both["status_counts"], jmap{"1": 3.0, "2": 1.0, "3": 1.0}) {
+	if both["rows"] != 5.0 || len(both["contents"].([]any)) != 5 ||
+		!reflect.DeepEqual(both["status_counts"], jmap{"1": 5.0}) {
 		t.Fatalf("both: %v", both)
 	}
-	// The template's statuses are kept, the larger quantity wins, and the
-	// ordinary list's comb starts at the first status.
+	// Every row starts at the first status, whatever status it has on its
+	// list, and the larger quantity wins.
 	rows := both["contents"].([]any)
-	if car, socks, comb := rows[0].(jmap), rows[2].(jmap), rows[4].(jmap); car["status_id"] != packed ||
-		socks["status_id"] != missing || socks["quantity"] != 5.0 || comb["status_id"] != stored || car["list_id"] != id {
+	if car, socks, comb := rows[0].(jmap), rows[2].(jmap), rows[4].(jmap); car["status_id"] != stored ||
+		socks["status_id"] != stored || socks["quantity"] != 5.0 || comb["status_id"] != stored || car["list_id"] != id {
 		t.Fatalf("rows of both: %v", rows)
 	}
 	// The sources count in the order given: the other way round the bag
 	// stays at the top level, where the first list has it.
-	reversed := a.obj(http.StatusCreated, "POST", "/api/lists", jmap{"name": "Reversed", "is_template": true, "sources": []float64{city, camp}})
+	reversed := a.obj(http.StatusCreated, "POST", "/api/lists", jmap{"name": "Reversed", "sources": []float64{city, camp}})
 	a.wantPlaces(reversed["id"].(float64), "bag", "socks in bag", "comb in bag", "car", "towel in car")
-	if reversed["rows"] != 5.0 || reversed["is_template"] != true {
+	if reversed["rows"] != 5.0 || !reflect.DeepEqual(reversed["status_counts"], jmap{"1": 5.0}) {
 		t.Fatalf("reversed: %v", reversed)
 	}
 
@@ -247,7 +247,7 @@ func TestListsAPICreateFromSources(t *testing.T) {
 
 func TestListsAPIImport(t *testing.T) {
 	a := newListAPI(t)
-	camp := a.obj(http.StatusCreated, "POST", "/api/lists", jmap{"name": "Camping", "is_template": true})["id"].(float64)
+	camp := a.list("Camping")
 	a.add(camp, a.car, 0, jmap{"status_id": packed})
 	a.add(camp, a.bag, a.car, nil)
 	a.add(camp, a.socks, a.bag, jmap{"quantity": 5, "status_id": missing})
@@ -263,14 +263,14 @@ func TestListsAPIImport(t *testing.T) {
 
 	// The preview counts, and changes nothing.
 	p := a.obj(http.StatusOK, "POST", url+"/preview", jmap{"sources": []float64{camp, city}})
-	if !reflect.DeepEqual(p, jmap{"added": 3.0, "raised": 1.0}) {
+	if !reflect.DeepEqual(p, jmap{"added": 3.0, "raised": 1.0, "linked": 0.0}) {
 		t.Fatalf("preview: %v", p)
 	}
 	a.wantPlaces(trip, "bag", "socks in bag/pocket")
 
 	// The import does what the preview said and returns the list.
 	got := a.obj(http.StatusOK, "POST", url, jmap{"sources": []float64{camp, city}})
-	if !reflect.DeepEqual(jsonKeys(got), []string{"added", "list", "raised"}) || got["added"] != 3.0 || got["raised"] != 1.0 {
+	if !reflect.DeepEqual(jsonKeys(got), []string{"added", "linked", "list", "raised"}) || got["added"] != 3.0 || got["raised"] != 1.0 || got["linked"] != 0.0 {
 		t.Fatalf("import: %v", got)
 	}
 	list := got["list"].(jmap)
@@ -278,11 +278,12 @@ func TestListsAPIImport(t *testing.T) {
 		t.Fatalf("the list returned is not the list: %v", list)
 	}
 	// The bag stays at the top level and the socks in its pocket, as the
-	// list has them; the socks are as many as the template's.
+	// list has them, packed as they were; the socks are as many as the
+	// camping list's. What is new starts at the first status.
 	a.wantPlaces(trip, "bag", "socks in bag/pocket", "car", "towel in car", "comb in bag/lid")
 	rows := list["contents"].([]any)
 	if s, car, towel, comb := rows[1].(jmap), rows[2].(jmap), rows[3].(jmap), rows[4].(jmap); s["id"] != socks || s["quantity"] != 5.0 || s["status_id"] != packed ||
-		car["status_id"] != packed || towel["status_id"] != packed || comb["status_id"] != stored || comb["list_id"] != trip {
+		car["status_id"] != stored || towel["status_id"] != stored || comb["status_id"] != stored || comb["list_id"] != trip {
 		t.Fatalf("rows after the import: %v", rows)
 	}
 	if list["rows"] != 5.0 || list["name"] != "Trip" {
@@ -317,30 +318,34 @@ func TestListsAPIPatchAndDelete(t *testing.T) {
 	path := fmt.Sprintf("/api/lists/%v", trip)
 
 	// Partial: a key that is absent is left alone.
-	d := a.obj(http.StatusOK, "PATCH", path, jmap{"is_template": true})
-	if d["name"] != "Trip" || d["is_template"] != true || d["rows"] != 2.0 {
-		t.Fatalf("PATCH the flag: %v", d)
+	d := a.obj(http.StatusOK, "PATCH", path, jmap{"comments": "Leave by 8."})
+	if d["name"] != "Trip" || d["comments"] != "Leave by 8." || d["rows"] != 2.0 {
+		t.Fatalf("PATCH the comments: %v", d)
 	}
 	d = a.obj(http.StatusOK, "PATCH", path, jmap{"name": " Road Trip "})
-	if d["name"] != "Road Trip" || d["is_template"] != true {
+	if d["name"] != "Road Trip" || d["comments"] != "Leave by 8." {
 		t.Fatalf("PATCH the name: %v", d)
 	}
 	d = a.obj(http.StatusOK, "PATCH", path, jmap{})
-	if d["name"] != "Road Trip" || d["is_template"] != true || len(d["contents"].([]any)) != 2 {
+	if d["name"] != "Road Trip" || d["comments"] != "Leave by 8." || len(d["contents"].([]any)) != 2 {
 		t.Fatalf("PATCH nothing: %v", d)
 	}
-	d = a.obj(http.StatusOK, "PATCH", path, jmap{"name": "Trip", "is_template": false})
-	if d["name"] != "Trip" || d["is_template"] != false {
+	d = a.obj(http.StatusOK, "PATCH", path, jmap{"name": "Trip", "comments": nil})
+	if d["name"] != "Trip" || d["comments"] != nil {
 		t.Fatalf("PATCH both: %v", d)
 	}
 
 	a.fails(http.StatusBadRequest, "PATCH", path, jmap{"name": ""}, "name is required")
 	a.fails(http.StatusBadRequest, "PATCH", path, jmap{"name": nil}, "name is required")
-	a.fails(http.StatusBadRequest, "PATCH", path, jmap{"is_template": nil}, "is_template must be true or false")
+	// There is no template flag (a list is a template by its category):
+	// sending one is refused, on its own or with other fields.
+	a.fails(http.StatusBadRequest, "PATCH", path, jmap{"is_template": true}, `unknown field "is_template" for a list`)
+	a.fails(http.StatusBadRequest, "PATCH", path, jmap{"name": "Renamed", "is_template": false}, `unknown field "is_template" for a list`)
+	a.fails(http.StatusBadRequest, "POST", "/api/lists", jmap{"name": "Template", "is_template": true}, `unknown field "is_template"`)
 	a.fails(http.StatusBadRequest, "PATCH", path, jmap{"name": strings.Repeat("n", 128)}, "name is too long")
 	a.fails(http.StatusBadRequest, "PATCH", path, jmap{"sources": []int{1}}, `unknown field "sources" for a list`)
 	a.fails(http.StatusConflict, "PATCH", path, jmap{"name": "Other"}, "there is already a list with that name")
-	if d = a.obj(http.StatusOK, "GET", path, nil); d["name"] != "Trip" || d["is_template"] != false {
+	if d = a.obj(http.StatusOK, "GET", path, nil); d["name"] != "Trip" || d["comments"] != nil {
 		t.Fatalf("after the refused PATCHes: %v", d)
 	}
 
@@ -425,13 +430,15 @@ func TestItemListsAPI(t *testing.T) {
 	a.add(trip, a.bag, 0, nil)
 	a.add(trip, a.socks, a.bag, nil)
 	a.add(trip, a.socks, 0, jmap{"notes": "spare"})
-	camp := a.obj(http.StatusCreated, "POST", "/api/lists", jmap{"name": "Camping", "is_template": true})["id"].(float64)
+	tpl := a.obj(http.StatusCreated, "POST", "/api/ref/list_categories", jmap{"name": "Template"})["id"]
+	camp := a.obj(http.StatusCreated, "POST", "/api/lists", jmap{"name": "Camping", "list_category_id": tpl})["id"].(float64)
 	a.add(camp, a.socks, 0, nil)
 
+	// By name, each with its category (null for none).
 	got := a.arr(http.StatusOK, "GET", fmt.Sprintf("/api/items/%v/lists", a.socks), nil)
 	want := []any{
-		jmap{"id": trip, "name": "Trip", "is_template": false, "entries": 2.0},
-		jmap{"id": camp, "name": "Camping", "is_template": true, "entries": 1.0},
+		jmap{"id": camp, "name": "Camping", "list_category_id": tpl, "entries": 1.0},
+		jmap{"id": trip, "name": "Trip", "list_category_id": nil, "entries": 2.0},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("lists of the socks:\n got  %v\n want %v", got, want)
@@ -481,8 +488,8 @@ func TestListsAPICategories(t *testing.T) {
 	if d := a.obj(http.StatusOK, "PATCH", path, jmap{"name": "Loose Ends"}); d["list_category_id"] != work {
 		t.Fatalf("PATCH of the name moved the list: %v", d)
 	}
-	if d := a.obj(http.StatusOK, "PATCH", path, jmap{"list_category_id": 1, "is_template": true}); d["list_category_id"] != 1.0 || d["is_template"] != true {
-		t.Fatalf("PATCH the category and the flag: %v", d)
+	if d := a.obj(http.StatusOK, "PATCH", path, jmap{"list_category_id": 1, "comments": "Odds and ends"}); d["list_category_id"] != 1.0 || d["comments"] != "Odds and ends" {
+		t.Fatalf("PATCH the category and the comments: %v", d)
 	}
 	a.fails(http.StatusBadRequest, "PATCH", path, jmap{"list_category_id": 99}, "list_category_id: there is no list category 99")
 	a.fails(http.StatusBadRequest, "PATCH", path, jmap{"list_category_id": "Trips"}, "list_category_id")
@@ -511,6 +518,100 @@ func TestListsAPICategories(t *testing.T) {
 		t.Fatalf("the list after its category was deleted: %v", d)
 	}
 	a.fails(http.StatusNotFound, "DELETE", "/api/ref/list_categories/1", nil, "")
+}
+
+// A list is given a status (its own, not its entries') when it is made or
+// with PATCH; the list statuses themselves are a reference table, each with
+// an optional icon and colour.
+func TestListsAPIListStatuses(t *testing.T) {
+	a := newListAPI(t)
+	wip := a.obj(http.StatusCreated, "POST", "/api/ref/list_statuses", jmap{"name": " In-Progress ", "icon": "progress-pencil", "color": "#F57C00"})
+	path, _ := wip["icon_path"].(string)
+	if !strings.HasPrefix(path, "M") || !reflect.DeepEqual(wip, jmap{"id": 1.0, "name": "In-Progress", "icon": "progress-pencil", "color": "#f57c00", "list_count": 0.0, "icon_path": path}) {
+		t.Fatalf("POST a list status: %v", wip)
+	}
+	final := a.obj(http.StatusCreated, "POST", "/api/ref/list_statuses", jmap{"name": "Final"})
+	if !reflect.DeepEqual(final, jmap{"id": 2.0, "name": "Final", "icon": nil, "color": nil, "list_count": 0.0, "icon_path": nil}) {
+		t.Fatalf("POST a plain list status: %v", final)
+	}
+	a.obj(http.StatusCreated, "POST", "/api/ref/list_statuses", jmap{"name": "Abandoned"})
+	a.fails(http.StatusConflict, "POST", "/api/ref/list_statuses", jmap{"name": "Final"}, "there is already a list status with that name")
+	a.fails(http.StatusBadRequest, "POST", "/api/ref/list_statuses", jmap{"name": ""}, "name")
+	a.fails(http.StatusBadRequest, "POST", "/api/ref/list_statuses", jmap{"name": "Other", "icon": "not-an-icon-name"}, "there is no icon")
+	a.fails(http.StatusBadRequest, "POST", "/api/ref/list_statuses", jmap{"name": "Other", "color": "green"}, "must be a hex colour")
+	// In the order they were made, not by name.
+	if got := names(a.arr(http.StatusOK, "GET", "/api/ref/list_statuses", nil)); !reflect.DeepEqual(got, []string{"In-Progress", "Final", "Abandoned"}) {
+		t.Fatalf("GET the list statuses: %v", got)
+	}
+	if got := names(a.obj(http.StatusOK, "GET", "/api/ref", nil)["list_statuses"].([]any)); !reflect.DeepEqual(got, []string{"In-Progress", "Final", "Abandoned"}) {
+		t.Fatalf("GET /api/ref list_statuses: %v", got)
+	}
+	if r := a.obj(http.StatusOK, "PATCH", "/api/ref/list_statuses/2", jmap{"icon": "check-decagram", "color": "2E7D32"}); r["icon"] != "check-decagram" || r["color"] != "#2e7d32" || r["icon_path"] == nil {
+		t.Fatalf("PATCH a list status's icon and colour: %v", r)
+	}
+	a.gone("DELETE", "/api/ref/list_statuses/3")
+
+	// A new list has the status named, or none.
+	paris := a.obj(http.StatusCreated, "POST", "/api/lists", jmap{"name": "Paris", "list_status_id": 1})
+	if paris["list_status_id"] != 1.0 || paris["list_category_id"] != nil {
+		t.Fatalf("POST a list with a status: %v", paris)
+	}
+	loose := a.obj(http.StatusCreated, "POST", "/api/lists", jmap{"name": "Loose", "list_status_id": nil})
+	if v, ok := loose["list_status_id"]; !ok || v != nil {
+		t.Fatalf("POST a list with no status: %v", loose)
+	}
+	if v, ok := a.obj(http.StatusCreated, "POST", "/api/lists", jmap{"name": "Bare"})["list_status_id"]; !ok || v != nil {
+		t.Fatalf("POST a list without list_status_id: %v", v)
+	}
+	a.fails(http.StatusBadRequest, "POST", "/api/lists", jmap{"name": "Nowhere", "list_status_id": 3}, "list_status_id: there is no list status 3")
+	a.fails(http.StatusBadRequest, "POST", "/api/lists", jmap{"name": "Nowhere", "list_status_id": 40000}, "list_status_id: there is no list status 40000")
+	// A list made from another, or another imported into it, does not take its status along.
+	copied := a.obj(http.StatusCreated, "POST", "/api/lists", jmap{"name": "Copy", "sources": []any{paris["id"]}})
+	if copied["list_status_id"] != nil {
+		t.Fatalf("a copy took its source's status: %v", copied)
+	}
+	if got := a.obj(http.StatusOK, "POST", fmt.Sprintf("/api/lists/%v/import", copied["id"]), jmap{"sources": []any{paris["id"]}}); got["list"].(jmap)["list_status_id"] != nil {
+		t.Fatalf("an import took its source's status: %v", got)
+	}
+
+	// PATCH sets it, alone or with the other fields; null clears it.
+	path = fmt.Sprintf("/api/lists/%v", loose["id"])
+	if d := a.obj(http.StatusOK, "PATCH", path, jmap{"list_status_id": 2}); d["list_status_id"] != 2.0 || d["name"] != "Loose" {
+		t.Fatalf("PATCH the status: %v", d)
+	}
+	if d := a.obj(http.StatusOK, "PATCH", path, jmap{"name": "Loose Ends"}); d["list_status_id"] != 2.0 {
+		t.Fatalf("PATCH of the name changed the status: %v", d)
+	}
+	if d := a.obj(http.StatusOK, "PATCH", path, jmap{"list_status_id": 1, "comments": "Odds and ends"}); d["list_status_id"] != 1.0 || d["comments"] != "Odds and ends" {
+		t.Fatalf("PATCH the status and the comments: %v", d)
+	}
+	a.fails(http.StatusBadRequest, "PATCH", path, jmap{"list_status_id": 3}, "list_status_id: there is no list status 3")
+	a.fails(http.StatusBadRequest, "PATCH", path, jmap{"list_status_id": "Final"}, "list_status_id")
+	// The listing has each list's status, and each status its count.
+	got := map[string]any{}
+	for _, l := range a.arr(http.StatusOK, "GET", "/api/lists", nil) {
+		got[l.(jmap)["name"].(string)] = l.(jmap)["list_status_id"]
+	}
+	if !reflect.DeepEqual(got, map[string]any{"Paris": 1.0, "Loose Ends": 1.0, "Bare": nil, "Copy": nil}) {
+		t.Fatalf("statuses in the listing: %v", got)
+	}
+	counts := map[string]any{}
+	for _, r := range a.arr(http.StatusOK, "GET", "/api/ref/list_statuses", nil) {
+		counts[r.(jmap)["name"].(string)] = r.(jmap)["list_count"]
+	}
+	if !reflect.DeepEqual(counts, map[string]any{"In-Progress": 2.0, "Final": 0.0}) {
+		t.Fatalf("list counts: %v", counts)
+	}
+	if d := a.obj(http.StatusOK, "PATCH", path, jmap{"list_status_id": nil}); d["list_status_id"] != nil || d["comments"] != "Odds and ends" {
+		t.Fatalf("PATCH the status away: %v", d)
+	}
+
+	// Deleting a status a list has is not refused: the list has none.
+	a.gone("DELETE", "/api/ref/list_statuses/1")
+	if d := a.obj(http.StatusOK, "GET", fmt.Sprintf("/api/lists/%v", paris["id"]), nil); d["list_status_id"] != nil || d["name"] != "Paris" {
+		t.Fatalf("the list after its status was deleted: %v", d)
+	}
+	a.fails(http.StatusNotFound, "DELETE", "/api/ref/list_statuses/1", nil, "")
 }
 
 func TestListsAPISetAllStatuses(t *testing.T) {

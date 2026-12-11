@@ -155,15 +155,19 @@ on_launcher() {
     for _ in $(seq 40); do up=$(api GET /api/session | J "[a['up'] for a in d['apps'] if a['name'] == 'packrat']"); [[ $up == "[True]" ]] && break; sleep 0.3; done
     echo "$up"
 }
-# What both releases say about the same data, for comparing the two. The
-# lists read alike, word for word, from 0.2; 0.1 knew no compartments and no
-# ranks, so from it only what it had is compared. The library changed in 0.4
-# (the storage locations became items: migration 0005), so n_ref compares the
+# What both releases say about the same data, for comparing the two: the
+# fields the old release has that this one still has, one by one (later
+# releases added fields, and took is_template away: since migration 0011 a
+# template is a list in the category "Template"). From 0.2 that includes the
+# compartments and the status counts; 0.1 knew no compartments and no ranks,
+# so from it only what it had is compared. The library changed in 0.4 (the
+# storage locations became items: migration 0005), so n_ref compares the
 # statuses, and storage_check the rest.
 if [[ $OV == 0.2.0 ]]; then
-    n_lists() { cat; }; n_list() { cat; }
+    n_lists() { J "[(l['id'], l['name'], l['rows'], l['status_counts']) for l in d]"; }
+    n_list() { J "(d['name'], d['status_counts'], sorted((c['id'], c['list_id'], c['item_id'], c['container_id'], c['compartment_id'], c['quantity'], c['unit'], c['notes'], c['status_id']) for c in d['contents']))"; }
 else
-    n_lists() { J "[(l['id'], l['name'], l['is_template'], l['rows']) for l in d]"; }
+    n_lists() { J "[(l['id'], l['name'], l['rows']) for l in d]"; }
     n_list() { J "(d['name'], sorted((c['id'], c['item_id'], c['container_id'], c['quantity'], c['notes'], c['status_id']) for c in d['contents']))"; }
 fi
 n_ref() { J "sorted((r['id'], r['name'], r['color'], r['shortcut']) for r in d['statuses'])"; }
@@ -369,7 +373,7 @@ is "and what was kept in the hall closet is stored in it" \
     "['Blue Backpack', 'Daypack']"
 is "and the list made through $OV, entry and all" "$(api GET "/packrat/api/lists/$old_list_id" | n_list)" "$(n_list <<<"$old_list")"
 has "(something was compared)" "$(n_lists <<<"$old_lists")$(n_list <<<"$old_list")" 'rehearsal.*forget'
-new_id=$(api POST /packrat/api/lists '{"name":"Made behind Burrow","is_template":false,"sources":[]}' | J "d['id']")
+new_id=$(api POST /packrat/api/lists '{"name":"Made behind Burrow","sources":[]}' | J "d['id']")
 ck "a list is made through the portal, numbered after the old ones (the sequences came along)" test "${new_id:-0}" -gt "$old_list_id"
 is "a write from another site is refused" "$(code -b "$JAR" -X POST "$P/packrat/api/lists" -H 'Origin: https://elsewhere.example' -H 'Content-Type: application/json' -d '{"name":"x"}')" 403
 

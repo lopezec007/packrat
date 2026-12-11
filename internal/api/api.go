@@ -116,8 +116,12 @@ func writeErr(w http.ResponseWriter, err error) {
 }
 
 // pathID reads the {id} path value as a positive integer.
-func pathID(r *http.Request) (int64, error) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+func pathID(r *http.Request) (int64, error) { return pathValueID(r, "id") }
+
+// pathValueID reads a path value as a positive integer: anything else names
+// no row.
+func pathValueID(r *http.Request, name string) (int64, error) {
+	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)
 	if err != nil || id <= 0 {
 		return 0, store.ErrNotFound
 	}

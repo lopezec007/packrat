@@ -223,7 +223,7 @@ test('removing an entry can be undone; removing a container asks about its conte
   expect(await rowNames(page)).toEqual(['Sun Hat']);
 });
 
-test('the list menu renames the list, flags it as a template and gives every entry a status', async ({ page, pack }) => {
+test('the list menu renames the list and gives every entry a status', async ({ page, pack }) => {
   const list = await pack.list('Menu', [['Car', null, { status: 'Packed' }], ['Sun Hat', 'Car', { status: 'Missing' }]]);
   await openList(page, list);
   const menu = (label) => listMenu(page, label);
@@ -238,16 +238,11 @@ test('the list menu renames the list, flags it as a template and gives every ent
   await expect(page).toHaveTitle(new RegExp(renamed));
   expect((await pack.fetch(list.id)).name).toBe(renamed);
 
-  await expect(page.locator('.template-chip')).toBeHidden();
-  done = saved(page);
-  await menu('Make it a template');
-  await done;
-  await expect(page.locator('.template-chip')).toBeVisible();
-  expect((await pack.fetch(list.id)).is_template).toBe(true);
-  done = saved(page);
-  await menu('Stop being a template');
-  await done;
-  await expect(page.locator('.template-chip')).toBeHidden();
+  // (The menu has nothing about templates: a list is put in a category from it, list-categories.spec.js.)
+  await page.locator('#btn-list-menu').click();
+  await expect(page.locator('.menu')).toContainText('Category…');
+  await expect(page.locator('.menu')).not.toContainText(/template/i);
+  await page.keyboard.press('Escape');
 
   await menu('Give every entry a status');
   done = saved(page, 'POST');

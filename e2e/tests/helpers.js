@@ -43,9 +43,9 @@ export const test = base.extend({
        * Make a list. entries: [[item, container | null, {quantity, unit, status, notes, compartment}], ...],
        * containers before what goes inside them. Returns {id, name, row(item, container)}.
        */
-      async list(prefix, entries = [], { template = false } = {}) {
+      async list(prefix, entries = []) {
         const name = `${prefix} ${uid()}`;
-        const res = await request.post('/api/lists', { data: { name, is_template: template } });
+        const res = await request.post('/api/lists', { data: { name } });
         expect(res.status(), await res.text()).toBe(201);
         const list = await res.json();
         made.lists.push(list.id);
@@ -100,7 +100,7 @@ export const test = base.extend({
     for (const id of made.lists) await request.delete(`/api/lists/${id}`);
     // Items before the categories they use; the items made last first (a place
     // cannot go while something made after it is still stored in it).
-    const order = { compartments: 0, items: 1, statuses: 2, item_categories: 3, list_categories: 4 };
+    const order = { compartments: 0, items: 1, statuses: 2, item_categories: 3, list_categories: 4, list_statuses: 4 };
     const rows = made.rows.map((r, i) => [...r, i]).sort((a, b) => order[a[0]] - order[b[0]] || b[2] - a[2]);
     for (const [table, id] of rows) await request.delete(`/api/ref/${table}/${id}`);
   },

@@ -27,7 +27,7 @@ async function fiveCompartments(request, pack) {
   for (const name of ['Shoe Pocket', 'Toiletries Pocket', 'Main Compartment', 'Charger Pocket', 'Document Sleeve']) {
     comps[name] = (await pack.createRef('compartments', { item_id: duffel.id, name })).id;
   }
-  const res = await request.post('/api/lists', { data: { name: `Five ${uid()}`, is_template: false } });
+  const res = await request.post('/api/lists', { data: { name: `Five ${uid()}` } });
   const list = await res.json();
   const made = [];
   for (let i = 1; i <= 21; i++) made.push((await pack.createRef('items', { name: `Piece ${String(i).padStart(2, '0')} ${uid()}`, item_category_id: clothing })).id);

@@ -8,10 +8,9 @@ package store
 // The new list is the union of its sources: everything that is on any of
 // them. With a single source that is a copy of it.
 //
-// A source's rows keep their status when the source is a template (spec.md:
-// on a template, Status_ID "serves as the default status"); rows taken from
-// an ordinary list start at the default status instead, since "Packed" on
-// last year's trip says nothing about this year's.
+// Rows taken from a source start at the default status, since "Packed" on
+// last year's trip says nothing about this year's. (Only on Import do the
+// list's own entries keep theirs.)
 
 // Entry is one List_Contents row as these functions see it.
 //
@@ -33,9 +32,11 @@ type Entry struct {
 	Notes         *string
 }
 
-// Source is one of the lists a new list is made from.
+// Source is one of the lists a new list is made from. KeepStatus keeps the
+// statuses of its rows instead of starting them at the default status: Import
+// sets it for the list being imported into, whose entries stay as they are.
 type Source struct {
-	IsTemplate bool
+	KeepStatus bool
 	Rows       []Entry
 }
 
@@ -86,7 +87,7 @@ type place struct {
 //     it.
 //
 // isContainer says which items are containers; defaultStatus is the status
-// given to rows that come from a list that is not a template.
+// given to the rows (except those of a source that keeps its statuses).
 func Merge(sources []Source, isContainer map[int64]bool, defaultStatus int64) []Entry {
 	var out []Entry
 	var in []copyKey            // the copy each row of out is inside, as its own list has it
@@ -151,7 +152,7 @@ func Merge(sources []Source, isContainer map[int64]bool, defaultStatus int64) []
 //
 //   - add is the new entries: every copy of a container and every placement
 //     on a source that the list does not have. They get their statuses as on
-//     a new list (a template's are kept, the others start at defaultStatus).
+//     a new list: they start at defaultStatus.
 //     One that goes inside a container the list already has names that row
 //     as its ParentID; one that goes inside another new entry names that.
 //   - raise gives, by index into have, the new quantity of each entry that a
@@ -160,10 +161,11 @@ func Merge(sources []Source, isContainer map[int64]bool, defaultStatus int64) []
 //     container already on the list stays where it is (what the sources pack
 //     into it follows it there).
 func Import(have []Entry, sources []Source, isContainer map[int64]bool, defaultStatus int64) (add []Entry, raise map[int]int64) {
-	// The list goes first, so it wins every disagreement; as a "template" so
-	// that Merge leaves its statuses alone (they are not written back anyway).
+	// The list goes first, so it wins every disagreement, keeping its
+	// statuses so that Merge leaves them alone (they are not written back
+	// anyway).
 	all := make([]Source, 0, len(sources)+1)
-	all = append(all, Source{IsTemplate: true, Rows: have})
+	all = append(all, Source{KeepStatus: true, Rows: have})
 	all = append(all, sources...)
 	merged := Merge(all, isContainer, defaultStatus)
 
@@ -185,7 +187,7 @@ func Import(have []Entry, sources []Source, isContainer map[int64]bool, defaultS
 }
 
 func statusFor(src Source, e Entry, defaultStatus int64) int64 {
-	if src.IsTemplate {
+	if src.KeepStatus {
 		return e.StatusID
 	}
 	return defaultStatus

@@ -28,7 +28,7 @@ export const api = {
   // Lists
   lists: () => req('GET', 'api/lists'),
   list: (id) => req('GET', `api/lists/${id}`),
-  /** {name, is_template, list_category_id, sources: [list ids to combine]} -> the new list with its contents. */
+  /** {name, list_category_id, sources: [list ids to combine]} -> the new list with its contents. */
   createList: (body) => req('POST', 'api/lists', body),
   /** How many entries a list made from these sources would have: {rows}. */
   previewList: (sources) => req('POST', 'api/lists/preview', { sources }),
@@ -36,12 +36,17 @@ export const api = {
   importLists: (id, sources) => req('POST', `api/lists/${id}/import`, { sources }),
   /** What importLists would do, without doing it: {added, raised}. */
   previewImport: (id, sources) => req('POST', `api/lists/${id}/import/preview`, { sources }),
+  /** Link other lists into a list (their entries show on it, and follow them): the list with its contents and what it links. */
+  linkLists: (id, sources) => req('POST', `api/lists/${id}/links`, { sources }),
+  unlinkList: (id, source) => req('DELETE', `api/lists/${id}/links/${source}`),
+  /** The status or notes an entry of a linked list has on the list that links it: {status_id, notes} -> the entry as it then shows. */
+  updateLinked: (id, contentId, body) => req('PATCH', `api/lists/${id}/linked/${contentId}`, body),
   updateList: (id, body) => req('PATCH', `api/lists/${id}`, body),
   deleteList: (id) => req('DELETE', `api/lists/${id}`),
   /** Give every entry of a list the same status; returns the list with its contents. */
   setAllStatuses: (id, statusId) => req('POST', `api/lists/${id}/statuses`, { status_id: statusId }),
 
-  /** The lists an item is on, ordinary ones first: [{id, name, is_template, entries}]. */
+  /** The lists an item is on, by name: [{id, name, list_category_id, entries}]. */
   itemLists: (itemId) => req('GET', `api/items/${itemId}/lists`),
 
   // What is on a list

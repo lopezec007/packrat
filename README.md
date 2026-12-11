@@ -13,7 +13,7 @@ portal's shared front end, the same as in the other apps.
 
 | Page | What it is |
 |---|---|
-| **Lists** | Every list, ordinary ones apart from the templates, with how its entries split between the statuses. Make a list from scratch or by combining other lists; rename, copy, delete. Put lists in categories of your own (Trips, Camping, Work), which the page groups them by. |
+| **Lists** | Every list, with how its entries split between the statuses. Make a list from scratch or by combining other lists; rename, copy, delete. Put lists in categories of your own (Trips, Camping, Template), which the page groups them by. |
 | **A list** | The list as boxes within boxes: every container is a box, the containers inside it sit in columns in it, and the items packed into it are listed inside with all their fields (quantity, unit, category, where it is stored, status, notes). Entries and boxes are tinted by status. Containers open and close, one at a time or all at once. The arrow keys move the selection and a status's key assigns it. Add items, set quantities and notes, move things between containers. Import other lists into it. |
 | **Library** | The master list of items, each with a category, the places it is stored in when not in use (other items: a closet, a shelf, a bin), whether it is a container, and a container's compartments; and the categories themselves. Sort either table by any of its columns. An item's “n lists” opens the lists it is on, each a link to the list. The items can also be seen as a hierarchy: where everything is kept, containers as boxes holding what is stored in them, as on a list. |
 | **Settings** (gear) | The statuses: name, colour and shortcut key, ranked from the worst to the best. A reference of the keys a list answers to. |
@@ -333,9 +333,11 @@ Location, Packed.
 **Categories for lists** are yours to make: "Trips", "Camping", "Work". A
 list is in one category or in none. On the Lists page each list has a
 Category picker (the last choice, *New category…*, makes one on the spot),
-and within the ordinary lists and within the templates the lists of a
-category are shown together under its name, those in no category last; the
-filter box finds a list by its category's name too. *New list* asks for the
+and the lists of a category are shown together under its name, set in one
+level from it, those in no category last; the
+filter box finds a list by its category's name too. The list switcher on a
+list's page and the lists to tick in *New list* and *Import* are grouped the
+same way. *New list* asks for the
 category along with the name (a list made from another starts in that one's),
 and a list's ⋯ menu has *Category…*, which is also how it is changed on a
 phone, where the page has no room for the picker. *Categories…* on the Lists
@@ -343,12 +345,29 @@ page adds, renames and deletes them. Deleting a category deletes no list: its
 lists go back to being in none. A category says nothing about what is on a
 list, and has nothing to do with the categories of the items in the Library.
 
-**Templates** are ordinary lists with a flag saying they are meant to be
-copied from. The flag changes two things: templates are kept apart on the
-Lists page and offered first in *New list*; and a list made from a template
-starts with the template's statuses (on a template, an entry's status is the
-default for lists made from it), whereas entries taken from an ordinary list
-start at the default status.
+**A list's status** says how far along the list as a whole is: "In-Progress",
+"Final", or whatever you make. It is not the status of an entry (Packed,
+Missing…), which says where one thing is; a list has one status or none, and
+it changes nothing about what can be done with the list. *Statuses…* on the
+Lists page adds, renames and deletes them, and gives each an icon (from the
+Material Design Icons built in, searched by name) and a colour; none are made
+for you. A list's status is shown in its row on the Lists page as a tag, the
+icon in its colour and the name, and the tag is the button that changes it
+(a dash while the list has none). On the list's own page the tag is beside
+the list's name in the title bar (its icon alone unless the window is wide;
+the name is in the tooltip), and the ⋯ menu has *Status…*. The filter box of
+the Lists page finds a list by its status's name too, and a printed list has
+it under the heading. They are listed in the order they were made in.
+Deleting a status deletes no list: its lists go back to having none. A new
+list starts with none, whatever it was made from.
+
+**Templates** are lists in a category that says so. A list meant to be
+copied from ("Camping Weekend") is a list like any other: put it in a
+category called "Template" (or whatever you like) and it is shown with the
+others of its kind. Up to 0.8 this was a flag on the list, with a group of
+its own on the Lists page; upgrading to 0.9.0 makes a "Template" category of
+the lists that were flagged. Every entry of a list made from other lists
+starts at the default status, whichever lists it came from.
 
 **New list** starts empty, or from any number of other lists. One list gives
 a copy of it; several are combined into everything that is on any of them
@@ -373,12 +392,42 @@ ticked ones, except that nothing already here is replaced:
   unit.
 - A container already here stays where it is, and what the other lists pack
   into it goes into it here.
-- New entries get their statuses as on a new list: a template's are kept,
-  the rest start at the default status.
+- New entries start at the default status, as on a new list.
 
 The dialog says how many entries would be added and how many quantities
 raised before anything changes. The lists imported from are not changed, and
 importing the same list twice adds nothing the second time.
+
+**Linking** is the dialog's other choice (*Copy* or *Link*): importing a
+list by reference. Nothing is copied. A linked list is shown on the list
+that links it in a box of its own, headed by its name, with its containers
+and items as they are on it: add something to the linked list, change a
+quantity there or take an entry off it, and every list that links it shows
+that the next time it is opened or come back to. So a "Toiletries" list can
+be kept in one place and linked into every trip.
+
+- On the linking list each linked entry has **a status and notes of its
+  own**. The status starts at the default status, whatever the entry has on
+  its own list, and is set like any other (the keys, the chip, *Give every
+  entry a status*). Notes typed there are that list's; cleared, the notes
+  the entry has on its own list show again.
+- Nothing else about a linked list is changed from the list that links it:
+  the quantity and unit are read-only, and there is nothing to remove, move,
+  drag in or out, or add. The name in the box's heading opens the linked
+  list, which is where that is done. (The pencil still opens the item
+  itself: that is the Library's, not the list's.)
+- The × in the heading unlinks the list: its entries no longer show, and
+  the statuses and notes they had on this list are forgotten. The linked
+  list is not changed.
+- Links are followed: if "Paris" links "Travel basics" and that links
+  "Toiletries", Paris shows both, the second marked *linked through another
+  list* and unlinked on "Travel basics", not on Paris. A list never shows
+  itself, however the links run.
+- A list made from other lists (*New list*, and *Copy* in this dialog)
+  links what they link, so a copy of a trip still shows its toiletries.
+- The entry counts and status bars of the Lists page count what a list
+  shows: its own entries and those of the lists it links. Deleting a list
+  that others link asks first, and takes its entries out of them.
 
 ### Keys on a list
 
@@ -463,6 +512,15 @@ out again when boxes come or go, the sort or filter changes, the window is
 resized, or every container is opened or closed. On a phone it is one
 column.
 
+**Notes** (since 0.9.0) are on an entry's second line, and only on an entry
+that has some: no row keeps a column for them, and the item's name has that
+room. Where a row is one line (a wide box), the notes are a line under it;
+where it is two (a narrower one), they follow the category and storage
+location, which have the line to themselves otherwise; on a phone they have
+a line of their own. To write notes on an entry without any, select it (a
+click, or the arrow keys): a box for them appears on the row, after the
+name, and what is typed there goes to its line when it is saved.
+
 **Showing less.** The ⋯ menu hides each entry's category and storage
 location, which makes an entry a single line (its notes take a second one
 only when there are some).
@@ -518,8 +576,12 @@ the place to change it is named.
 3. **Only items flagged `Is_Container` can hold things.** "Any item can be a
    container" is taken to mean any item can be flagged as one (in the
    Library), not that the flag is ignored.
-4. **Templates carry their statuses; ordinary lists do not** when a new list
-   is made from them (see Using it). (`statusFor` in `merge.go`.)
+4. **A list made from other lists starts at the default status**, every
+   entry of it. (Up to 0.8 the entries taken from a template kept the
+   statuses the template gave them, after the spec's "serves as the default
+   status if list is a template"; 0.9.0 has no templates to tell from other
+   lists, assumption 35. An import leaves the statuses of what the list
+   already has alone.) (`statusFor` in `merge.go`.)
 5. **The default status is the one that was made first** (lowest ID): on a
    fresh install, In Storage Location. The schema has no "default" column and
    none was added. Three statuses are seeded (the spec's examples) so a new
@@ -672,9 +734,9 @@ the place to change it is named.
 30. **A list is in one category or none** (0.7.0, `List_Categories`,
     `Lists.List_Category_ID`). The categories are flat (no category within
     a category), named uniquely, and shown by name; a list cannot be in two.
-    They group the Lists page inside its two existing groups (the ordinary
-    lists, the templates) rather than replacing them, and a group none of
-    whose lists is in a category looks as it did before. Deleting a category
+    They are the Lists page's only grouping (up to 0.8 they sat inside two
+    groups, the ordinary lists and the templates: assumption 35), and while
+    no list is in a category the page is one plain run of rows. Deleting a category
     leaves its lists in none (`ON DELETE SET NULL`) instead of being refused,
     since being in no category is an ordinary state for a list. A list made
     from other lists is in the category it is given, not its sources'; the
@@ -723,6 +785,92 @@ the place to change it is named.
     once; with several it asks for `parent_id` (the entry).
     (`static/js/list/model.js`, `static/js/list/boxes.js`.)
 
+34. **Notes are shown only where there are some** (0.9.0, at the owner's
+    request: "move the Notes field to a 2nd line and only display it if it's
+    populated", the room going to the item's name). An entry still needs a
+    way to be given notes on the list, so the selected entry (and the one
+    the cursor is in) has a box for them. That box takes its room from the
+    end of the name's, or from beside the category in a two-line row, and
+    never a line of its own (except on a phone, where a selected row grows
+    for its buttons anyway): selecting an entry must not move anything, or
+    a click on the next row's status would land somewhere else. For the
+    same reason a row whose notes were just written or cleared changes
+    height only after a click that is under way has ended. The add-entry
+    row keeps its notes on its first line in a wide box, after the status:
+    under the name they would be behind the list of items to pick from.
+    (`static/css/list.css`, "a row"; `static/js/list/boxes.js`, afterClick.)
+
+35. **A template is a list in a category** (0.9.0, at the owner's request:
+    "do away with the Template field entirely; we can just make a 'Template'
+    category that accomplishes the same thing"). `Lists.Is_Template` is
+    gone, and with it the Template column and tick box, the "Templates"
+    group of the Lists page, the chip on a template's page and the ⋯ menu's
+    "Make it a template". Three things were decided here and not asked:
+    - The upgrade puts every list that was flagged in a category named
+      "Template" (made if there is none; one of that name in any case is
+      used), **in place of the category it was in**: a list is in one
+      category, and being a template was what the page grouped by first.
+    - Entries taken from any list start at the default status when lists
+      are combined or imported (assumption 4). Keeping a template's
+      statuses needed the flag; a category's name is the owner's to choose
+      and change, and does not switch behaviour on.
+    - "New list from this one…" suggests "Copy of …" for every list (a
+      template's copy used to start without a name).
+    On the Lists page the lists of a category are set in one level from its
+    name, so that the two are not taken for each other.
+    (`internal/db/migrations/0011_templates_are_a_category.sql`,
+    `static/js/listcats.js` listSections, `static/js/pages/lists.js`.)
+
+36. **A list imported by reference is a linked list** (0.9.0, at the
+    owner's request: "the contents of the imported list should track the
+    source list, but their statuses should not. The source list should not
+    be editable (other than status and notes) from within the list that
+    imported it"). What was decided here and not asked:
+    - **Nothing is copied.** `List_Links` says which list shows which, and
+      a linked list's entries are read from it each time; what the linking
+      list has of its own for them, a status and notes, is in
+      `List_Link_Entries`, one row per entry that has been given either.
+      An entry with no row has the default status and its own list's notes.
+    - **A linked list is a box of its own**, not merged into the linking
+      list's containers (as *Copy* merges): what is in it is the other
+      list's, and has to be told apart from what is this list's to change.
+    - **Notes**: one box. It shows the linking list's notes for the entry
+      when it has some, and the entry's own otherwise; so a linked entry's
+      own notes cannot be blanked on the linking list, only replaced.
+    - **Links are followed through lists and flattened**: each list that
+      can be reached is shown once, in its own box, and never the list
+      itself, so a circle of links does no harm and is not refused. Only a
+      direct link is unlinked from the list.
+    - **Copies hand links on** (a new list from others, and *Copy*): they
+      link what their sources link directly. The statuses and notes the
+      source had for those entries are not carried over.
+    - **Counts**: a list's entry count and status counts include the linked
+      entries. An item's "on n lists" in the Library counts the lists it is
+      an entry of, not the lists that show it through a link.
+    - A status that only linked entries use is in use, and is not deleted.
+    (`internal/store/links.go`, `static/js/importlists.js`,
+    `static/js/list/boxes.js` linkedBox.)
+
+37. **Lists have statuses of their own** (0.9.0, at the owner's request:
+    "add statuses to lists also. These are distinct from item statuses;
+    examples are 'In-Progress' and 'Final'. Allow colors and MD icons to be
+    specified for these statuses"). What was decided here and not asked:
+    - **A table of their own**, `List_Statuses` (a name, an icon, a
+      colour), and `Lists.List_Status_ID`, null for none. Nothing is
+      shared with `Statuses`: no shortcut, no rank, no default.
+    - **None are made by the upgrade**: "In-Progress" and "Final" were
+      examples, and are in the demo data only.
+    - **A status is a label**: a "Final" list is changed like any other.
+    - **Icon and colour are both optional**; a status without an icon is
+      drawn with a dot. They are drawn as a pale, square-cornered tag, so
+      as not to be taken for an entry's status, a solid pill.
+    - **In the order made**, not by name: "In-Progress" is before "Final".
+    - **A new list has none**: a copy, a list made from several, and an
+      import do not take the status of the lists they come from.
+    - Deleting one is never refused: its lists have none afterwards.
+    (`internal/db/migrations/0013_list_statuses.sql`,
+    `static/js/liststatus.js`.)
+
 Not done, deliberately: reordering compartments, selecting several entries at
 once, and importing from or exporting to files.
 
@@ -740,7 +888,10 @@ below); `0007_notes_tell_entries_apart.sql` makes an entry's notes part of
 are grouped by and `0009_comments_and_warnings.sql` the comments of items
 and lists and an item's warning (all 0.7.0, below);
 `0010_container_copies.sql` puts each entry inside its container's own
-entry, so that a container can be on a list more than once (0.8.0, below).
+entry, so that a container can be on a list more than once (0.8.0, below);
+`0011_templates_are_a_category.sql` drops `Lists.Is_Template`,
+`0012_list_links.sql` adds the tables for linked lists and
+`0013_list_statuses.sql` the statuses of lists (all 0.9.0, below).
 Migrations are applied on start, each in
 its own transaction, and recorded in `Schema_Migrations`. A released
 migration is never edited: schema changes are new files.
@@ -785,6 +936,17 @@ or moved, and every list looks as it did. (An entry naming a container that
 its list does not have, which no release allowed, would be put at the top
 level.) The way back is the dump, as for every upgrade.
 
+**Upgrading to 0.9.0** runs `0011_templates_are_a_category.sql`: if any
+list is flagged as a template, it makes a list category named "Template"
+(or uses the one there is, whatever its case), puts every flagged list in
+it, and drops `Lists.Is_Template`. A flagged list that was in another
+category is moved out of it: note those down first if it matters. No list
+and no entry is added or removed. It also runs `0012_list_links.sql`,
+which adds two empty tables (`List_Links`, `List_Link_Entries`), and
+`0013_list_statuses.sql`, which adds an empty table (`List_Statuses`) and
+an empty column (`Lists.List_Status_ID`); neither changes anything there
+is. The way back is the dump, as for every upgrade.
+
 Since 0.3.0 the tables are the schema `packrat` of Burrow's database
 (`burrow`) rather than a database of their own; the tables themselves did
 not change (no migration came with the move). The service's search path is
@@ -817,6 +979,8 @@ Additions (marked `[+]`):
 | `List_Contents.Parent_ID` (nullable, indexed), `UN_List_Contents_Entry (ID, List_ID, Item_ID)`, `FK_List_Contents_Parent_ID` (`Parent_ID`, `List_ID`, `Container_ID`) → `List_Contents (ID, List_ID, Item_ID)`, `CK_List_Contents_Parent`: `Parent_ID` and `Container_ID` are null together | 0.8.0 (migration 0010, at the owner's request): the entry of the container an entry is inside, so that a container can be on a list more than once with each copy holding its own things. The three-column foreign key makes the parent an entry of the same list whose item is the entry's `Container_ID`, which therefore still means what spec.md says. See assumption 2. |
 | Indexes on the foreign-key columns | So "is this in use?" checks and joins do not scan. |
 | `Schema_Migrations` table | Records which migrations have been applied. |
+| `List_Statuses` (`ID`, `Name`; unique; `Icon`, `Color`, both nullable and checked as on `Item_Categories`) and `Lists.List_Status_ID` (→ `List_Statuses`, `ON DELETE SET NULL`) | 0.9.0 (migration 0013, at the owner's request): how far along a list is, apart from the statuses of its entries. Assumption 37. |
+| `List_Links` (`List_ID`, `Source_List_ID`; both → `Lists`, `ON DELETE CASCADE`) and `List_Link_Entries` (`List_ID` → `Lists`, `Content_ID` → `List_Contents`, both `ON DELETE CASCADE`; `Status_ID` → `Statuses`, `Notes`, both nullable) | 0.9.0 (migration 0012, at the owner's request): a list imported by reference, and the status and notes each of its entries has on the list that links it. Assumption 36. |
 | `List_Categories` (`ID`, `Name`; unique) and `Lists.List_Category_ID` (nullable, → `List_Categories`, `ON DELETE SET NULL`, indexed) | 0.7.0 (migration 0008, at the owner's request): the categories the Lists page groups lists by. A list is in one or in none; deleting a category leaves its lists in none. See assumption 30. |
 | `Items.Comments` (varchar(2000)), `Items.Warnings` (varchar(255)) and `Lists.Comments` (varchar(4000)), all nullable | 0.7.0 (migration 0009, at the owner's request): free text about an item or a list, and something to be careful of wherever an item goes. See assumption 31. |
 | `Statuses.Rank` (smallint, unique, deferrable) | 0.2.0: orders the statuses from the worst (1) to the best: the order they are shown and sorted in. |
@@ -824,6 +988,12 @@ Additions (marked `[+]`):
 | `Item_Storage.Compartment_ID` | 0.5.0: the compartment of the container an item is stored in, or null for the container as a whole. `FK_Item_Storage_Compartment_ID` (`Compartment_ID`, `Container_ID`) → `Compartments (ID, Item_ID)`, `ON DELETE SET NULL (Compartment_ID)`: the compartment is one of that container's, and deleting it leaves the item stored in the container; `IX_Item_Storage_Compartment_ID`. The primary key is unchanged, so an item is in a container once, in one compartment at most. |
 | `Item_Categories.Icon` (varchar(64)) and `.Color` (char(6)), both nullable | 0.5.0: a category's icon (a Material Design Icons name; `CK_Item_Categories_Icon` holds it to the form, the service to the set built in) and its colour (`CK_Item_Categories_Color`: six lower-case hex digits, as for statuses). |
 | `Item_Storage` (`Item_ID`, `Container_ID`, `Is_Container`) in place of `Storage_Locations` and `Items.Storage_Location_ID` | 0.4.0: where each item is stored, many to many. `PK_Item_Storage (Item_ID, Container_ID)`; `FK_Item_Storage_Item_ID` → `Items` (`ON DELETE CASCADE`: an item's places go with it); `FK_Item_Storage_Container_ID` (`Container_ID`, `Is_Container`) → `Items (ID, Is_Container)` (through the new `UN_Items_Container`) with `CK_Item_Storage_Is_Container` (always true), so a place is a container and cannot stop being one, nor be deleted, while something is stored in it; `CK_Item_Storage_Container`: nothing is stored in itself; `IX_Item_Storage_Container_ID`. |
+
+Removals (marked `[-]`):
+
+| What | Why |
+|---|---|
+| `Lists.Is_Template` | 0.9.0 (migration 0011, at the owner's request): a template is a list in a category (`List_Categories`), so the flag said nothing the category does not. The lists that had it are put in a category named "Template". Assumption 35. |
 
 The rules of assumption 2 span rows and tables, so they are enforced by the
 store rather than by constraints; anything that writes to `List_Contents`

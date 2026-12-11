@@ -12,11 +12,11 @@ func TestRefAPIListAll(t *testing.T) {
 	e := newEnv(t)
 	status, v, raw := e.call("GET", "/api/ref", nil)
 	all, _ := v.(jmap)
-	if status != http.StatusOK || !reflect.DeepEqual(jsonKeys(all), []string{"compartments", "item_categories", "items", "list_categories", "statuses"}) {
+	if status != http.StatusOK || !reflect.DeepEqual(jsonKeys(all), []string{"compartments", "item_categories", "items", "list_categories", "list_statuses", "statuses"}) {
 		t.Fatalf("GET /api/ref: %d %s", status, raw)
 	}
 	// Empty tables are empty arrays, not null.
-	for _, table := range []string{"item_categories", "list_categories", "items", "compartments"} {
+	for _, table := range []string{"item_categories", "list_categories", "list_statuses", "items", "compartments"} {
 		if !reflect.DeepEqual(all[table], []any{}) {
 			t.Errorf("%s: %v, want []", table, all[table])
 		}

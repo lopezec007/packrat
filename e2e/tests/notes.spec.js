@@ -151,3 +151,90 @@ test('an entry moves next to the same item only when their notes differ', async 
   expect((await done).status()).toBe(200);
   expect(await notesOf(pack, list, 'Socks', 'Camp Bin')).toEqual(['merino', 'wool']);
 });
+
+// Where the notes are on a row (css/list.css): nowhere on an entry without any, which gives the name the room; on a
+// second line on an entry with some. The box to write some in is on the selected entry, and takes its room from the
+// name's (or from beside the category), so that selecting an entry moves none of its other fields.
+test('notes are on a second line, and only on an entry that has some; the selected entry has the box to write them in', async ({ page, pack }) => {
+  const list = await pack.list('Lines', [['Car', null], ['Socks', 'Car'], ['Headlamp', 'Car', { notes: 'spare batteries' }], ['Sun Hat', 'Car']]);
+  /** Where a cell is on its row (both measured at one moment); y is -1 for a cell that is not drawn. */
+  const at = (name, sel) => row(page, name).evaluate((e, q) => {
+    const r = e.getBoundingClientRect(), c = e.querySelector(q).getBoundingClientRect();
+    if (!c.width) return { x: -1, y: -1, w: 0, h: 0, right: -1, row: { width: r.width, height: r.height } };
+    return { x: c.x - r.x, y: c.y - r.y, w: c.width, h: c.height, right: c.right - r.x, row: { width: r.width, height: r.height } };
+  }, sel);
+  const near = (a, b, by = 1.5) => expect(Math.abs(a - b), `${a} is about ${b}`).toBeLessThanOrEqual(by);
+
+  // One wide box: every field on one line, the name up to the quantity, with no column kept for notes.
+  await openList(page, list);
+  await expect(row(page, 'Socks').locator('.notes')).toBeHidden();
+  await expect(row(page, 'Sun Hat').locator('.notes')).toBeHidden();
+  let name = await at('Socks', '.name'), qty = await at('Socks', '.qty');
+  near(name.right, qty.x);
+  expect(name.w).toBeGreaterThan(0.45 * name.row.width);
+  // The headlamp's notes are a line under it, the width of the row; its first line is as the others'.
+  await expect(row(page, 'Headlamp').locator('.notes-input')).toHaveValue('spare batteries');
+  let notes = await at('Headlamp', '.notes');
+  expect(notes.y).toBeGreaterThan((await at('Headlamp', '.name')).h - 2);
+  near(notes.w, notes.row.width, 4);
+  expect(notes.row.height).toBeGreaterThan(name.row.height + 15);
+  near((await at('Headlamp', '.qty')).x, qty.x);
+  near((await at('Headlamp', '.name')).w, name.w);
+
+  // Selected, the socks have a box for notes after their name. Nothing else on the row has moved, and it is no taller.
+  const status = await at('Socks', '.status');
+  await row(page, 'Socks').locator('.item-name').click();
+  const box = row(page, 'Socks').locator('.notes-input');
+  await expect(box).toBeVisible();
+  await expect(box).toHaveAttribute('placeholder', 'notes');
+  near((await at('Socks', '.qty')).x, qty.x);
+  near((await at('Socks', '.status')).x, status.x);
+  near((await at('Socks', '.notes')).right, qty.x);
+  near((await at('Socks', '.notes')).y, 0, 6);
+  expect((await at('Socks', '.name')).row.height).toBe(name.row.height);
+  // Another entry selected: the box is gone again.
+  await row(page, 'Sun Hat').locator('.item-name').click();
+  await expect(box).toBeHidden();
+  await expect(row(page, 'Sun Hat').locator('.notes-input')).toBeVisible();
+
+  // Notes written there go to their line once saved; the click that leaves the box still lands where it was aimed.
+  await box.evaluate((e) => e.closest('.row').querySelector('.item-name').click());
+  await box.fill('the thick ones');
+  let done = saved(page);
+  await row(page, 'Sun Hat').locator('.status-chip').click();
+  expect((await done).status()).toBe(200);
+  await expect(page.locator('.status-menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(row(page, 'Socks')).toHaveClass(/has-notes/);
+  notes = await at('Socks', '.notes');
+  expect(notes.y).toBeGreaterThan(20);
+  near(notes.w, notes.row.width, 4);
+  // ...and cleared, the line goes.
+  await box.fill('');
+  done = saved(page);
+  await box.press('Enter');
+  await done;
+  await expect(row(page, 'Socks')).not.toHaveClass(/has-notes/);
+  await row(page, 'Sun Hat').locator('.item-name').click();
+  await expect(row(page, 'Socks').locator('.notes')).toBeHidden();
+  expect((await row(page, 'Socks').boundingBox()).height).toBe(name.row.height);
+
+  // A narrower box, two lines to a row: the notes are on the second, after the category and storage location,
+  // which have the line (up to the buttons) on a row without notes.
+  await page.setViewportSize({ width: 800, height: 900 });
+  await expect(row(page, 'Socks').locator('.notes')).toBeHidden();
+  await expect.poll(async () => (await at('Socks', '.meta')).y).toBeGreaterThan(20); // (the boxes are laid out again for the width)
+  const meta = await at('Socks', '.meta');
+  near(meta.right, (await at('Socks', '.actions')).x);
+  notes = await at('Headlamp', '.notes');
+  near(notes.y, (await at('Headlamp', '.meta')).y, 8);
+  near((await at('Headlamp', '.meta')).right, notes.x);
+  near((await row(page, 'Headlamp').boundingBox()).height, (await row(page, 'Socks').boundingBox()).height, 2); // (but for the line between rows)
+
+  // A phone: the notes have a line of their own, under the category and storage location.
+  await page.setViewportSize({ width: 400, height: 900 });
+  await expect(row(page, 'Socks').locator('.notes')).toBeHidden();
+  await expect.poll(async () => (await at('Headlamp', '.notes')).y - (await at('Headlamp', '.meta')).y).toBeGreaterThan(10);
+  notes = await at('Headlamp', '.notes');
+  near(notes.w, notes.row.width, 4);
+});

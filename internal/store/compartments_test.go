@@ -559,9 +559,9 @@ func TestDeleteContentKeepClearsCompartments(t *testing.T) {
 func TestCreateListFromSourcesWithCompartments(t *testing.T) {
 	fx := newFx(t)
 	ctx := context.Background()
-	campLines := []string{"car", "bag in car/boot", "socks in bag/lid x2", "towel in bag/pocket @packed", "kit in bag", "comb in bag"}
+	campLines := []string{"car", "bag in car/boot", "socks in bag/lid x2", "towel in bag/pocket", "kit in bag", "comb in bag"}
 	cityLines := []string{"bag", "socks in bag/pocket x5", "towel in bag", "comb in bag/lid x3", "kit in bag/lid", "lamp in kit/mesh", "socks"}
-	camp := fx.template("Camping", campLines...)
+	camp := fx.list("Camping", campLines...)
 	city := fx.list("City Break", cityLines...)
 
 	cases := []struct {
@@ -570,14 +570,14 @@ func TestCreateListFromSourcesWithCompartments(t *testing.T) {
 		want    []string
 	}{
 		// A copy keeps every row in its compartment.
-		{"Copy of a template", []int64{camp}, campLines},
+		{"Copy of camping", []int64{camp}, campLines},
 		{"Copy of a list", []int64{city}, cityLines},
 		// The same placement in different compartments is one row, in the
 		// first list's compartment (or in none, if it has it in none); the
 		// bag goes into the car's boot, where the first list has it, and
 		// what the second packs into its compartments follows it.
 		{"Both", []int64{camp, city},
-			[]string{"car", "bag in car/boot", "socks in bag/lid x5", "towel in bag/pocket @packed", "kit in bag", "comb in bag x3",
+			[]string{"car", "bag in car/boot", "socks in bag/lid x5", "towel in bag/pocket", "kit in bag", "comb in bag x3",
 				"lamp in kit/mesh", "socks"}},
 		{"Both, city first", []int64{city, camp},
 			[]string{"bag", "socks in bag/pocket x5", "towel in bag", "comb in bag/lid x3", "kit in bag/lid", "lamp in kit/mesh", "socks",

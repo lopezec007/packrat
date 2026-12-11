@@ -1,12 +1,15 @@
 // The categories lists are grouped by on the Lists page ("Trips", "Camping",
-// "Work": whatever the owner makes). A list is in one category or in none.
+// "Template": whatever the owner makes). A list is in one category or in none.
+// (Up to 0.8 a list could also be flagged as a template, a list meant to be
+// copied from. That is a category like any other now: migration 0011 made
+// one, "Template", of the lists that were flagged.)
 // The categories are a reference table like the others (state.js:
 // ref.list_categories); what is here is the two controls that deal in them:
 // the picker that puts a list in one, and the dialog that renames and deletes
 // them.
 
 import { ref, saveRef, reloadRef, sortedRows } from './state.js';
-import { el, toast, sentence, plural } from './util.js';
+import { el, toast, sentence, plural, byText } from './util.js';
 import { icon } from './icons.js';
 import { modal, promptText } from './widgets.js';
 import { refTable } from './refedit.js';
@@ -15,6 +18,22 @@ const NEW = '\u0000new';
 
 /** A list category's name ('' for none, or one that is gone). */
 export const listCategoryName = (id) => (id == null ? '' : ref.by.list_categories.get(id)?.name ?? '');
+
+/**
+ * Lists in the groups they are shown in wherever several are listed (the Lists page, the list switcher, the
+ * lists to tick in a dialog): [[category name, its lists by name], ...], the categories by name and the lists
+ * in none last, under "No category". While no list of `among` (default: the lists given) is in a category,
+ * there is one group, without a name: [[null, lists]]. Categories without any of the lists are left out.
+ */
+export function listSections(lists, among = lists) {
+  const sorted = [...lists].sort((a, b) => byText(a.name, b.name));
+  const inOne = (l) => ref.by.list_categories.has(l.list_category_id);
+  if (!among.some(inOne)) return [[null, sorted]];
+  return [
+    ...sortedRows('list_categories').map((c) => [c.name, sorted.filter((l) => l.list_category_id === c.id)]),
+    ['No category', sorted.filter((l) => !inOne(l))],
+  ].filter(([, rows]) => rows.length);
+}
 
 /**
  * A <select> of the list categories: "No category", each category by name,

@@ -5,6 +5,34 @@ shows these entries when a release is installed, so every release adds its
 own: a `## X.Y.Z (date)` line, then `### Changed` and `### Fixed` with one
 plain line per bullet.
 
+## 0.9.0 (2026-12-11)
+
+### Changed
+- A list is no longer flagged as a template. A template is a list in a category: the upgrade makes a category named "Template" and puts every list that was flagged in it.
+- A flagged list that was in another category is moved to "Template": a list is in one category.
+- The Lists page has one grouping, the categories, with each category's lists set in under its name. The Template column and its tick boxes are gone, and so are "Make it a template" in a list's menu and the Template box in New list.
+- The list switcher on a list's page, and the lists to tick in New list and Import, are grouped by category too.
+- Every entry of a list made from other lists, or imported from one, starts at the default status. Entries from a template used to keep the statuses the template gave them.
+- In the Library, the lists an item is on are shown by name, each with its category.
+- For the API: lists have no `is_template`, and sending it is refused.
+- A list can be imported by reference: in Import other lists, choose Link. The linked list is shown in a box of its own, as it is on its own page, and follows every change made there.
+- On the list that links it, each linked entry has a status and notes of its own. Nothing else about it is changed from there: the heading opens the linked list, and its × unlinks it.
+- Links are followed through lists: a list shows what the lists it links link, each in its own box.
+- A list made from other lists, or importing them by copy, links what they link.
+- The Lists page counts a list's linked entries with its own. Deleting a list that others link says so first.
+- Lists have statuses of their own, apart from the statuses of their entries: "In-Progress", "Final", or whatever you make. Statuses… on the Lists page adds them, each with an icon and a colour.
+- A list's status is a tag in its row on the Lists page, which is also the button that changes it, and beside the list's name on its own page; a list's ⋯ menu has Status….
+- The Lists page's bar of how a list's entries split between statuses is now headed "Entries by status".
+- For the API: `/api/ref/list_statuses`, and `list_status_id` on lists.
+- For the API: lists have `links` and `linked_by`, a list's detail has `linked`, and there are `POST /api/lists/{id}/links`, `DELETE /api/lists/{id}/links/{source}` and `PATCH /api/lists/{id}/linked/{content}`.
+- On a list, an entry's notes are on a second line, and only when it has some. No row keeps a column for notes any more, and that room is the item's name's.
+- To write notes on an entry without any, select it: a box for them appears on the row, after the name. Once saved they go to their line.
+- In a narrow box, the category and storage location have the whole second line of an entry without notes.
+- On a phone, an entry's notes have a line of their own, the width of the row, where they were cut short beside the status.
+
+### Fixed
+- The New list dialog said "the list starts empty.null" while no list was ticked.
+
 ## 0.8.0 (2026-12-11)
 
 ### Changed

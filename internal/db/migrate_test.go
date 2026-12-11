@@ -477,16 +477,18 @@ func TestListCategoriesMigration(t *testing.T) {
 	pool := scratchSchema(t)
 	migrateTo(t, pool, before)
 	exec := func(sql string, args ...any) error { _, err := pool.Exec(ctx, sql, args...); return err }
-	if err := exec(`INSERT INTO Lists (Name, Is_Template) VALUES ('Trip', false), ('Camping', true)`); err != nil {
+	// (Neither is a template: since 0011 a template would end up in a
+	// category of its own.)
+	if err := exec(`INSERT INTO Lists (Name, Is_Template) VALUES ('Trip', false), ('Camping', false)`); err != nil {
 		t.Fatal(err)
 	}
 	if applied, err := db.Migrate(ctx, pool); err != nil || !reflect.DeepEqual(applied, migs[before:]) {
 		t.Fatalf("Migrate applied %v, %v; want %v", applied, err, migs[before:])
 	}
 	lists := func() []string {
-		return strings1(t, pool, `SELECT ID || ' ' || Name || ' ' || Is_Template || ' ' || coalesce(List_Category_ID::text, '-') FROM Lists ORDER BY ID`)
+		return strings1(t, pool, `SELECT ID || ' ' || Name || ' ' || coalesce(List_Category_ID::text, '-') FROM Lists ORDER BY ID`)
 	}
-	if got, want := lists(), []string{"1 Trip false -", "2 Camping true -"}; !reflect.DeepEqual(got, want) {
+	if got, want := lists(), []string{"1 Trip -", "2 Camping -"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the lists after the migration: %q, want %q", got, want)
 	}
 
@@ -504,7 +506,7 @@ func TestListCategoriesMigration(t *testing.T) {
 	if err := exec(`DELETE FROM List_Categories WHERE ID = 1`); err != nil {
 		t.Fatalf("delete a category in use: %v", err)
 	}
-	if got, want := lists(), []string{"1 Trip false -", "2 Camping true 2"}; !reflect.DeepEqual(got, want) {
+	if got, want := lists(), []string{"1 Trip -", "2 Camping 2"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the lists after a category went: %q, want %q", got, want)
 	}
 }
@@ -656,6 +658,265 @@ func TestContainerCopiesMigration(t *testing.T) {
 	// With what is inside it, in one statement, it can.
 	if err := exec(`DELETE FROM List_Contents WHERE ID IN (8, 10, 12)`); err != nil {
 		t.Errorf("delete the second bag and what is in it: %v", err)
+	}
+	if again, err := db.Migrate(ctx, pool); err != nil || len(again) != 0 {
+		t.Errorf("a second Migrate applied %v, %v", again, err)
+	}
+}
+
+// 0011_templates_are_a_category.sql on a database that has been in use: every
+// list that was a template is in the category "Template" (one already there
+// whose name is that in any case, or a new one), whatever category it was in;
+// the other lists stay where they were; with no templates no category is
+// made; and the column is gone.
+func TestTemplatesAreACategoryMigration(t *testing.T) {
+	const before = 10 // 0011 is the next
+	migs := migrationFiles(t)
+	if len(migs) <= before || migs[before] != "0011_templates_are_a_category.sql" {
+		t.Fatalf("migration %d should be 0011_templates_are_a_category.sql: %v", before+1, migs)
+	}
+	cases := []struct {
+		name       string
+		setup      []string // run against schema version 10
+		categories []string // afterwards, by ID: "id name"
+		lists      []string // afterwards, by ID: "name category" ("-" for none)
+	}{
+		{"templates in a category and in none",
+			[]string{
+				`INSERT INTO List_Categories (Name) VALUES ('Trips'), ('Outings')`,
+				`INSERT INTO Lists (Name, Is_Template, List_Category_ID) VALUES
+					('Paris', false, 1), ('Camping', true, NULL), ('Beach', true, 2), ('Park Day', false, NULL), ('Picnic', false, 2)`,
+			},
+			[]string{"1 Trips", "2 Outings", "3 Template"},
+			[]string{"Paris 1", "Camping 3", "Beach 3", "Park Day -", "Picnic 2"}},
+		{"a category of that name already, in other letters",
+			[]string{
+				`INSERT INTO List_Categories (Name) VALUES ('Trips'), ('template'), ('TEMPLATE')`,
+				`INSERT INTO Lists (Name, Is_Template, List_Category_ID) VALUES
+					('Camping', true, 1), ('Old', false, 2), ('Beach', true, NULL), ('Shouty', true, 3), ('Paris', false, 1)`,
+			},
+			[]string{"1 Trips", "2 template", "3 TEMPLATE"},
+			[]string{"Camping 2", "Old 2", "Beach 2", "Shouty 2", "Paris 1"}},
+		{"no templates",
+			[]string{
+				`INSERT INTO List_Categories (Name) VALUES ('Trips')`,
+				`INSERT INTO Lists (Name, Is_Template, List_Category_ID) VALUES ('Paris', false, 1), ('Park Day', false, NULL)`,
+			},
+			[]string{"1 Trips"},
+			[]string{"Paris 1", "Park Day -"}},
+		{"nothing at all", nil, []string{}, []string{}},
+	}
+	ctx := context.Background()
+	for _, c := range cases {
+		pool := scratchSchema(t)
+		migrateTo(t, pool, before)
+		for _, sql := range c.setup {
+			if _, err := pool.Exec(ctx, sql); err != nil {
+				t.Fatalf("%s: %s: %v", c.name, sql, err)
+			}
+		}
+		// What is on the lists, statuses included, is left as it is.
+		if len(c.lists) > 0 {
+			for _, sql := range []string{
+				`INSERT INTO Item_Categories (Name) VALUES ('Gear')`,
+				`INSERT INTO Items (Item_Category_ID, Name, Is_Container) VALUES (1, 'socks', false)`,
+				`INSERT INTO List_Contents (List_ID, Item_ID, Quantity, Status_ID) VALUES (1, 1, 1, 2), (2, 1, 3, 3)`,
+			} {
+				if _, err := pool.Exec(ctx, sql); err != nil {
+					t.Fatalf("%s: %s: %v", c.name, sql, err)
+				}
+			}
+		}
+		snapshot := func() []string {
+			return strings1(t, pool, `SELECT List_ID || ' ' || Item_ID || ' x' || Quantity || ' @' || Status_ID FROM List_Contents ORDER BY ID`)
+		}
+		entries := snapshot()
+
+		if applied, err := db.Migrate(ctx, pool); err != nil || !reflect.DeepEqual(applied, migs[before:]) {
+			t.Fatalf("%s: Migrate applied %v, %v; want %v", c.name, applied, err, migs[before:])
+		}
+		if got := strings1(t, pool, `SELECT ID || ' ' || Name FROM List_Categories ORDER BY ID`); !reflect.DeepEqual(got, c.categories) {
+			t.Errorf("%s: categories %q, want %q", c.name, got, c.categories)
+		}
+		if got := strings1(t, pool, `SELECT Name || ' ' || coalesce(List_Category_ID::text, '-') FROM Lists ORDER BY ID`); !reflect.DeepEqual(got, c.lists) {
+			t.Errorf("%s: lists %q, want %q", c.name, got, c.lists)
+		}
+		if got := snapshot(); !reflect.DeepEqual(got, entries) {
+			t.Errorf("%s: the entries changed:\n got  %q\n want %q", c.name, got, entries)
+		}
+		// The column is gone: a list is a name, a category and comments.
+		gone := strings1(t, pool, `
+			SELECT count(*)::text FROM information_schema.columns
+			WHERE table_schema = current_schema() AND table_name = 'lists' AND column_name = 'is_template'`)
+		if !reflect.DeepEqual(gone, []string{"0"}) {
+			t.Errorf("%s: Lists.Is_Template is still there", c.name)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO Lists (Name) VALUES ('New')`); err != nil {
+			t.Errorf("%s: a list with a name alone: %v", c.name, err)
+		}
+		if again, err := db.Migrate(ctx, pool); err != nil || len(again) != 0 {
+			t.Errorf("%s: a second Migrate applied %v, %v", c.name, again, err)
+		}
+	}
+}
+
+// 0012_list_links.sql on a database that has been in use: nothing that is
+// there changes, no list links another, and from then on the two new tables
+// hold what they should (no list linking itself, statuses that are there)
+// and go with the lists, entries and statuses they name.
+func TestListLinksMigration(t *testing.T) {
+	const before = 11 // 0012 is the next
+	ctx := context.Background()
+	migs := migrationFiles(t)
+	if len(migs) <= before || migs[before] != "0012_list_links.sql" {
+		t.Fatalf("migration %d should be 0012_list_links.sql: %v", before+1, migs)
+	}
+	pool := scratchSchema(t)
+	migrateTo(t, pool, before)
+	exec := func(sql string, args ...any) error { _, err := pool.Exec(ctx, sql, args...); return err }
+	must := func(sql string, args ...any) {
+		t.Helper()
+		if err := exec(sql, args...); err != nil {
+			t.Fatalf("%s %v: %v", sql, args, err)
+		}
+	}
+	// Lists 1 Trip, 2 Kit, 3 Camp; items 1 socks, 2 comb; entries 1 (the
+	// trip's socks), 2 and 3 (the kit's socks and comb).
+	for _, sql := range []string{
+		`INSERT INTO Item_Categories (Name) VALUES ('Gear')`,
+		`INSERT INTO Items (Item_Category_ID, Name, Is_Container) VALUES (1, 'socks', false), (1, 'comb', false)`,
+		`INSERT INTO Lists (Name) VALUES ('Trip'), ('Kit'), ('Camp')`,
+		`INSERT INTO List_Contents (List_ID, Item_ID, Quantity, Status_ID, Notes) VALUES (1, 1, 2, 2, NULL), (2, 1, 1, 1, 'wool'), (2, 2, 1, 3, NULL)`,
+	} {
+		must(sql)
+	}
+	entries := func() []string {
+		return strings1(t, pool, `SELECT ID || ': list ' || List_ID || ' item ' || Item_ID || ' x' || Quantity || ' @' || Status_ID || ' ' || coalesce(Notes, '-') FROM List_Contents ORDER BY ID`)
+	}
+	was := entries()
+	if applied, err := db.Migrate(ctx, pool); err != nil || !reflect.DeepEqual(applied, migs[before:]) {
+		t.Fatalf("Migrate applied %v, %v; want %v", applied, err, migs[before:])
+	}
+	if got := entries(); !reflect.DeepEqual(got, was) {
+		t.Errorf("the entries changed:\n got  %q\n want %q", got, was)
+	}
+	links := func() []string {
+		return strings1(t, pool, `SELECT List_ID || '>' || Source_List_ID FROM List_Links ORDER BY List_ID, Source_List_ID`)
+	}
+	overlays := func() []string {
+		return strings1(t, pool, `SELECT List_ID || ':' || Content_ID || ' @' || coalesce(Status_ID::text, '-') || ' ' || coalesce(Notes, '-') FROM List_Link_Entries ORDER BY List_ID, Content_ID`)
+	}
+	if got := links(); len(got) != 0 {
+		t.Errorf("links after the migration: %q", got)
+	}
+
+	// The trip and the camp link the kit, and the kit the trip: a circle is
+	// the store's business, not the schema's.
+	must(`INSERT INTO List_Links (List_ID, Source_List_ID) VALUES (1, 2), (3, 2), (2, 1)`)
+	wantPgError(t, "a list linking itself", exec(`INSERT INTO List_Links (List_ID, Source_List_ID) VALUES (1, 1)`), checkViolation, "ck_list_links_source")
+	wantPgError(t, "a link made twice", exec(`INSERT INTO List_Links (List_ID, Source_List_ID) VALUES (1, 2)`), uniqueViolation, "pk_list_links")
+	wantPgError(t, "a link to a list that is not there", exec(`INSERT INTO List_Links (List_ID, Source_List_ID) VALUES (1, 9)`), foreignKeyViolation, "fk_list_links_source_list_id")
+	wantPgError(t, "a link from a list that is not there", exec(`INSERT INTO List_Links (List_ID, Source_List_ID) VALUES (9, 1)`), foreignKeyViolation, "fk_list_links_list_id")
+	wantPgError(t, "a link from no list", exec(`INSERT INTO List_Links (List_ID, Source_List_ID) VALUES (NULL, 1)`), notNullViolation, "")
+
+	// A status and notes of the trip's for the kit's entries; either may be
+	// left out (the default status; the entry's own notes).
+	must(`INSERT INTO List_Link_Entries (List_ID, Content_ID, Status_ID, Notes) VALUES (1, 2, 2, 'blue'), (1, 3, NULL, 'spare'), (3, 2, 3, NULL), (2, 1, NULL, NULL)`)
+	wantPgError(t, "a second row for an entry", exec(`INSERT INTO List_Link_Entries (List_ID, Content_ID) VALUES (1, 2)`), uniqueViolation, "pk_list_link_entries")
+	wantPgError(t, "a status that is not there", exec(`INSERT INTO List_Link_Entries (List_ID, Content_ID, Status_ID) VALUES (3, 3, 9)`), foreignKeyViolation, "fk_list_link_entries_status_id")
+	wantPgError(t, "an entry that is not there", exec(`INSERT INTO List_Link_Entries (List_ID, Content_ID) VALUES (3, 99)`), foreignKeyViolation, "fk_list_link_entries_content_id")
+	wantPgError(t, "a list that is not there", exec(`INSERT INTO List_Link_Entries (List_ID, Content_ID) VALUES (9, 2)`), foreignKeyViolation, "fk_list_link_entries_list_id")
+	wantPgError(t, "notes of 256 characters", exec(`UPDATE List_Link_Entries SET Notes = repeat('n', 256) WHERE List_ID = 1 AND Content_ID = 2`), "22001", "")
+	// A status a row has is in use, even when no entry has it.
+	must(`UPDATE List_Contents SET Status_ID = 1 WHERE Status_ID = 3`)
+	wantPgError(t, "delete a status only a linked entry has", exec(`DELETE FROM Statuses WHERE ID = 3`), foreignKeyViolation, "fk_list_link_entries_status_id")
+
+	// An entry taken off its list takes its rows.
+	must(`DELETE FROM List_Contents WHERE ID = 3`)
+	if got, want := overlays(), []string{"1:2 @2 blue", "2:1 @- -", "3:2 @3 -"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("after an entry went: %q, want %q", got, want)
+	}
+	// A list deleted takes its links both ways, its own rows and those for
+	// its entries. (Its entries have to go first, as ever.)
+	must(`DELETE FROM List_Contents WHERE List_ID = 2`)
+	must(`DELETE FROM Lists WHERE ID = 2`)
+	if got := links(); len(got) != 0 {
+		t.Errorf("links after the kit went: %q", got)
+	}
+	if got := overlays(); len(got) != 0 {
+		t.Errorf("rows after the kit went: %q", got)
+	}
+	if again, err := db.Migrate(ctx, pool); err != nil || len(again) != 0 {
+		t.Errorf("a second Migrate applied %v, %v", again, err)
+	}
+}
+
+// 0013_list_statuses.sql on a database that has been in use: the lists are
+// as they were (their categories included), each with no status, and there
+// are no list statuses; from then on a list can be given a status that
+// exists, a status holds to the forms of an icon and a colour, and deleting
+// one leaves its lists, with none.
+func TestListStatusesMigration(t *testing.T) {
+	const before = 12 // 0013 is the next
+	ctx := context.Background()
+	migs := migrationFiles(t)
+	if len(migs) <= before || migs[before] != "0013_list_statuses.sql" {
+		t.Fatalf("migration %d should be 0013_list_statuses.sql: %v", before+1, migs)
+	}
+	pool := scratchSchema(t)
+	migrateTo(t, pool, before)
+	exec := func(sql string, args ...any) error { _, err := pool.Exec(ctx, sql, args...); return err }
+	must := func(sql string, args ...any) {
+		t.Helper()
+		if err := exec(sql, args...); err != nil {
+			t.Fatalf("%s %v: %v", sql, args, err)
+		}
+	}
+	for _, sql := range []string{
+		`INSERT INTO List_Categories (Name) VALUES ('Trips')`,
+		`INSERT INTO Lists (Name, List_Category_ID, Comments) VALUES ('Trip', 1, 'to Paris'), ('Camping', NULL, NULL), ('Park Day', 1, NULL)`,
+	} {
+		must(sql)
+	}
+	lists := func() []string {
+		return strings1(t, pool, `SELECT ID || ' ' || Name || ' ' || coalesce(List_Category_ID::text, '-') || ' ' || coalesce(Comments, '-') FROM Lists ORDER BY ID`)
+	}
+	was := lists()
+	if applied, err := db.Migrate(ctx, pool); err != nil || !reflect.DeepEqual(applied, migs[before:]) {
+		t.Fatalf("Migrate applied %v, %v; want %v", applied, err, migs[before:])
+	}
+	if got := lists(); !reflect.DeepEqual(got, was) {
+		t.Errorf("the lists changed:\n got  %q\n want %q", got, was)
+	}
+	statuses := func() []string {
+		return strings1(t, pool, `SELECT Name || ' ' || coalesce(List_Status_ID::text, '-') FROM Lists ORDER BY ID`)
+	}
+	if got, want := statuses(), []string{"Trip -", "Camping -", "Park Day -"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the lists' statuses after the migration: %q, want %q", got, want)
+	}
+	if got := strings1(t, pool, `SELECT count(*)::text FROM List_Statuses`); !reflect.DeepEqual(got, []string{"0"}) {
+		t.Errorf("list statuses after the migration: %q", got)
+	}
+
+	// A status with an icon and a colour, and one with neither.
+	must(`INSERT INTO List_Statuses (Name, Icon, Color) VALUES ('In-Progress', 'progress-pencil', 'f57c00'), ('Final', NULL, NULL)`)
+	must(`UPDATE Lists SET List_Status_ID = 1 WHERE ID = 1`)
+	must(`UPDATE Lists SET List_Status_ID = 2 WHERE ID IN (2, 3)`)
+	wantPgError(t, "a second status of the name", exec(`INSERT INTO List_Statuses (Name) VALUES ('Final')`), uniqueViolation, "un_list_statuses")
+	wantPgError(t, "a status of no name", exec(`INSERT INTO List_Statuses (Name) VALUES (NULL)`), notNullViolation, "")
+	wantPgError(t, "an icon of another form", exec(`UPDATE List_Statuses SET Icon = 'Progress Pencil' WHERE ID = 2`), checkViolation, "ck_list_statuses_icon")
+	wantPgError(t, "a colour of another form", exec(`UPDATE List_Statuses SET Color = '#fff' WHERE ID = 2`), checkViolation, "ck_list_statuses_color")
+	wantPgError(t, "a colour in capitals", exec(`UPDATE List_Statuses SET Color = 'F57C00' WHERE ID = 2`), checkViolation, "ck_list_statuses_color")
+	wantPgError(t, "a list with a status that is not there", exec(`UPDATE Lists SET List_Status_ID = 9 WHERE ID = 1`), foreignKeyViolation, "fk_lists_list_status_id")
+	// Deleting a status deletes no list: its lists have none.
+	if err := exec(`DELETE FROM List_Statuses WHERE ID = 2`); err != nil {
+		t.Fatalf("delete a status in use: %v", err)
+	}
+	if got, want := statuses(), []string{"Trip 1", "Camping -", "Park Day -"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the lists after a status went: %q, want %q", got, want)
+	}
+	if got := lists(); !reflect.DeepEqual(got, was) {
+		t.Errorf("the lists changed when a status went:\n got  %q\n want %q", got, was)
 	}
 	if again, err := db.Migrate(ctx, pool); err != nil || len(again) != 0 {
 		t.Errorf("a second Migrate applied %v, %v", again, err)

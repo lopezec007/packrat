@@ -14,6 +14,7 @@
 //	storage.go   where an item is stored: the container items it is kept in, and the rules for them
 //	lists.go     lists: create (empty or from other lists), rename, delete
 //	contents.go  what is on a list: add, move, edit and remove rows, keeping the tree sound
+//	links.go     lists that link other lists: what they show of them, and their own status and notes for it
 //	merge.go     how several lists are combined into a new one: their union (pure functions)
 package store
 
@@ -82,6 +83,7 @@ var constraintMessages = map[string]string{
 	"un_lists":                        "there is already a list with that name",
 	"un_item_categories":              "there is already an item category with that name",
 	"un_list_categories":              "there is already a list category with that name",
+	"un_list_statuses":                "there is already a list status with that name",
 	"un_items":                        "there is already an item with that name (item names are unique across all categories)",
 	"un_statuses":                     "there is already a status with that name",
 	"un_statuses_shortcut":            "another status already uses that shortcut key",
@@ -93,6 +95,7 @@ var constraintMessages = map[string]string{
 	"fk_list_contents_container_id":   "this item holds other items on a list: take it off every list before deleting it",
 	"fk_list_contents_parent_id":      "that container was moved or taken off the list just now: try again",
 	"fk_list_contents_status_id":      "this status is in use on a list: give those entries another status first",
+	"fk_list_link_entries_status_id":  "this status is in use on a list, for entries it shows from a list it links: give those entries another status first",
 	"un_compartments":                 "that container already has a compartment with that name",
 	"fk_list_contents_compartment_id": "something was put in this compartment just now: try again",
 }
@@ -187,18 +190,6 @@ func (f Fields) Int(key string) (val int64, isNull, ok bool, err error) {
 		return 0, false, true, Invalid("%s must be a whole number", key)
 	}
 	return val, false, true, nil
-}
-
-// Bool decodes a boolean field.
-func (f Fields) Bool(key string) (val, ok bool, err error) {
-	raw, ok := f[key]
-	if !ok {
-		return false, false, nil
-	}
-	if err := json.Unmarshal(raw, &val); err != nil || IsNull(raw) {
-		return false, true, Invalid("%s must be true or false", key)
-	}
-	return val, true, nil
 }
 
 // only refuses keys the caller sent that are not among `known`.

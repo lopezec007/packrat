@@ -40,6 +40,13 @@
 // be dragged onto another container's box, onto one of its compartments, or
 // out to the top level; see "drag and drop" below.
 //
+// Linked lists (pages/list.js st.linked): after the list's own boxes comes a
+// box for each list it links, with that list's containers and items inside
+// as they are on it. Their rows are the same rows, but only the status and
+// the notes are this list's to change: the quantity and unit are read-only,
+// there is nothing to remove or add, and nothing is dragged into or out of
+// them.
+//
 // Printing (css/list.css, @media print): the same boxes, set small and close,
 // with an empty tick box in place of each status chip (.print-check) and the
 // text boxes' values as plain text that can wrap (.print-text), the boxes in
@@ -54,6 +61,16 @@ import { newItemDialog } from './additem.js';
 import { itemMarks, hasWarning } from '../itemmarks.js';
 import { masonry } from './masonry.js';
 import { clashWith, copyName } from './model.js';
+
+// Something that moves what is on the page (a row getting taller) waits for a click that is under way to end:
+// between the press and the release, what the pointer is on must stay under it, or the click goes elsewhere.
+// (Notes are saved when their box is left, which is as often as not by clicking the next thing.)
+let pressed = false;
+const held = [];
+const released = () => { pressed = false; if (held.length) setTimeout(() => held.splice(0).forEach((fn) => fn()), 0); };
+window.addEventListener('pointerdown', () => { pressed = true; }, true);
+for (const type of ['pointerup', 'pointercancel', 'dragstart', 'dragend', 'blur']) window.addEventListener(type, released, true);
+function afterClick(fn) { if (pressed) held.push(fn); else fn(); }
 
 export function boxesView(st, act) {
   const root = el('div', { class: 'pack', role: 'tree' });
@@ -120,6 +137,9 @@ export function boxesView(st, act) {
     const row = n.row;
     const container = isContainer(n);
     const open = container && (isOpen(n) || sectionsOpen(n));
+    // An entry of a linked list: here only its status and notes are changed.
+    const linked = row.linked != null;
+    const from = linked ? st.linked.find((l) => l.list_id === row.linked)?.name ?? 'the linked list' : '';
 
     const caret = !container ? null : n.children.length
       ? el('button', {
@@ -138,7 +158,7 @@ export function boxesView(st, act) {
       ...itemMarks(n.item),
       n.children.length ? insideChips(n) : null);
 
-    const qty = liveInput({ class: 'num qty-input', inputmode: 'numeric', 'aria-label': `Quantity of ${n.name}`, title: 'Quantity' }, {
+    const qty = liveInput({ class: 'num qty-input', inputmode: 'numeric', 'aria-label': `Quantity of ${n.name}`, title: linked ? `Quantity: changed on “${from}”` : 'Quantity', readonly: linked, tabindex: linked ? -1 : null }, {
       get: () => String(row.quantity),
       save: async (text) => {
         const v = parseQuantity(text);
@@ -149,7 +169,7 @@ export function boxesView(st, act) {
         return ok;
       },
     });
-    const unit = liveInput({ class: 'unit-input', maxlength: 127, placeholder: 'unit', 'aria-label': `Unit of ${n.name}`, title: 'For when the quantity is not a simple count: kg, pairs…' }, {
+    const unit = liveInput({ class: 'unit-input', maxlength: 127, placeholder: linked ? '' : 'unit', 'aria-label': `Unit of ${n.name}`, title: linked ? `Unit: changed on “${from}”` : 'For when the quantity is not a simple count: kg, pairs…', readonly: linked, tabindex: linked ? -1 : null }, {
       get: () => row.unit ?? '',
       save: async (text) => {
         if (text === (row.unit ?? '')) return true;
@@ -158,12 +178,15 @@ export function boxesView(st, act) {
         return ok;
       },
     });
-    const notes = liveInput({ class: 'notes-input', maxlength: 255, placeholder: 'notes', 'aria-label': `Notes on ${n.name}`, title: 'Notes' }, {
+    // (A linked entry's notes are this list's own once some are typed; cleared, the notes it has on its own list show again.)
+    const notes = liveInput({ class: 'notes-input', maxlength: 255, placeholder: 'notes', 'aria-label': `Notes on ${n.name}`,
+      title: linked ? `Notes, for this list only. Cleared, they are the notes the entry has on “${from}”${row.source_notes ? `: ${row.source_notes}` : ' (none)'}` : 'Notes' }, {
       get: () => row.notes ?? '',
       save: async (text) => {
         if (text === (row.notes ?? '')) return true;
         const ok = await act.edit(n.id, { notes: text || null });
-        notes.closest('.row.entry')?.classList.toggle('has-notes', !!row.notes);
+        // (Notes have a line of their own on a row that has some, css/list.css: the row gets taller or shorter.)
+        afterClick(() => notes.closest('.row.entry')?.classList.toggle('has-notes', !!row.notes));
         onPaper();
         return ok;
       },
@@ -186,14 +209,14 @@ export function boxesView(st, act) {
     const actions = el('div', { class: 'actions' },
       el('button', { type: 'button', class: 'edit-item', title: 'Edit the item itself (its name, category, where it is stored, warning, comments…)', 'aria-label': `Edit the item ${n.name}`, onClick: (e) => { e.stopPropagation(); act.select(n.id, { reveal: false }); act.editItem(row.item_id); } }, icon('edit', { size: 14 })),
       // (Only shown in the phone layout, css/list.css: anywhere else an entry is moved by dragging it.)
-      el('button', { type: 'button', class: 'move', title: 'Move into another container…', 'aria-label': `Move ${n.name}`, 'aria-haspopup': 'menu', onClick: (e) => { e.stopPropagation(); act.select(n.id, { reveal: false }); act.openMoveMenu(e.currentTarget, n); } }, icon('move', { size: 14 })),
-      el('button', { type: 'button', class: 'danger delete', title: 'Remove from the list', 'aria-label': `Remove ${n.name}`, onClick: (e) => { e.stopPropagation(); act.remove(n.id); } }, icon('trash', { size: 14 })),
+      linked ? null : el('button', { type: 'button', class: 'move', title: 'Move into another container…', 'aria-label': `Move ${n.name}`, 'aria-haspopup': 'menu', onClick: (e) => { e.stopPropagation(); act.select(n.id, { reveal: false }); act.openMoveMenu(e.currentTarget, n); } }, icon('move', { size: 14 })),
+      linked ? null : el('button', { type: 'button', class: 'danger delete', title: 'Remove from the list', 'aria-label': `Remove ${n.name}`, onClick: (e) => { e.stopPropagation(); act.remove(n.id); } }, icon('trash', { size: 14 })),
       // (The same + as a compartment's, and as plain to see, at the end of the heading as that one is: both add an item to the place they are the heading of.)
-      container ? el('button', { type: 'button', class: 'add-here add-inside', title: `Add an item to ${n.name}`, 'aria-label': `Add an item to ${n.name}`, onClick: (e) => { e.stopPropagation(); act.select(n.id, { reveal: false }); act.startAdd(n.id); } }, icon('plus', { size: 14 })) : null);
+      container && !linked ? el('button', { type: 'button', class: 'add-here add-inside', title: `Add an item to ${n.name}`, 'aria-label': `Add an item to ${n.name}`, onClick: (e) => { e.stopPropagation(); act.select(n.id, { reveal: false }); act.startAdd(n.id); } }, icon('plus', { size: 14 })) : null);
 
     const rowEl = el('div', {
-      class: `row entry${container ? ' container' : ''}${n.match ? '' : ' dim'}${n.id === st.selected ? ' selected' : ''}${row.notes ? ' has-notes' : ''}${hasWarning(n.item) ? ' has-warning' : ''}`,
-      role: 'treeitem', draggable: 'true', 'aria-selected': String(n.id === st.selected), 'aria-level': n.depth + 1,
+      class: `row entry${container ? ' container' : ''}${linked ? ' linked' : ''}${n.match ? '' : ' dim'}${n.id === st.selected ? ' selected' : ''}${row.notes ? ' has-notes' : ''}${hasWarning(n.item) ? ' has-warning' : ''}`,
+      role: 'treeitem', draggable: linked ? 'false' : 'true', 'aria-selected': String(n.id === st.selected), 'aria-level': n.depth + 1,
       'aria-expanded': n.children.length ? String(open) : null,
       style: `--c: ${statusColor(row.status_id)}`,
       dataset: { id: n.id, item: row.item_id, name: n.name, depth: n.depth, status: row.status_id },
@@ -440,7 +463,7 @@ export function boxesView(st, act) {
       el('div', { class: 'pk-comp-head' },
         el('span', { class: 'pk-comp-name', title: `A compartment of ${n.name}` }, c.name),
         kids.length ? null : el('span', { class: 'pk-comp-empty' }, 'empty'),
-        el('button', {
+        n.row.linked != null ? null : el('button', {
           type: 'button', class: 'add-here add-to-compartment', title: `Add an item to ${c.name}`, 'aria-label': `Add an item to ${c.name} of ${n.name}`,
           onClick: (e) => { e.stopPropagation(); act.startAdd(n.id, c.id); },
         }, icon('plus', { size: 14 }))),
@@ -472,8 +495,30 @@ export function boxesView(st, act) {
     return el('section', {
       class: `pk-box${body.childElementCount ? '' : ' closed'}`, style: `--c: ${statusColor(n.row.status_id)}`,
       // level: how deep the container is, for the framing (0 = the outermost; 3 stands for anything deeper).
-      'aria-label': n.name, dataset: { box: n.id, container: n.id, level: Math.min(n.depth, 3), key: `b${n.id}` },
+      // (A linked list's containers are inside that list's box, one level in.)
+      'aria-label': n.name, dataset: { box: n.id, container: n.id, level: Math.min(n.depth + (n.row.linked != null ? 1 : 0), 3), key: `b${n.id}` },
     }, head, body.childElementCount ? body : null);
+  }
+
+  /**
+   * A list this one links, as a box: its name (a link to it) and what it is, then its containers and its
+   * items as they are on it. `nodes` are its top-level entries that are drawn. (data-container "linked":
+   * not a place anything is dropped, drag and drop below.)
+   */
+  function linkedBox(l, nodes) {
+    const boxes = nodes.filter(isContainer), items = nodes.filter((n) => !isContainer(n));
+    const total = l.contents.length;
+    const head = el('div', { class: 'pk-link-head' },
+      el('span', { class: 'pk-link-mark', title: 'A linked list: its entries are shown here as they are on it' }, icon('link', { size: 14 })),
+      el('a', { class: 'pk-link-name', href: `#/list?id=${l.list_id}`, title: `Open ${l.name}: what is on it is changed there` }, l.name),
+      el('span', { class: 'pk-link-what' }, l.direct ? 'linked list' : 'linked through another list'),
+      el('span', { class: 'pk-link-count muted' }, plural(total, 'entry', 'entries')),
+      l.direct ? el('button', { type: 'button', class: 'unlink', title: `Unlink ${l.name}: stop showing its entries here`, 'aria-label': `Unlink ${l.name}`, onClick: (e) => { e.stopPropagation(); act.unlink(l.list_id); } }, icon('x', { size: 14 })) : null);
+    const body = el('div', { class: 'pk-body' },
+      boxes.length ? el('div', { class: 'pk-boxes', dataset: { parent: `l${l.list_id}` } }, boxes.map((b) => box(b, null))) : null,
+      items.length ? list(items, null, { tail: boxes.length > 0 }) : null,
+      nodes.length ? null : el('div', { class: 'pk-link-empty muted' }, total ? 'Nothing on it matches the filter.' : 'There is nothing on it yet.'));
+    return el('section', { class: 'pk-box linked', 'aria-label': `${l.name} (a linked list)`, dataset: { container: 'linked', link: l.list_id, level: 0, key: `l${l.list_id}` } }, head, body);
   }
 
   /** Draw the list. {rebalance}: work every parent's columns out afresh (see list/masonry.js). */
@@ -485,8 +530,11 @@ export function boxesView(st, act) {
     draft = null;
     const draftFor = (container, compartment = null) => kept || draftRow(container, compartment);
 
-    const top = st.tree.roots.filter((n) => n.show);
+    const shown = st.tree.roots.filter((n) => n.show);
+    const top = shown.filter((n) => n.row.linked == null);
     const boxes = top.filter(isContainer), loose = top.filter((n) => !isContainer(n));
+    // The lists this one links, each in a box (left out while a filter is on and nothing on one matches).
+    const links = st.linked.map((l) => [l, shown.filter((n) => n.row.linked === l.list_id)]).filter(([, nodes]) => nodes.length || !st.filtering);
     const outer = el('div', { class: 'pk-boxes top', dataset: { parent: 'top' } });
     // Adding at the top level: the row comes first, where it is in view, across the whole width (above the
     // cards rather than one of them, so that opening it does not rearrange them).
@@ -495,21 +543,23 @@ export function boxesView(st, act) {
       draft = draftFor(null);
       adding = el('section', { class: 'pk-box loose adding' }, list([], draft.el));
     }
-    outer.append(...boxes.map((b) => box(b, draftFor)));
-    // What is on the list without being in anything (beside containers, it goes under them where there is room).
-    if (loose.length) {
-      outer.append(el('section', { class: `pk-box loose${boxes.length ? ' pk-tail' : ''}`, 'aria-label': 'Not in a container', dataset: { container: '', key: 'loose' } },
-        boxes.length ? el('div', { class: 'pk-loose-head' }, 'Not in a container') : null, list(loose)));
-    }
+    // What is on the list without being in anything (beside containers, it goes under them where there is
+    // room). The linked lists come after the list's own: after its containers, or after its items when it
+    // has no containers for them to go under.
+    const looseBox = !loose.length ? null
+      : el('section', { class: `pk-box loose${boxes.length ? ' pk-tail' : ''}`, 'aria-label': 'Not in a container', dataset: { container: '', key: 'loose' } },
+        boxes.length || links.length ? el('div', { class: 'pk-loose-head' }, 'Not in a container') : null, list(loose));
+    const linkBoxes = links.map(([l, nodes]) => linkedBox(l, nodes));
+    outer.append(...boxes.map((b) => box(b, draftFor)), ...(boxes.length ? [...linkBoxes, looseBox] : [looseBox, ...linkBoxes]).filter(Boolean));
 
     root.setAttribute('aria-label', st.list.name);
     root.classList.toggle('no-meta', !st.showMeta);
-    if (!st.rows.length && !st.adding) {
+    if (!st.rows.length && !st.linked.length && !st.adding) {
       root.replaceChildren(el('div', { class: 'empty list-empty' },
         el('p', {}, 'This list is empty.'),
         el('p', {}, el('button', { type: 'button', class: 'primary', onClick: () => act.startAdd(null) }, icon('plus', { size: 14 }), 'Add the first item')),
         el('p', { class: 'muted' }, 'Start with a container (a car, a suitcase, a backpack) and add what goes inside it with the + at the end of its heading.')));
-    } else if (!st.visible.length && st.rows.length && !st.adding) {
+    } else if (!st.visible.length && (st.rows.length || st.linkedRows.length) && st.filtering && !st.adding) {
       root.replaceChildren(el('div', { class: 'empty list-empty' }, 'No entries match the filter.'));
     } else {
       // (The strip is somewhere to drop for the top level; it only shows while something is being dragged.)
@@ -581,13 +631,14 @@ export function boxesView(st, act) {
   // A row is draggable, but not by its text boxes and buttons: pressing one of those is for it alone.
   root.addEventListener('pointerdown', (e) => {
     const rowEl = e.target.closest('.row.entry');
-    if (rowEl && !rowEl.classList.contains('new')) rowEl.draggable = !e.target.closest('input, select, textarea, button');
+    if (rowEl && !rowEl.classList.contains('new')) rowEl.draggable = !rowEl.classList.contains('linked') && !e.target.closest('input, select, textarea, button');
   }, true);
 
   root.addEventListener('dragstart', (e) => {
     const rowEl = e.target.closest ? e.target.closest('.row.entry:not(.new)') : null;
     const node = rowEl ? st.tree.nodes.get(Number(rowEl.dataset.id)) : null;
     if (!node) return;
+    if (node.row.linked != null) { e.preventDefault(); return; } // a linked list's entries stay where that list has them
     dragging = node;
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', node.name);
@@ -684,7 +735,8 @@ export function boxesView(st, act) {
         return true;
       case 'Enter': {
         if (!curEl) return false;
-        const input = curEl.querySelector('.qty-input');
+        // (A linked list's entry: its notes, which are what is this list's to write.)
+        const input = curEl.querySelector(curEl.classList.contains('linked') ? '.notes-input' : '.qty-input');
         if (input) { input.focus(); input.select(); }
         return true;
       }

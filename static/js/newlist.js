@@ -1,4 +1,4 @@
-// The "New list" dialog: a name, the template flag, and what to start from:
+// The "New list" dialog: a name, a category, and what to start from:
 // nothing (an empty list), one list (a copy) or several, combined (everything
 // that is on any of them). The server does the combining
 // (internal/store/merge.go); the dialog asks it how many entries the result
@@ -6,33 +6,31 @@
 
 import { api } from './api.js';
 import { defaultStatus } from './state.js';
-import { el, toast, sentence, plural, byText } from './util.js';
+import { el, toast, sentence, plural } from './util.js';
 import { modal } from './widgets.js';
-import { listCategorySelect } from './listcats.js';
+import { listCategorySelect, listSections } from './listcats.js';
 
 /**
- * The lists to draw from, to tick: the templates first, then the ordinary
- * lists, each with how many entries it has. Several ticked lists are numbered
+ * The lists to draw from, to tick, under their categories when any is in one
+ * (as on the Lists page), each with how many entries it has. Several ticked lists are numbered
  * in the order they were ticked, which is the order the server takes them in.
  *
- *   const p = sourcePicker({ lists, picked: [3], label: 'Lists to start from', onChange() {} });
+ *   const p = sourcePicker({ lists, picked: [3], label: 'Lists to start from', onChange() {}, note(list) {} });
+ *   note(list)    something to say about a list after its name ('' for nothing)
  *   p.el          the element
  *   p.picked()    the ids ticked, in the order they were ticked
  */
-export function sourcePicker({ lists, picked: initial = [], label, onChange }) {
+export function sourcePicker({ lists, picked: initial = [], label, onChange, note = () => '' }) {
   let picked = initial.filter((id) => lists.some((l) => l.id === id));
   const box = el('div', { class: 'source-list', role: 'group', 'aria-label': label });
-  const groups = [
-    ['Templates', lists.filter((l) => l.is_template)],
-    ['Lists', lists.filter((l) => !l.is_template)],
-  ].filter(([, rows]) => rows.length);
+  const groups = listSections(lists);
 
   function render() {
     box.replaceChildren();
     if (!lists.length) { box.append(el('div', { class: 'combo-empty' }, 'There are no other lists yet.')); return; }
     for (const [title, rows] of groups) {
-      box.append(el('div', { class: 'multi-group' }, title));
-      for (const l of [...rows].sort((a, b) => byText(a.name, b.name))) {
+      if (title != null) box.append(el('div', { class: 'multi-group' }, title));
+      for (const l of rows) {
         const order = picked.indexOf(l.id);
         const tick = el('input', { type: 'checkbox', checked: order >= 0, dataset: { list: l.id }, onChange: () => {
           if (tick.checked) picked.push(l.id); else picked = picked.filter((id) => id !== l.id);
@@ -42,6 +40,7 @@ export function sourcePicker({ lists, picked: initial = [], label, onChange }) {
         } });
         box.append(el('label', { class: 'multi-opt source-opt' }, tick,
           el('span', { class: 'source-name' }, l.name),
+          note(l) ? el('span', { class: 'source-note muted' }, note(l)) : null,
           order >= 0 && picked.length > 1 ? el('span', { class: 'badge', title: 'The order the lists were ticked in: where two lists put a container in different places, the earlier one wins' }, order + 1) : null,
           el('span', { class: 'combo-hint' }, plural(l.rows, 'entry', 'entries'))));
       }
@@ -63,11 +62,10 @@ export function sourcePicker({ lists, picked: initial = [], label, onChange }) {
  *   });
  */
 export function openNewList({ lists, sources = [], name = '', category = null, onCreated }) {
-  let preview = null; // how many entries the ticked lists would give; null while that is being asked
+  let preview = null; // {rows, linked}: how many entries the ticked lists would give, and how many lists they link; null while that is being asked
   let previewSeq = 0;
 
   const nameIn = el('input', { type: 'text', id: 'new-list-name', value: name, maxlength: 127, autocomplete: 'off', placeholder: 'e.g. Paris 2027' });
-  const templateBox = el('input', { type: 'checkbox', id: 'new-list-template' });
   const categoryIn = listCategorySelect({ value: category, label: 'Category' });
   categoryIn.el.id = 'new-list-category';
   // In the order ticked: the first one wins disagreements.
@@ -78,17 +76,18 @@ export function openNewList({ lists, sources = [], name = '', category = null, o
   function renderSummary() {
     const picked = picker.picked();
     const def = defaultStatus();
-    const count = preview == null ? '' : `: ${plural(preview, 'entry', 'entries')}`;
+    const count = preview == null ? '' : `: ${plural(preview.rows, 'entry', 'entries')}`;
     let text;
     if (!picked.length) text = 'Nothing ticked: the list starts empty.';
     else if (picked.length === 1) text = `A copy of “${byId.get(picked[0]).name}”${count}.`;
     else text = `Everything that is on any of the ${picked.length} lists${count}. Where they put a container in different places, the list ticked first wins.`;
-    const anyPlain = picked.some((id) => !byId.get(id).is_template);
-    const anyTemplate = picked.some((id) => byId.get(id).is_template);
-    const notes = [];
-    if (anyTemplate) notes.push('Entries from a template keep the status the template gives them.');
-    if (anyPlain && def) notes.push(`Entries from ${anyTemplate ? 'the other lists' : 'a list that is not a template'} start as “${def.name}”.`);
-    summary.replaceChildren(text, notes.length ? el('br') : null, notes.join(' '));
+    // (Whatever statuses the entries have on the lists they come from: a new list has everything still to do.)
+    // (A list that links others hands its links on: the new list shows those lists too, as it does.)
+    const note = [
+      picked.length && def ? `Every entry starts as “${def.name}”.` : '',
+      preview?.linked ? `The new list also links the ${plural(preview.linked, 'list')} ${picked.length === 1 ? 'it links' : 'they link'}.` : '',
+    ].filter(Boolean).join(' ');
+    summary.replaceChildren(...(note ? [text, el('br'), note] : [text])); // (replaceChildren would write a null out as text)
   }
 
   async function refreshPreview() {
@@ -100,7 +99,7 @@ export function openNewList({ lists, sources = [], name = '', category = null, o
     try {
       const p = await api.previewList(picked);
       if (seq !== previewSeq) return;
-      preview = p.rows;
+      preview = p;
     } catch (e) {
       if (seq === previewSeq) toast(sentence(e.message));
       return;
@@ -116,7 +115,7 @@ export function openNewList({ lists, sources = [], name = '', category = null, o
     creating = true;
     let list;
     try {
-      list = await api.createList({ name: listName, is_template: templateBox.checked, list_category_id: categoryIn.value, sources: picker.picked() });
+      list = await api.createList({ name: listName, list_category_id: categoryIn.value, sources: picker.picked() });
     } catch (e) {
       toast(sentence(e.message));
       if (e.status === 409) { nameIn.classList.add('invalid'); nameIn.focus(); }
@@ -133,7 +132,6 @@ export function openNewList({ lists, sources = [], name = '', category = null, o
     body: [
       el('div', { class: 'field' }, el('label', { for: 'new-list-name' }, 'Name'), nameIn),
       el('div', { class: 'field' }, el('label', { for: 'new-list-category' }, 'Category'), categoryIn.el),
-      el('label', { class: 'check' }, templateBox, el('span', {}, 'Template'), el('span', { class: 'muted' }, '(a list meant to be copied from, such as “Camping Weekend”)')),
       el('div', { class: 'field' }, el('div', { class: 'field-label' }, 'Start from'), picker.el),
       summary,
     ],

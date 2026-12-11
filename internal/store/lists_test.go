@@ -239,12 +239,6 @@ func (f *fx) list(name string, lines ...string) int64 {
 	return f.newList(store.NewList{Name: name}, lines...)
 }
 
-// template is list for a list flagged as a template.
-func (f *fx) template(name string, lines ...string) int64 {
-	f.t.Helper()
-	return f.newList(store.NewList{Name: name, IsTemplate: true}, lines...)
-}
-
 func (f *fx) newList(n store.NewList, lines ...string) int64 {
 	f.t.Helper()
 	d, err := f.st.CreateList(context.Background(), n)
@@ -362,16 +356,16 @@ func TestCreateListFromScratch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.ID != 1 || d.Name != "Park Day" || d.IsTemplate || d.Rows != 0 {
+	if d.ID != 1 || d.Name != "Park Day" || d.ListCategoryID != nil || d.Rows != 0 {
 		t.Fatalf("created %+v", d)
 	}
 	if d.Contents == nil || len(d.Contents) != 0 || d.StatusCounts == nil || len(d.StatusCounts) != 0 {
 		t.Fatalf("an empty list should have empty, non-nil contents and status counts: %+v", d)
 	}
 	// An empty set of sources is from scratch too.
-	tpl, err := st.CreateList(ctx, store.NewList{Name: "Weekend", IsTemplate: true, Sources: []int64{}})
-	if err != nil || !tpl.IsTemplate || tpl.ID != 2 || tpl.Rows != 0 {
-		t.Fatalf("template: %+v, %v", tpl, err)
+	weekend, err := st.CreateList(ctx, store.NewList{Name: "Weekend", Sources: []int64{}})
+	if err != nil || weekend.ID != 2 || weekend.Rows != 0 {
+		t.Fatalf("no sources: %+v, %v", weekend, err)
 	}
 	if _, err := st.CreateList(ctx, store.NewList{Name: strings.Repeat("é", 127)}); err != nil {
 		t.Fatalf("a name of 127 characters: %v", err)
@@ -390,7 +384,7 @@ func TestCreateListFromScratch(t *testing.T) {
 		wantValidation(t, fmt.Sprintf("create %+v", c.n), err, c.mention)
 	}
 	for _, name := range []string{"Park Day", " Park Day  ", "Weekend"} {
-		_, err := st.CreateList(ctx, store.NewList{Name: name, IsTemplate: true})
+		_, err := st.CreateList(ctx, store.NewList{Name: name})
 		wantConflict(t, "duplicate "+name, err, "there is already a list with that name")
 	}
 	lists, err := st.ListLists(ctx)
@@ -404,7 +398,8 @@ func TestCreateListFromSources(t *testing.T) {
 	ctx := context.Background()
 	campLines := []string{"car @packed", "bag in car @packed", "socks in bag x2 pairs @missing #wool", "lamp in car", "towel in bag"}
 	cityLines := []string{"bag @packed", "socks in bag x4 pairs @packed", "comb in bag @packed", "kit in bag", "towel in kit x2"}
-	camp := fx.template("Camping", campLines...)
+	campReset := []string{"car", "bag in car", "socks in bag x2 pairs #wool", "lamp in car", "towel in bag"}
+	camp := fx.list("Camping", campLines...)
 	city := fx.list("City Break", cityLines...)
 
 	create := func(name string, sources ...int64) *store.ListDetail {
@@ -424,24 +419,22 @@ func TestCreateListFromSources(t *testing.T) {
 		// Everything on either. The bag stays in the car, where the first
 		// list has it, and what the second packs into it follows; the socks
 		// in it are two rows, since only one pair has notes (with the same
-		// notes they would be one). The template's rows keep their statuses;
-		// the ordinary list's start at the default.
+		// notes they would be one). Every row starts at the default status,
+		// whatever status it has on its list.
 		{"Both", []int64{camp, city},
-			[]string{"car @packed", "bag in car @packed", "socks in bag x2 pairs @missing #wool", "lamp in car", "towel in bag",
-				"socks in bag x4 pairs", "comb in bag", "kit in bag", "towel in kit x2"}},
+			append(append([]string{}, campReset...), "socks in bag x4 pairs", "comb in bag", "kit in bag", "towel in kit x2")},
 		{"Both, city first", []int64{city, camp},
 			[]string{"bag", "socks in bag x4 pairs", "comb in bag", "kit in bag", "towel in kit x2",
-				"car @packed", "socks in bag x2 pairs @missing #wool", "lamp in car", "towel in bag"}},
-		// One source is a copy (an ordinary list's statuses reset).
-		{"Copy of a template", []int64{camp}, campLines},
+				"car", "socks in bag x2 pairs #wool", "lamp in car", "towel in bag"}},
+		// One source is a copy, with its statuses reset.
+		{"Copy of camping", []int64{camp}, campReset},
 		{"Copy of a list", []int64{city},
 			[]string{"bag", "socks in bag x4 pairs", "comb in bag", "kit in bag", "towel in kit x2"}},
 		// A list named twice counts once.
 		{"Repeated", []int64{city, city, city},
 			[]string{"bag", "socks in bag x4 pairs", "comb in bag", "kit in bag", "towel in kit x2"}},
 		{"Both, repeated", []int64{camp, city, camp, city},
-			[]string{"car @packed", "bag in car @packed", "socks in bag x2 pairs @missing #wool", "lamp in car", "towel in bag",
-				"socks in bag x4 pairs", "comb in bag", "kit in bag", "towel in kit x2"}},
+			append(append([]string{}, campReset...), "socks in bag x4 pairs", "comb in bag", "kit in bag", "towel in kit x2")},
 	}
 	for _, c := range cases {
 		d := create(c.name, c.sources...)
@@ -460,8 +453,8 @@ func TestCreateListFromSources(t *testing.T) {
 			}
 			counts[row.StatusID]++
 		}
-		if d.Rows != len(c.want) || !reflect.DeepEqual(d.StatusCounts, counts) || d.IsTemplate {
-			t.Errorf("%s: rows %d, status counts %v, template %v", c.name, d.Rows, d.StatusCounts, d.IsTemplate)
+		if d.Rows != len(c.want) || !reflect.DeepEqual(d.StatusCounts, counts) {
+			t.Errorf("%s: rows %d, status counts %v", c.name, d.Rows, d.StatusCounts)
 		}
 	}
 
@@ -470,15 +463,9 @@ func TestCreateListFromSources(t *testing.T) {
 	both := fx.get(3)
 	fx.patch(both.Contents[0].ID, `{"quantity": 9}`)
 	fx.del(fx.row(both.ID, "bag in car").ID, false)
-	fx.want(both.ID, "car x9 @packed", "lamp in car")
+	fx.want(both.ID, "car x9", "lamp in car")
 	fx.want(camp, campLines...)
 	fx.want(city, cityLines...)
-
-	// The new list's template flag is its own, not its sources'.
-	d, err := fx.st.CreateList(ctx, store.NewList{Name: "Template from a list", IsTemplate: true, Sources: []int64{city}})
-	if err != nil || !d.IsTemplate || d.Rows != 5 {
-		t.Fatalf("template from a list: %+v, %v", d, err)
-	}
 
 	// Empty sources make an empty list, and add nothing to another.
 	empty := fx.list("Empty")
@@ -528,7 +515,7 @@ func TestCreateListRefused(t *testing.T) {
 func TestPreviewMerge(t *testing.T) {
 	fx := newFx(t)
 	ctx := context.Background()
-	camp := fx.template("Camping", "car", "bag in car", "kit in bag", "socks in bag x2", "socks in kit", "comb in kit", "lamp in car", "towel in car")
+	camp := fx.list("Camping", "car", "bag in car", "kit in bag", "socks in bag x2", "socks in kit", "comb in kit", "lamp in car", "towel in car")
 	city := fx.list("City Break", "bag", "socks in bag x4", "comb in bag", "towel")
 	beach := fx.list("Beach", "crate", "towel in crate", "socks in crate", "bag in crate", "lamp in bag")
 	empty := fx.list("Empty")
@@ -592,8 +579,9 @@ func TestPreviewMerge(t *testing.T) {
 func TestListsOfItem(t *testing.T) {
 	fx := newFx(t)
 	ctx := context.Background()
+	tpl := rowID(mustCreate(t, fx.st, "list_categories", `{"name": "Template"}`))
 	zoo := fx.list("zoo trip", "bag", "socks in bag", "socks in bag #wool", "socks")
-	camp := fx.template("Camping", "car", "bag in car", "socks in bag x4")
+	camp := fx.newList(store.NewList{Name: "Camping", ListCategoryID: &tpl}, "car", "bag in car", "socks in bag x4")
 	alps := fx.list("Alps", "socks x2", "comb")
 	fx.list("Empty")
 
@@ -608,20 +596,24 @@ func TestListsOfItem(t *testing.T) {
 		}
 		out := []string{}
 		for _, l := range lists {
-			out = append(out, fmt.Sprintf("%d %s template=%v x%d", l.ID, l.Name, l.IsTemplate, l.Entries))
+			in := "-"
+			if l.ListCategoryID != nil {
+				in = fmt.Sprint(*l.ListCategoryID)
+			}
+			out = append(out, fmt.Sprintf("%d %s in %s x%d", l.ID, l.Name, in, l.Entries))
 		}
 		return out
 	}
-	// The ordinary lists by name (whatever the case), then the templates;
-	// each once, however many entries of the item it has.
+	// The lists by name (whatever the case), each with its category and
+	// once, however many entries of the item it has.
 	want := []string{
-		fmt.Sprintf("%d Alps template=false x1", alps), fmt.Sprintf("%d zoo trip template=false x3", zoo), fmt.Sprintf("%d Camping template=true x1", camp),
+		fmt.Sprintf("%d Alps in - x1", alps), fmt.Sprintf("%d Camping in %d x1", camp, tpl), fmt.Sprintf("%d zoo trip in - x3", zoo),
 	}
 	if got := of(fx.socks); !reflect.DeepEqual(got, want) {
 		t.Errorf("lists of the socks:\n got  %q\n want %q", got, want)
 	}
 	// A container counts where it is itself an entry.
-	if got, want := of(fx.bag), []string{fmt.Sprintf("%d zoo trip template=false x1", zoo), fmt.Sprintf("%d Camping template=true x1", camp)}; !reflect.DeepEqual(got, want) {
+	if got, want := of(fx.bag), []string{fmt.Sprintf("%d Camping in %d x1", camp, tpl), fmt.Sprintf("%d zoo trip in - x1", zoo)}; !reflect.DeepEqual(got, want) {
 		t.Errorf("lists of the bag: %q, want %q", got, want)
 	}
 	if got := of(fx.towel); len(got) != 0 {
@@ -665,7 +657,7 @@ func TestListCategories(t *testing.T) {
 	if err != nil || category(paris) != trips {
 		t.Fatalf("create in a category: %+v, %v", paris, err)
 	}
-	camp := fx.template("Camping", "bag", "socks in bag")
+	camp := fx.list("Camping", "bag", "socks in bag")
 	if d := fx.get(camp); d.ListCategoryID != nil {
 		t.Fatalf("a list made without a category is in %d", *d.ListCategoryID)
 	}
@@ -687,14 +679,14 @@ func TestListCategories(t *testing.T) {
 
 	// It is moved, taken out, and left alone by the other fields.
 	d, err := update(camp, fmt.Sprintf(`{"list_category_id": %d}`, work))
-	if err != nil || category(d) != work || d.Name != "Camping" || !d.IsTemplate || d.Rows != 2 {
+	if err != nil || category(d) != work || d.Name != "Camping" || d.Rows != 2 {
 		t.Fatalf("move: %+v, %v", d, err)
 	}
 	if d, err = update(camp, `{"name": "Camp"}`); err != nil || category(d) != work {
 		t.Fatalf("rename: %+v, %v", d, err)
 	}
-	if d, err = update(camp, fmt.Sprintf(`{"list_category_id": %d, "is_template": false}`, trips)); err != nil || category(d) != trips || d.IsTemplate {
-		t.Fatalf("move with the flag: %+v, %v", d, err)
+	if d, err = update(camp, fmt.Sprintf(`{"list_category_id": %d, "comments": "for the roof box"}`, trips)); err != nil || category(d) != trips || d.Name != "Camp" {
+		t.Fatalf("move with another field: %+v, %v", d, err)
 	}
 	for body, mention := range map[string]string{
 		`{"list_category_id": 99}`:              "list_category_id: there is no list category 99",
@@ -752,6 +744,190 @@ func TestListCategories(t *testing.T) {
 	}
 }
 
+// ---------------------------------------------------------------- list statuses
+
+// A list's own status (how far along it is), not that of its entries: a
+// reference table with an icon and a colour, as an item category has.
+func TestListStatuses(t *testing.T) {
+	fx := newFx(t)
+	ctx := context.Background()
+	sts := store.RefTableByKey("list_statuses")
+	// Listed in the order they were made, not by name.
+	wip := mustCreate(t, fx.st, "list_statuses", `{"name": "  In-Progress ", "icon": " progress-pencil ", "color": "#F57C00"}`)
+	if wip["name"] != "In-Progress" || wip["icon"] != "progress-pencil" || wip["color"] != "#f57c00" ||
+		!strings.HasPrefix(wip["icon_path"].(string), "M") || num(wip["list_count"]) != 0 {
+		t.Fatalf("created %v", wip)
+	}
+	if got := rowKeys(wip); !reflect.DeepEqual(got, []string{"color", "icon", "icon_path", "id", "list_count", "name"}) {
+		t.Fatalf("keys of a list status: %v", got)
+	}
+	inProgress := rowID(wip)
+	final := rowID(mustCreate(t, fx.st, "list_statuses", `{"name": "Final"}`))
+	draft := rowID(mustCreate(t, fx.st, "list_statuses", `{"name": "draft"}`))
+	if got := rowNames(mustList(t, fx.st, "list_statuses")); !reflect.DeepEqual(got, []string{"In-Progress", "Final", "draft"}) {
+		t.Fatalf("list statuses: %v", got)
+	}
+	_, err := fx.st.CreateRef(ctx, sts, fields(t, `{"name": "Final"}`))
+	wantConflict(t, "a second status of the name", err, "there is already a list status with that name")
+	_, err = fx.st.CreateRef(ctx, sts, fields(t, `{"name": " "}`))
+	wantValidation(t, "a status with no name", err, "name is required")
+
+	// The icon and the colour: both optional, partial, cleared by null or "".
+	plain := mustList(t, fx.st, "list_statuses")[1]
+	if plain["icon"] != nil || plain["color"] != nil || plain["icon_path"] != nil {
+		t.Fatalf("a status with neither: %v", plain)
+	}
+	if row := mustUpdate(t, fx.st, "list_statuses", final, `{"icon": "check-decagram", "color": "2e7d32"}`); row["icon"] != "check-decagram" || row["color"] != "#2e7d32" || row["name"] != "Final" {
+		t.Fatalf("icon and colour given: %v", row)
+	}
+	if row := mustUpdate(t, fx.st, "list_statuses", draft, `{"color": "abcdef"}`); row["icon"] != nil || row["color"] != "#abcdef" {
+		t.Fatalf("colour alone: %v", row)
+	}
+	if row := mustUpdate(t, fx.st, "list_statuses", draft, `{"color": null, "icon": ""}`); row["icon"] != nil || row["color"] != nil || row["icon_path"] != nil {
+		t.Fatalf("cleared: %v", row)
+	}
+	// A row sent back as it was read (the extras included) is fine.
+	if _, err := fx.st.UpdateRef(ctx, sts, draft, fields(t, `{"name": "Draft", "icon": "pencil-outline", "color": null, "icon_path": "M0", "list_count": 0}`)); err != nil {
+		t.Fatalf("a row sent back: %v", err)
+	}
+	for js, mention := range map[string]string{
+		`{"icon": "no-such-icon-at-all"}`: `there is no icon "no-such-icon-at-all"`,
+		`{"icon": "Progress Pencil"}`:     "there is no icon",
+		`{"icon": 7}`:                     "icon must be text",
+		`{"color": "orange"}`:             "must be a hex colour",
+		`{"name": "In-Progress"}`:         "there is already a list status with that name",
+		`{"lists": 1}`:                    `unknown field "lists"`,
+	} {
+		_, err := fx.st.UpdateRef(ctx, sts, draft, fields(t, js))
+		if strings.Contains(mention, "already") {
+			wantConflict(t, js, err, mention)
+		} else {
+			wantValidation(t, js, err, mention)
+		}
+	}
+	// The database holds to the forms too.
+	for _, sql := range []string{
+		`UPDATE List_Statuses SET Icon = 'Bad Name' WHERE ID = $1`,
+		`UPDATE List_Statuses SET Color = 'XYZ123' WHERE ID = $1`,
+	} {
+		if _, err := fx.st.Pool.Exec(ctx, sql, draft); err == nil {
+			t.Errorf("%s: accepted", sql)
+		}
+	}
+
+	status := func(d *store.ListDetail) int64 {
+		if d.ListStatusID == nil {
+			return 0
+		}
+		return *d.ListStatusID
+	}
+	update := func(id int64, js string) (*store.ListDetail, error) { return fx.st.UpdateList(ctx, id, fields(t, js)) }
+
+	// A list is made with a status, or with none.
+	paris, err := fx.st.CreateList(ctx, store.NewList{Name: "Paris", ListStatusID: &inProgress})
+	if err != nil || status(paris) != inProgress || paris.ListCategoryID != nil {
+		t.Fatalf("create with a status: %+v, %v", paris, err)
+	}
+	camp := fx.list("Camping", "bag", "socks in bag")
+	if d := fx.get(camp); d.ListStatusID != nil {
+		t.Fatalf("a list made without a status has %d", *d.ListStatusID)
+	}
+	// One made from other lists has the status it is given, not theirs.
+	if d, err := fx.st.CreateList(ctx, store.NewList{Name: "From Paris", Sources: []int64{paris.ID}}); err != nil || d.ListStatusID != nil {
+		t.Fatalf("a copy: %+v, %v", d, err)
+	}
+	fromCamp, err := fx.st.CreateList(ctx, store.NewList{Name: "From camp", Sources: []int64{camp}, ListStatusID: &final})
+	if err != nil || status(fromCamp) != final || fromCamp.Rows != 2 {
+		t.Fatalf("a copy with a status: %+v, %v", fromCamp, err)
+	}
+	for _, id := range []int64{99, 0, -1, pastSmallint, pastInt} {
+		_, err := fx.st.CreateList(ctx, store.NewList{Name: "Nowhere", ListStatusID: &id})
+		wantValidation(t, fmt.Sprintf("create with status %d", id), err, fmt.Sprintf("list_status_id: there is no list status %d", id))
+	}
+	if n := fx.count(`SELECT count(*) FROM Lists WHERE Name = 'Nowhere'`); n != 0 {
+		t.Fatalf("a refused create left %d lists", n)
+	}
+
+	// It is set, changed, and left alone by the other fields (the category
+	// included, and the other way round).
+	d, err := update(camp, fmt.Sprintf(`{"list_status_id": %d}`, final))
+	if err != nil || status(d) != final || d.Name != "Camping" || d.Rows != 2 {
+		t.Fatalf("set: %+v, %v", d, err)
+	}
+	trips := rowID(mustCreate(t, fx.st, "list_categories", `{"name": "Trips"}`))
+	if d, err = update(camp, fmt.Sprintf(`{"name": "Camp", "list_category_id": %d}`, trips)); err != nil || status(d) != final || d.ListCategoryID == nil {
+		t.Fatalf("rename and categorise: %+v, %v", d, err)
+	}
+	if d, err = update(camp, fmt.Sprintf(`{"list_status_id": %d, "comments": "for the roof box"}`, inProgress)); err != nil ||
+		status(d) != inProgress || d.Name != "Camp" || d.ListCategoryID == nil || *d.ListCategoryID != trips {
+		t.Fatalf("change with another field: %+v, %v", d, err)
+	}
+	for body, mention := range map[string]string{
+		`{"list_status_id": 99}`:              "list_status_id: there is no list status 99",
+		`{"list_status_id": 40000}`:           "list_status_id: there is no list status 40000",
+		`{"list_status_id": "Final"}`:         "list_status_id",
+		`{"list_status_id": 1.5}`:             "list_status_id",
+		`{"name": "X", "list_status_id": 99}`: "list_status_id: there is no list status 99",
+		`{"list_status_id": 1, "name": ""}`:   "name is required",
+		`{"list_status": 1}`:                  `list_status`,
+	} {
+		_, err := update(camp, body)
+		wantValidation(t, "update "+body, err, mention)
+	}
+	if d := fx.get(camp); status(d) != inProgress || d.Name != "Camp" {
+		t.Fatalf("after the refused updates: %+v", d)
+	}
+
+	// An import does not take the sources' statuses either.
+	fresh := fx.list("Fresh")
+	if in, err := fx.st.ImportLists(ctx, fresh, []int64{paris.ID, camp}); err != nil || in.List.ListStatusID != nil || in.List.Rows != 2 {
+		t.Fatalf("import: %+v, %v", in, err)
+	}
+
+	// The listing carries it, and the statuses count their lists.
+	has := map[string]int64{}
+	lists, err := fx.st.ListLists(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range lists {
+		if l.ListStatusID != nil {
+			has[l.Name] = *l.ListStatusID
+		}
+	}
+	if !reflect.DeepEqual(has, map[string]int64{"Paris": inProgress, "Camp": inProgress, "From camp": final}) {
+		t.Fatalf("statuses in the listing: %v", has)
+	}
+	counts := map[string]int64{}
+	for _, r := range mustList(t, fx.st, "list_statuses") {
+		counts[r["name"].(string)] = num(r["list_count"])
+	}
+	if !reflect.DeepEqual(counts, map[string]int64{"In-Progress": 2, "Final": 1, "Draft": 0}) {
+		t.Fatalf("list counts: %v", counts)
+	}
+	if d, err = update(camp, `{"list_status_id": null}`); err != nil || d.ListStatusID != nil || d.ListCategoryID == nil {
+		t.Fatalf("status cleared: %+v, %v", d, err)
+	}
+
+	// Deleting a status in use deletes no list: its lists have none.
+	if err := fx.st.DeleteRef(ctx, sts, inProgress); err != nil {
+		t.Fatalf("delete a status a list has: %v", err)
+	}
+	if d := fx.get(paris.ID); d.ListStatusID != nil || d.Name != "Paris" {
+		t.Fatalf("the list after its status was deleted: %+v", d)
+	}
+	wantNotFound(t, "a second delete", fx.st.DeleteRef(ctx, sts, inProgress))
+	_, err = fx.st.UpdateList(ctx, paris.ID, fields(t, fmt.Sprintf(`{"list_status_id": %d}`, inProgress)))
+	wantValidation(t, "the deleted status", err, fmt.Sprintf("list_status_id: there is no list status %d", inProgress))
+	// Deleting a list leaves its status.
+	if err := fx.st.DeleteList(ctx, fromCamp.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := rowNames(mustList(t, fx.st, "list_statuses")); !reflect.DeepEqual(got, []string{"Final", "Draft"}) {
+		t.Fatalf("list statuses at the end: %v", got)
+	}
+}
+
 // ---------------------------------------------------------------- import
 
 func TestImportLists(t *testing.T) {
@@ -759,7 +935,7 @@ func TestImportLists(t *testing.T) {
 	ctx := context.Background()
 	campLines := []string{"car @packed", "bag in car @packed", "socks in bag x5 pairs @missing", "lamp in car @packed", "kit in bag/pocket", "comb in kit"}
 	cityLines := []string{"bag @packed", "socks in bag x4 pairs @packed", "socks in bag @packed #wool", "comb in bag x2 @packed", "towel x3 @missing"}
-	camp := fx.template("Camping", campLines...)
+	camp := fx.list("Camping", campLines...)
 	city := fx.list("City Break", cityLines...)
 	trip := fx.list("Trip", "crate @packed", "bag in crate @missing", "socks in bag/lid x2 pairs @packed", "comb in bag x9 @packed", "towel x1")
 	before := fx.get(trip).Contents
@@ -781,10 +957,10 @@ func TestImportLists(t *testing.T) {
 	// The trip's own entries are the rows they were: the bag still in the
 	// crate, the socks in its lid and packed, with the most any list has;
 	// the towels as many as the city list's. What the others pack into the
-	// bag is in it. The template's entries keep their statuses; the city
-	// list's start at the default.
+	// bag is in it, at the default status whatever status it has on its
+	// list.
 	want := []string{"crate @packed", "bag in crate @missing", "socks in bag/lid x5 pairs @packed", "comb in bag x9 @packed", "towel x3",
-		"car @packed", "lamp in car @packed", "kit in bag/pocket", "comb in kit", "socks in bag #wool"}
+		"car", "lamp in car", "kit in bag/pocket", "comb in kit", "socks in bag #wool"}
 	// (The city list's comb in the bag is there already, with more.)
 	if lines := fx.lines(got.List.Contents); !reflect.DeepEqual(lines, want) {
 		t.Errorf("import:\n got  %q\n want %q", lines, want)
@@ -825,9 +1001,10 @@ func TestImportLists(t *testing.T) {
 	if in, err := fx.st.ImportLists(ctx, city, []int64{empty}); err != nil || in.Added != 0 || in.Raised != 0 || in.List.Rows != len(cityLines) {
 		t.Errorf("import of an empty list: %+v, %v", in, err)
 	}
-	// Into a template: the same rules.
+	// Into one of the sources: the same rules (its own statuses kept, the
+	// city list's reset).
 	if in, err := fx.st.ImportLists(ctx, camp, []int64{city}); err != nil || in.Added != 3 || in.Raised != 0 {
-		t.Errorf("into a template: %+v, %v", in, err)
+		t.Errorf("into a source: %+v, %v", in, err)
 	} else {
 		fx.want(camp, append(append([]string{}, campLines...), "socks in bag #wool", "comb in bag x2", "towel x3")...)
 	}
@@ -839,7 +1016,7 @@ func TestImportLists(t *testing.T) {
 func TestListsWithContainerCopiesCombineAndImport(t *testing.T) {
 	fx := newFx(t)
 	ctx := context.Background()
-	camp := fx.template("Camping", "car", "bag in car @packed #red", "socks in bag x2", "bag #blue", "comb in bag~blue")
+	camp := fx.list("Camping", "car", "bag in car @packed #red", "socks in bag x2", "bag #blue", "comb in bag~blue")
 	city := fx.list("City Break", "bag #red", "socks in bag x5", "towel in bag", "bag", "lamp in bag~", "kit in bag~red", "comb in kit")
 	trip := fx.list("Trip", "crate", "bag in crate #red", "socks in bag")
 
@@ -850,7 +1027,7 @@ func TestListsWithContainerCopiesCombineAndImport(t *testing.T) {
 	// The red bag is one (in the car, where the first list has it) with the
 	// most socks either has and the second list's towel and kit; the blue
 	// one and the one without notes are their own.
-	want := []string{"car", "bag in car @packed #red", "socks in bag~red x5", "bag #blue", "comb in bag~blue",
+	want := []string{"car", "bag in car #red", "socks in bag~red x5", "bag #blue", "comb in bag~blue",
 		"towel in bag~red", "bag", "lamp in bag~", "kit in bag~red", "comb in kit"}
 	if got := fx.lines(both.Contents); !reflect.DeepEqual(got, want) {
 		t.Errorf("both:\n got  %q\n want %q", got, want)
@@ -963,7 +1140,7 @@ func TestListListsAndGetList(t *testing.T) {
 	}
 
 	paris := fx.list("paris 2027", "bag @packed", "socks in bag @packed", "comb in bag", "towel @missing")
-	park := fx.template("Park Day")
+	park := fx.list("Park Day")
 	alps := fx.list("Alps", "car", "lamp in car")
 	zoo := fx.list("Zoo", "socks @missing")
 
@@ -973,10 +1150,10 @@ func TestListListsAndGetList(t *testing.T) {
 	}
 	// By name, without regard to case; statuses nothing has are left out.
 	want := []store.List{
-		{ID: alps, Name: "Alps", Rows: 2, StatusCounts: map[int64]int{fx.stored: 2}},
-		{ID: paris, Name: "paris 2027", Rows: 4, StatusCounts: map[int64]int{fx.stored: 1, fx.packed: 2, fx.missing: 1}},
-		{ID: park, Name: "Park Day", IsTemplate: true, Rows: 0, StatusCounts: map[int64]int{}},
-		{ID: zoo, Name: "Zoo", Rows: 1, StatusCounts: map[int64]int{fx.missing: 1}},
+		{ID: alps, Name: "Alps", Rows: 2, StatusCounts: map[int64]int{fx.stored: 2}, Links: []int64{}},
+		{ID: paris, Name: "paris 2027", Rows: 4, StatusCounts: map[int64]int{fx.stored: 1, fx.packed: 2, fx.missing: 1}, Links: []int64{}},
+		{ID: park, Name: "Park Day", Rows: 0, StatusCounts: map[int64]int{}, Links: []int64{}},
+		{ID: zoo, Name: "Zoo", Rows: 1, StatusCounts: map[int64]int{fx.missing: 1}, Links: []int64{}},
 	}
 	if !reflect.DeepEqual(lists, want) {
 		t.Fatalf("lists:\n got  %+v\n want %+v", lists, want)
@@ -996,8 +1173,8 @@ func TestListListsAndGetList(t *testing.T) {
 	if !reflect.DeepEqual(d.Contents, wantRows) {
 		t.Fatalf("contents:\n got  %+v\n want %+v", d.Contents, wantRows)
 	}
-	if d := fx.get(park); d.Contents == nil || len(d.Contents) != 0 || !d.IsTemplate {
-		t.Fatalf("empty template: %+v", d)
+	if d := fx.get(park); d.Contents == nil || len(d.Contents) != 0 {
+		t.Fatalf("empty list: %+v", d)
 	}
 
 	for _, id := range []int64{999, 0, -1, pastSmallint, pastInt} {
@@ -1012,27 +1189,24 @@ func TestUpdateList(t *testing.T) {
 	fx := newFx(t)
 	ctx := context.Background()
 	trip := fx.list("Trip", "bag", "socks in bag x2 @packed")
-	other := fx.template("Other")
+	other := fx.list("Other")
 	update := func(id int64, js string) (*store.ListDetail, error) {
 		return fx.st.UpdateList(ctx, id, fields(t, js))
 	}
 
 	// Each field on its own leaves the other; the list comes back whole.
 	d, err := update(trip, `{"name": "  Road Trip "}`)
-	if err != nil || d.Name != "Road Trip" || d.IsTemplate || d.ID != trip {
+	if err != nil || d.Name != "Road Trip" || d.ID != trip {
 		t.Fatalf("rename: %+v, %v", d, err)
 	}
 	if got := fx.lines(d.Contents); !reflect.DeepEqual(got, []string{"bag", "socks in bag x2 @packed"}) || d.Rows != 2 ||
 		!reflect.DeepEqual(d.StatusCounts, map[int64]int{fx.stored: 1, fx.packed: 1}) {
 		t.Fatalf("rename should return the list with its contents: %+v", d)
 	}
-	if d, err = update(trip, `{"is_template": true}`); err != nil || d.Name != "Road Trip" || !d.IsTemplate {
-		t.Fatalf("flag: %+v, %v", d, err)
-	}
-	if d, err = update(trip, `{"name": "Trip", "is_template": false}`); err != nil || d.Name != "Trip" || d.IsTemplate {
+	if d, err = update(trip, `{"name": "Trip", "comments": "for the 14th"}`); err != nil || d.Name != "Trip" || d.Comments == nil || *d.Comments != "for the 14th" {
 		t.Fatalf("both: %+v, %v", d, err)
 	}
-	if d, err = update(trip, `{}`); err != nil || d.Name != "Trip" || d.IsTemplate || d.Rows != 2 {
+	if d, err = update(trip, `{}`); err != nil || d.Name != "Trip" || d.Comments == nil || d.Rows != 2 {
 		t.Fatalf("nothing: %+v, %v", d, err)
 	}
 	// Its own name is not a duplicate.
@@ -1052,13 +1226,13 @@ func TestUpdateList(t *testing.T) {
 		{`{"name": null}`, "name is required"},
 		{`{"name": 7}`, "name must be text"},
 		{`{"name": "` + strings.Repeat("n", 128) + `"}`, "name is too long"},
-		{`{"is_template": "yes"}`, "is_template must be true or false"},
-		{`{"is_template": null}`, "is_template must be true or false"},
-		{`{"is_template": 1}`, "is_template must be true or false"},
+		// There is no template flag: a list is a template by its category.
+		{`{"is_template": true}`, `unknown field "is_template" for a list`},
+		{`{"is_template": false}`, `unknown field "is_template" for a list`},
 		{`{"name": "Trip", "contents": []}`, `unknown field "contents" for a list`},
 		{`{"id": 9}`, `unknown field "id"`},
 		// One bad field refuses the whole change.
-		{`{"name": "Renamed", "is_template": "no"}`, "is_template must be true or false"},
+		{`{"name": "Renamed", "list_category_id": 99}`, "list_category_id: there is no list category 99"},
 	}
 	for _, c := range bad {
 		_, err := update(trip, c.body)
@@ -1066,18 +1240,18 @@ func TestUpdateList(t *testing.T) {
 	}
 	_, err = update(trip, `{"name": " Other "}`)
 	wantConflict(t, "rename to a taken name", err, "there is already a list with that name")
-	_, err = update(trip, `{"is_template": true, "name": "Other"}`)
-	wantConflict(t, "rename to a taken name with a flag", err, "there is already a list with that name")
+	_, err = update(trip, `{"comments": "renamed", "name": "Other"}`)
+	wantConflict(t, "rename to a taken name with another field", err, "there is already a list with that name")
 
-	if d := fx.get(trip); d.Name != "Trip" || d.IsTemplate {
+	if d := fx.get(trip); d.Name != "Trip" || d.Comments == nil || *d.Comments != "for the 14th" {
 		t.Fatalf("refused updates changed the list: %+v", d.List)
 	}
-	if d := fx.get(other); d.Name != "Other" || !d.IsTemplate {
+	if d := fx.get(other); d.Name != "Other" || d.Comments != nil {
 		t.Fatalf("the other list changed: %+v", d.List)
 	}
 
 	for _, id := range []int64{999, pastSmallint, pastInt} {
-		for _, body := range []string{`{"name": "Nowhere"}`, `{"is_template": true}`, `{}`} {
+		for _, body := range []string{`{"name": "Nowhere"}`, `{"comments": "x"}`, `{}`} {
 			_, err := update(id, body)
 			wantNotFound(t, fmt.Sprintf("update list %d %s", id, body), err)
 		}

@@ -25,7 +25,7 @@
 
 import { api } from '../api.js';
 import { ref, reloadRef, statuses, statusForKey, compartmentsOf } from '../state.js';
-import { el, toast, sentence, plural, fold, typingTarget, prefs, byText } from '../util.js';
+import { el, toast, sentence, plural, fold, typingTarget, prefs } from '../util.js';
 import { icon } from '../icons.js';
 import { menuButton, multiSelect, modal, popover, overlayOpen, promptText } from '../widgets.js';
 import { statusChip, countByStatus } from '../status.js';
@@ -34,7 +34,8 @@ import { normalizeSort, sortButton } from '../list/sort.js';
 import { boxesView } from '../list/boxes.js';
 import { openNewList } from '../newlist.js';
 import { openImport } from '../importlists.js';
-import { listCategorySelect, listCategoryName } from '../listcats.js';
+import { listCategorySelect, listCategoryName, listSections } from '../listcats.js';
+import { listStatusPick, listStatusName, openListStatusMenu } from '../liststatus.js';
 import { editItemDialog } from '../list/additem.js';
 
 export async function mount(ctx) {
@@ -52,8 +53,14 @@ export async function mount(ctx) {
   // ---------------------------------------------------------------- state
 
   const st = {
-    list: { id: detail.id, name: detail.name, is_template: detail.is_template, list_category_id: detail.list_category_id, comments: detail.comments ?? '' },
-    rows: detail.contents,
+    list: { id: detail.id, name: detail.name, list_category_id: detail.list_category_id, list_status_id: detail.list_status_id ?? null, comments: detail.comments ?? '' },
+    rows: detail.contents, // the list's own entries
+    // The lists it links (importlists.js, "Link"): [{list_id, name, direct, contents}], each one's entries as they
+    // are on that list now, with the status and notes they have on this one. linkedRows is those entries, each
+    // marked with the list it is from (row.linked); they are drawn (model.js) but only their status and notes are
+    // changed here, and nothing is added to them or moved among them.
+    linked: [],
+    linkedRows: [],
     tree: null,
     visible: [],          // the nodes that are drawn, in reading order
     selected: null,       // an entry's id
@@ -68,16 +75,28 @@ export async function mount(ctx) {
   };
   ctx.setTitle(st.list.name);
 
-  const rowById = (rowId) => st.rows.find((r) => r.id === rowId);
+  /** Take the list as the server has it: its own entries and those of the lists it links. */
+  function take(d) {
+    st.rows = d.contents;
+    st.linked = d.linked ?? [];
+    st.linkedRows = st.linked.flatMap((l) => l.contents.map((c) => Object.assign(c, { linked: l.list_id })));
+  }
+  take(detail);
+  const rowById = (rowId) => st.rows.find((r) => r.id === rowId) ?? st.linkedRows.find((r) => r.id === rowId);
+  /** How many entries the page shows: the list's own and the linked lists'. */
+  const entryCount = () => st.rows.length + st.linkedRows.length;
+  /** Save a change to an entry: its own row, or for a linked list's entry what it has on this list. */
+  const saveEntry = (row, body) => (row.linked != null ? api.updateLinked(st.list.id, row.id, body) : api.updateContent(row.id, body));
   /** Is the same item, with the same notes, already in this container (its entry's id; null = the top level)? */
   const taken = (node, container) => clashWith(st.rows, { ...node.row, parent_id: container }) != null;
   const saveCollapsed = () => prefs.set(`closed.${id}`, [...st.collapsed]);
   /** A container on the list, by its entry's id (undefined for anything else). */
-  const containerNode = (rowId) => { const n = st.tree.nodes.get(rowId); return n?.item?.is_container ? n : undefined; };
+  // (A linked list's container is not one: nothing is put into it from here.)
+  const containerNode = (rowId) => { const n = st.tree.nodes.get(rowId); return n?.item?.is_container && n.row.linked == null ? n : undefined; };
 
   function rebuild() {
     const before = st.visible.map((n) => n.id); // the order the entries were in view, to find the selection a new home
-    st.tree = buildTree(st.rows, st.sort);
+    st.tree = buildTree([...st.rows, ...st.linkedRows], st.sort);
     st.filtering = st.words.length > 0 || st.statusFilter.size > 0;
     st.matches = applyFilter(st.tree, { words: st.words, statuses: st.statusFilter });
     st.visible = visibleNodes(st.tree, st.collapsed, st.filtering);
@@ -150,7 +169,7 @@ export async function mount(ctx) {
 
   /** The statuses with their keys and counts; clicking one gives it to the selected entry. */
   function renderLegend() {
-    const counts = countByStatus(st.rows);
+    const counts = countByStatus([...st.rows, ...st.linkedRows]);
     const selected = st.selected != null ? st.tree.nodes.get(st.selected) : null;
     legend.replaceChildren(
       ...statuses().map((s) => statusChip(s, {
@@ -159,8 +178,8 @@ export async function mount(ctx) {
         onClick: () => { if (st.selected != null) act.setStatus(st.selected, s.id); else toast('Select an entry first.', { info: true, ms: 2500 }); },
       })),
       el('span', { class: 'legend-total muted', title: st.filtering ? 'Entries that pass the filter, of all the entries on the list' : 'Entries on the list' }, st.filtering
-        ? `${st.matches} of ${plural(st.rows.length, 'entry', 'entries')}`
-        : plural(st.rows.length, 'entry', 'entries')));
+        ? `${st.matches} of ${plural(entryCount(), 'entry', 'entries')}`
+        : plural(entryCount(), 'entry', 'entries')));
     fitLegend();
   }
 
@@ -256,7 +275,7 @@ export async function mount(ctx) {
         const now = rowById(rowId);
         if (now && now.status_id !== p.confirmed) { now.status_id = p.confirmed; render(); }
       };
-      enqueue(() => api.updateContent(rowId, { status_id: statusId })).then((saved) => { p.confirmed = saved.status_id; settle(null); }, settle);
+      enqueue(() => saveEntry(row, { status_id: statusId })).then((saved) => { p.confirmed = saved.status_id; settle(null); }, settle);
     },
 
     /** Save a change to an entry's quantity, unit or notes; resolves to whether it was saved. */
@@ -267,7 +286,7 @@ export async function mount(ctx) {
       const before = Object.fromEntries(keys.map((k) => [k, row[k]]));
       Object.assign(row, body); // at once, so that a redraw while it is being saved shows what was typed
       try {
-        const saved = await enqueue(() => api.updateContent(rowId, body));
+        const saved = await enqueue(() => saveEntry(row, body));
         const now = rowById(rowId);
         if (now) for (const k of keys) now[k] = saved[k]; // as the server stored it (trimmed)
       } catch (e) {
@@ -325,7 +344,7 @@ export async function mount(ctx) {
      */
     async move(rowId, container, compartment = null) {
       const row = rowById(rowId);
-      if (!row) return;
+      if (!row || row.linked != null) return;
       try {
         Object.assign(row, await enqueue(() => api.updateContent(rowId, { parent_id: container, compartment_id: compartment })));
       } catch (e) {
@@ -347,6 +366,7 @@ export async function mount(ctx) {
      * the compartment: see taken).
      */
     canMove(node, container, compartment = null) {
+      if (node.row.linked != null) return false; // a linked list's entries stay where that list has them
       const here = node.row.parent_id ?? null;
       if (container === here && compartment === (node.compartment ?? null)) return false;
       if (container == null) { if (compartment != null) return false; }
@@ -365,6 +385,7 @@ export async function mount(ctx) {
       const items = [];
       if (here != null && !taken(node, null)) items.push({ label: 'Top level', depth: 0, to: null, compartment: null });
       for (const c of st.tree.containers) {
+        if (c.row.linked != null) continue; // not into a linked list's container
         if (isWithin(c, node)) continue; // not into itself, nor into anything inside it
         if (c.row.item_id === node.row.item_id) continue; // nor straight into another copy of itself
         const isHere = c.id === here;
@@ -398,7 +419,7 @@ export async function mount(ctx) {
     /** Take an entry off the list. A container with things inside asks what becomes of them. */
     async remove(rowId) {
       const node = st.tree.nodes.get(rowId);
-      if (!node) return;
+      if (!node || node.row.linked != null) return;
       const drop = async (keepContents) => {
         try {
           await tracked(() => queue.then(() => api.deleteContent(rowId, { keepContents })));
@@ -408,7 +429,7 @@ export async function mount(ctx) {
         }
         // The server's word on what is left (a container takes its contents with it, or leaves them one level up).
         const next = st.visible[st.visible.findIndex((n) => n.id === rowId) + 1];
-        try { st.rows = (await api.list(st.list.id)).contents; } catch (e) { toast(sentence(e.message)); }
+        try { take(await api.list(st.list.id)); } catch (e) { toast(sentence(e.message)); }
         st.selected = next && st.rows.some((r) => r.id === next.id) ? next.id : null;
         render();
         return true;
@@ -439,13 +460,13 @@ export async function mount(ctx) {
 
   const switcher = el('select', { class: 'list-switch', 'aria-label': 'List', title: 'Switch to another list' });
   function fillSwitcher() {
-    const group = (label, rows) => (rows.length ? el('optgroup', { label }, rows.sort((a, b) => byText(a.name, b.name)).map((l) => el('option', { value: String(l.id) }, l.name))) : null);
-    switcher.replaceChildren(group('Lists', lists.filter((l) => !l.is_template)), group('Templates', lists.filter((l) => l.is_template)));
+    // (Under their categories, as on the Lists page.)
+    const options = (rows) => rows.map((l) => el('option', { value: String(l.id) }, l.name));
+    switcher.replaceChildren(...listSections(lists).flatMap(([category, rows]) => (category == null ? options(rows) : [el('optgroup', { label: category }, options(rows))])));
     switcher.value = String(st.list.id);
   }
   switcher.addEventListener('change', () => ctx.navigate(`#/list?id=${switcher.value}`));
 
-  const templateChip = el('span', { class: 'chip template-chip', title: 'This list is a template: a list meant to be copied from' }, 'Template');
   const expandBtn = el('button', { type: 'button', id: 'btn-expand-all', 'aria-label': 'Expand all', title: 'Open every container', onClick: () => act.expandAll() }, icon('expand-all'));
   const collapseBtn = el('button', { type: 'button', id: 'btn-collapse-all', 'aria-label': 'Collapse all', title: 'Close every container', onClick: () => act.collapseAll() }, icon('collapse-all'));
   // "Add item" adds at the top level of the list. (Into a container or one of its compartments: the + at the end
@@ -470,38 +491,50 @@ export async function mount(ctx) {
     set: (sort) => { st.sort = sort; prefs.set('list.sort', sort); render(); view().showSelection(true); },
   });
 
-  // The ⋯ menu reads its items when it opens, so their wording can follow the state (the template flag, what is shown).
-  const templateItem = { label: '', onClick: toggleTemplate };
+  // The ⋯ menu reads its items when it opens, so their wording can follow the state (what is shown).
   const metaItem = { label: '', onClick: () => { st.showMeta = !st.showMeta; prefs.set('list.meta', st.showMeta); render(); } };
+  // (Its hint is the status the list has: syncToolbar.)
+  const statusItem = {
+    label: 'Status…', hint: '', title: 'How far along the list is: “In-Progress”, “Final”…',
+    onClick: () => openListStatusMenu(menu, { value: st.list.list_status_id, align: 'right', onPick: setListStatus, onEdited: afterStatusesEdited }),
+  };
   const menu = menuButton(icon('more'), [
     metaItem,
     { label: 'Print…', onClick: () => window.print() },
     { label: 'Rename…', onClick: renameList },
-    templateItem,
     { label: 'Category…', onClick: setCategory },
+    statusItem,
     { label: 'Comments…', onClick: () => side.open(true) },
     { label: 'Give every entry a status…', onClick: setAllStatuses },
     { label: 'Import other lists…', onClick: importLists },
-    { label: 'New list from this one…', onClick: () => openNewList({ lists, sources: [st.list.id], name: st.list.is_template ? '' : `Copy of ${st.list.name}`, category: st.list.list_category_id, onCreated: (l) => ctx.navigate(`#/list?id=${l.id}`) }) },
+    { label: 'New list from this one…', onClick: () => openNewList({ lists, sources: [st.list.id], name: `Copy of ${st.list.name}`, category: st.list.list_category_id, onCreated: (l) => ctx.navigate(`#/list?id=${l.id}`) }) },
     { label: 'Delete this list…', onClick: deleteList },
-  ], { id: 'btn-list-menu', 'aria-label': 'List actions', title: 'Show or hide details, print, rename, template, category, import, copy, delete…' });
+  ], { id: 'btn-list-menu', 'aria-label': 'List actions', title: 'Show or hide details, print, rename, category, import, copy, delete…' });
+
+  // The list's own status (liststatus.js), beside its name: shown while it has one, and the button that
+  // changes it. (Without one there is nothing here: the ⋯ menu's "Status…" gives it one.)
+  const listStatus = listStatusPick({ value: st.list.list_status_id, label: 'Status of this list', cls: 'toolbar-ls', onChange: setListStatus, onEdited: afterStatusesEdited });
+  listStatus.el.id = 'list-status';
+  listStatus.el.hidden = st.list.list_status_id == null;
 
   ctx.toolbar.append(
-    switcher, templateChip,
+    switcher, listStatus.el,
     el('div', { class: 'group', role: 'group', 'aria-label': 'Containers' }, expandBtn, collapseBtn),
     addBtn, filterBox, statusFilter.el, sorter.el, legend,
     el('span', { class: 'spacer' }), menu);
 
   function syncToolbar() {
-    templateChip.hidden = !st.list.is_template;
-    templateItem.label = st.list.is_template ? 'Stop being a template' : 'Make it a template';
     metaItem.label = st.showMeta ? 'Hide category and storage location' : 'Show category and storage location';
+    statusItem.hint = listStatusName(st.list.list_status_id) || 'none';
+    listStatus.set(st.list.list_status_id);
+    listStatus.el.hidden = listStatus.value == null;
     printTitle.replaceChildren(
-      el('h1', {}, st.list.name, st.list.is_template ? el('span', { class: 'print-sub' }, ' (template)') : null),
+      el('h1', {}, st.list.name),
       el('p', { class: 'print-sub' }, [
-        st.filtering ? `${st.matches} of ${plural(st.rows.length, 'entry', 'entries')} (filtered)` : plural(st.rows.length, 'entry', 'entries'),
+        listStatusName(st.list.list_status_id),
+        st.filtering ? `${st.matches} of ${plural(entryCount(), 'entry', 'entries')} (filtered)` : plural(entryCount(), 'entry', 'entries'),
         new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }),
-      ].join(' · ')),
+      ].filter(Boolean).join(' · ')),
       // (On paper the comments are under the heading: the panel is the screen's.)
       ...(st.list.comments ? [el('p', { class: 'print-comments' }, st.list.comments)] : []));
     const anyOpenable = st.tree.containers.some((n) => n.children.length);
@@ -602,7 +635,7 @@ export async function mount(ctx) {
   async function patchList(body) {
     try {
       const d = await tracked(() => api.updateList(st.list.id, body));
-      st.list = { ...st.list, id: d.id, name: d.name, is_template: d.is_template, list_category_id: d.list_category_id };
+      st.list = { ...st.list, id: d.id, name: d.name, list_category_id: d.list_category_id, list_status_id: d.list_status_id ?? null };
       lists = await api.lists();
     } catch (e) {
       toast(sentence(e.message));
@@ -616,6 +649,22 @@ export async function mount(ctx) {
   async function renameList() {
     const name = await promptText({ title: 'Rename list', label: 'Name', value: st.list.name });
     if (name && name !== st.list.name) await patchList({ name });
+  }
+
+  // The list's status (liststatus.js): chosen from the menu under its tag in the title bar, or under the ⋯ menu.
+  async function setListStatus(id) {
+    if (id === (st.list.list_status_id ?? null)) return;
+    await patchList({ list_status_id: id });
+    if ((st.list.list_status_id ?? null) !== id) return;
+    toast(id == null ? `“${st.list.name}” has no status now.` : `“${st.list.name}” is now “${listStatusName(id)}”.`, { info: true, ms: 3000 });
+  }
+  // (A status may have been renamed, recoloured or deleted in the dialog that edits them.)
+  async function afterStatusesEdited() {
+    try {
+      const d = await api.list(st.list.id);
+      st.list = { ...st.list, list_status_id: d.list_status_id ?? null };
+    } catch (e) { toast(sentence(e.message)); }
+    syncToolbar();
   }
 
   // The category the list is shown under on the Lists page (listcats.js): picked, or made, in a small dialog.
@@ -641,21 +690,16 @@ export async function mount(ctx) {
     m.el.classList.add('list-category');
   }
 
-  async function toggleTemplate() {
-    const want = !st.list.is_template;
-    await patchList({ is_template: want });
-    if (st.list.is_template === want) toast(want ? `“${st.list.name}” is now a template.` : `“${st.list.name}” is no longer a template.`, { info: true, ms: 3000 });
-  }
-
   function setAllStatuses() {
-    if (!st.rows.length) { toast('The list is empty.', { info: true }); return; }
+    if (!entryCount()) { toast('The list is empty.', { info: true }); return; }
     const m = modal({
       title: 'Give every entry a status',
       body: [
-        el('p', {}, `All ${plural(st.rows.length, 'entry', 'entries')} of “${st.list.name}” get the status you pick: to start packing afresh, say.`),
+        el('p', {}, `All ${plural(entryCount(), 'entry', 'entries')} of “${st.list.name}” get the status you pick: to start packing afresh, say.`
+          + (st.linkedRows.length ? ' That includes the entries of the lists it links, here only: on those lists they stay as they are.' : '')),
         el('div', { class: 'status-pick' }, statuses().map((s) => statusChip(s, { onClick: async () => {
           try {
-            st.rows = (await tracked(() => queue.then(() => api.setAllStatuses(st.list.id, s.id)))).contents;
+            take(await tracked(() => queue.then(() => api.setAllStatuses(st.list.id, s.id))));
           } catch (e) {
             toast(sentence(e.message));
             return;
@@ -672,19 +716,41 @@ export async function mount(ctx) {
   // the changes already on their way, so it is worked out from the list as it then is.
   function importLists() {
     openImport({
-      lists, into: st.list,
+      lists, into: st.list, linked: st.linked.filter((l) => l.direct).map((l) => l.list_id),
       send: (sources) => tracked(() => queue.then(() => api.importLists(st.list.id, sources))),
+      link: (sources) => tracked(() => queue.then(() => api.linkLists(st.list.id, sources))),
       onImported: async (result) => {
-        st.rows = result.list.contents;
+        take(result.list);
         render();
         try { lists = await api.lists(); } catch { /* the counts in the pickers stay as they were */ }
       },
     });
   }
 
+  /** Stop showing a linked list here. What its entries had on this list (their statuses and notes) goes with it. */
+  async function unlink(listId) {
+    const l = st.linked.find((x) => x.list_id === listId);
+    if (!l) return;
+    const n = l.contents.length;
+    if (!confirm(`Unlink "${l.name}" from this list?\n\n${n ? `Its ${plural(n, 'entry', 'entries')} will no longer show here, and the statuses and notes they have on this list are forgotten. ` : ''}"${l.name}" itself is not changed.`)) return;
+    try {
+      take(await tracked(() => queue.then(() => api.unlinkList(st.list.id, listId))));
+    } catch (e) {
+      toast(sentence(e.message));
+      return;
+    }
+    render();
+    toast(`Unlinked “${l.name}”.`, { info: true, ms: 4000 });
+    try { lists = await api.lists(); } catch { /* as above */ }
+  }
+  act.unlink = unlink;
+
   async function deleteList() {
     const what = st.rows.length ? ` and its ${plural(st.rows.length, 'entry', 'entries')}` : '';
-    if (!confirm(`Delete the list "${st.list.name}"${what}?\n\nThe items themselves stay in the library.`)) return;
+    // (A list that others link takes its entries out of them too.)
+    const by = lists.find((l) => l.id === st.list.id)?.linked_by || 0;
+    const linkedNote = by ? `\n\n${plural(by, 'other list links', 'other lists link')} it: its entries will no longer show there.` : '';
+    if (!confirm(`Delete the list "${st.list.name}"${what}?${linkedNote}\n\nThe items themselves stay in the library.`)) return;
     try {
       await api.deleteList(st.list.id);
     } catch (e) {
@@ -749,8 +815,8 @@ export async function mount(ctx) {
       if (busy()) return;
       // What was read is only used when nothing was changed here meanwhile (else it may predate the change).
       if (seen === writes && !pendingStatus.size) {
-        st.rows = fresh.contents;
-        st.list = { ...st.list, id: fresh.id, name: fresh.name, is_template: fresh.is_template, list_category_id: fresh.list_category_id };
+        take(fresh);
+        st.list = { ...st.list, id: fresh.id, name: fresh.name, list_category_id: fresh.list_category_id, list_status_id: fresh.list_status_id ?? null };
         side.took(fresh.comments ?? '');
         ctx.setTitle(st.list.name);
       }

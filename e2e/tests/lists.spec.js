@@ -5,21 +5,28 @@ import { test, expect, uid, row, rowNames, toast, saved } from './helpers.js';
 const listRow = (page, name) => page.locator(`.lists-table .row[data-name="${name}"]`);
 const source = (page, name) => page.locator('.source-opt', { hasText: name }).locator('input');
 
-test('the page shows the demo lists, ordinary ones apart from the templates', async ({ page }) => {
+test('the page shows the demo lists under their categories, set in from the categories’ names', async ({ page }) => {
   await page.goto('/');
   await expect(page).toHaveURL(/#\/lists$/);
   await expect(page.locator('.nav a[aria-current="page"]')).toHaveText('Lists');
   // The icon is a rat: beside the name, and in the tab.
   await expect(page.locator('.brand svg.brand-rat')).toBeVisible();
   expect(await page.locator('link[rel="icon"]').getAttribute('href')).toContain('data:image/svg+xml');
-  await expect(page.locator('.lists-table .group-row')).toHaveText([/^Lists/, /^Templates/]);
+  // The headings are the categories (there is no "Lists" and "Templates": a template is a list in a category of that name).
+  await expect(page.locator('.lists-table .group-row')).toHaveText([/^Outings/, /^Template/, /^Trips/]);
   const names = await page.locator('.lists-table .row[data-name]').evaluateAll((els) => els.map((e) => e.dataset.name));
-  expect(names.indexOf('Paris 2027')).toBeLessThan(names.indexOf('Camping Weekend'));
+  expect(names).toEqual(['Park Day', 'Camping Weekend', 'Cold Weather Add-on', 'Paris 2027']);
   await expect(listRow(page, 'Camping Weekend').locator('.num')).toHaveText('25');
-  await expect(listRow(page, 'Camping Weekend').locator('input[type="checkbox"]')).toBeChecked();
-  await expect(listRow(page, 'Paris 2027').locator('input[type="checkbox"]')).not.toBeChecked();
+  // No list has a box to tick for being a template, and no column says so.
+  await expect(page.locator('.lists-table input[type="checkbox"]')).toHaveCount(0);
+  await expect(page.locator('.lists-table .row.header')).not.toContainText('Template');
+  // A list's name starts a level in from its category's.
+  const left = (loc) => loc.evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().left; });
+  const heading = await left(page.locator('.lists-table .cat-row[data-category="Template"] > div'));
+  expect(await left(listRow(page, 'Camping Weekend').locator('.list-link'))).toBeGreaterThan(heading + 15);
+  expect(await left(listRow(page, 'Paris 2027').locator('.list-link'))).toBe(await left(listRow(page, 'Camping Weekend').locator('.list-link')));
   await expect(listRow(page, 'Paris 2027').locator('.status-bar')).toHaveAttribute('title', /1 Missing · 9 In Storage Location · 7 Packed/); // from the worst status to the best
-  // The filter narrows both groups.
+  // The filter narrows them.
   await page.locator('.filter-box').fill('camp');
   await expect(page.locator('.lists-table .row[data-name]')).toHaveCount(1);
   // A list opens from its name.
@@ -35,7 +42,7 @@ test('a new list from scratch starts empty and opens', async ({ page, pack }) =>
   await page.goto('/#/lists');
   await page.locator('#btn-new-list').click();
   const dialog = page.locator('.modal.new-list');
-  await expect(dialog.locator('.new-list-summary')).toContainText('starts empty');
+  await expect(dialog.locator('.new-list-summary')).toHaveText('Nothing ticked: the list starts empty.');
   // A name is required.
   await dialog.locator('button.primary').click();
   await expect(dialog.locator('#new-list-name')).toHaveClass(/invalid/);
@@ -43,7 +50,8 @@ test('a new list from scratch starts empty and opens', async ({ page, pack }) =>
   await dialog.locator('#new-list-name').press('Enter');
   await expect(page).toHaveURL(/#\/list\?id=\d+$/);
   const made = await pack.trackListByName(name);
-  expect(made).toMatchObject({ name, is_template: false, rows: 0 });
+  expect(made).toMatchObject({ name, rows: 0 });
+  expect(made).not.toHaveProperty('is_template');
   await expect(page.locator('.list-empty')).toBeVisible();
   // A second list of the same name is refused, and the dialog stays open.
   await page.goto('/#/lists');
@@ -55,11 +63,11 @@ test('a new list from scratch starts empty and opens', async ({ page, pack }) =>
 });
 
 test('a new list from several lists is everything on any of them, with the count shown first', async ({ page, pack, request }) => {
-  // A template and an ordinary list that share some items.
-  const a = await pack.list('Tpl A', [
+  // Two lists that share some items.
+  const a = await pack.list('First A', [
     ['Car', null], ['Blue Backpack', 'Car'], ['Socks', 'Blue Backpack', { quantity: 3, unit: 'pairs', status: 'Packed' }],
     ['Comb', 'Blue Backpack'], ['Camp Chair', 'Car'],
-  ], { template: true });
+  ]);
   const b = await pack.list('Plain B', [
     ['Daypack', null], ['Socks', 'Daypack', { quantity: 5, unit: 'pairs', status: 'Missing' }], ['Comb', 'Daypack'], ['Sun Hat', null],
     ['Blue Backpack', null], ['Socks', 'Blue Backpack', { quantity: 4, unit: 'pairs', status: 'Missing' }],
@@ -79,31 +87,35 @@ test('a new list from several lists is everything on any of them, with the count
 
   const name = `Either ${uid()}`;
   await dialog.locator('#new-list-name').fill(name);
-  await dialog.locator('#new-list-template').check();
+  // There is no template to tick: a list meant to be copied from is put in a category that says so.
+  await expect(dialog.locator('#new-list-template, label.check')).toHaveCount(0);
+  await expect(dialog.locator('.new-list-summary')).toContainText('Every entry starts as “In Storage Location”');
   await dialog.locator('button.primary').click();
   await expect(page).toHaveURL(/#\/list\?id=\d+$/);
   const made = await pack.trackListByName(name);
-  expect(made.is_template).toBe(true);
   const got = await pack.fetch(made.id);
   expect(got.entries).toHaveLength(9);
   // The backpack stays where the list ticked first has it (in the car), and what the other list packs into it follows.
   expect(got.entry('Blue Backpack')).toMatchObject({ container: 'Car' });
   expect(got.entries.filter((e) => e.item === 'Blue Backpack')).toHaveLength(1);
-  // The same placement on both lists is one entry: the larger quantity, and the first list's status (a template's is kept).
-  expect(got.entry('Socks', 'Blue Backpack')).toMatchObject({ quantity: 4, status: 'Packed' });
-  // Entries that come from the ordinary list start at the default status, not the one they had there.
+  // The same placement on both lists is one entry, with the larger quantity.
+  expect(got.entry('Socks', 'Blue Backpack')).toMatchObject({ quantity: 4, status: 'In Storage Location' });
+  // Every entry starts at the default status, not the one it had on the list it comes from.
   expect(got.entry('Socks', 'Daypack')).toMatchObject({ quantity: 5, status: 'In Storage Location' });
-  await expect(page.locator('.template-chip')).toBeVisible();
+  expect(new Set(got.entries.map((e) => e.status))).toEqual(new Set(['In Storage Location']));
   await expect(row(page, 'Daypack')).toBeVisible();
   expect(await rowNames(page)).toContain('Sun Hat');
 
   // The API has no way of asking for anything else.
   const refused = await request.post('/api/lists', { data: { name: `Mode ${uid()}`, sources: [a.id, b.id], mode: 'intersection' } });
   expect(refused.status()).toBe(400);
-  expect((await request.post('/api/lists/preview', { data: { sources: [a.id, b.id] } }).then((r) => r.json()))).toEqual({ rows: 9 });
+  // ...nor of flagging a list as a template (up to 0.8 it had).
+  expect((await request.post('/api/lists', { data: { name: `Flag ${uid()}`, is_template: true } })).status()).toBe(400);
+  expect((await request.patch(`/api/lists/${a.id}`, { data: { is_template: true } })).status()).toBe(400);
+  expect((await request.post('/api/lists/preview', { data: { sources: [a.id, b.id] } }).then((r) => r.json()))).toEqual({ rows: 9, linked: 0 });
 });
 
-test('a list is renamed, flagged as a template, copied and deleted from its row', async ({ page, pack }) => {
+test('a list is renamed, copied and deleted from its row', async ({ page, pack }) => {
   const list = await pack.list('Row', [['Car', null], ['Sun Hat', 'Car']]);
   await page.goto('/#/lists');
   const renamed = `Row renamed ${uid()}`;
@@ -119,16 +131,6 @@ test('a list is renamed, flagged as a template, copied and deleted from its row'
   await listRow(page, renamed).locator('.cell-input').fill('something else');
   await listRow(page, renamed).locator('.cell-input').press('Escape');
   await expect(listRow(page, renamed).locator('.list-link')).toHaveText(renamed);
-
-  // The Template box moves it to the other group.
-  const flagged = saved(page);
-  await listRow(page, renamed).locator('input[type="checkbox"]').check();
-  await flagged;
-  expect((await pack.fetch(list.id)).is_template).toBe(true);
-  await expect.poll(async () => {
-    const names = await page.locator('.lists-table .row').evaluateAll((els) => els.map((e) => e.dataset.name || e.textContent.trim()));
-    return names.indexOf(renamed) > names.findIndex((n) => n.startsWith('Templates'));
-  }).toBe(true);
 
   // Copy opens the New list dialog with this list ticked.
   await listRow(page, renamed).locator('button.copy').click();

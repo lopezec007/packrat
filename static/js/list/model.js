@@ -11,6 +11,11 @@
 // copy of a container, or the top level) once for each of its notes: wool
 // socks and cotton socks both in the suitcase (see clashWith).
 //
+// The rows may include the entries of lists this one links (row.linked is
+// the list an entry is from; pages/list.js). They hang together as they do on
+// their own list, so they are in the tree like any others, as roots of their
+// own; the view draws each linked list's in a box for that list.
+//
 // In this view "a container" is therefore named by its entry: the ids that
 // st.adding, st.collapsed, act.move and the boxes' data-container carry are
 // entry ids.
@@ -39,8 +44,9 @@ export function buildTree(rows, sort = []) {
     nodes.set(row.id, { id: row.id, row, item, name: item?.name ?? `Item ${row.item_id}`, parent: null, compartment: null, children: [], depth: 0, size: 0, match: true, show: true });
   }
   // How many entries each container item has on the list (copyName says which, when it is more than one).
+  // (The list's own: a linked list's containers are not places to put anything.)
   const copies = new Map();
-  for (const n of nodes.values()) if (n.item?.is_container) copies.set(n.row.item_id, (copies.get(n.row.item_id) || 0) + 1);
+  for (const n of nodes.values()) if (n.item?.is_container && n.row.linked == null) copies.set(n.row.item_id, (copies.get(n.row.item_id) || 0) + 1);
 
   const roots = [];
   for (const n of nodes.values()) {

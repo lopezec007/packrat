@@ -183,6 +183,13 @@ func TestUnknownEndpoints(t *testing.T) {
 		{"GET", "/api/lists/1/contents"},
 		{"GET", "/api/lists/1/statuses"},
 		{"GET", "/api/lists/1/contents/1"},
+		{"GET", "/api/lists/1/links"},
+		{"DELETE", "/api/lists/1/links"},
+		{"POST", "/api/lists/1/links/2"},
+		{"GET", "/api/lists/1/linked"},
+		{"GET", "/api/lists/1/linked/1"},
+		{"POST", "/api/lists/1/linked/1"},
+		{"PATCH", "/api/lists/1/linked"},
 		{"GET", "/api/contents"},
 		{"GET", "/api/contents/1"},
 		{"POST", "/api/contents"},
@@ -236,6 +243,11 @@ func TestBadIDs(t *testing.T) {
 		{"DELETE", "/api/lists/%s", nil},
 		{"POST", "/api/lists/%s/statuses", jmap{"status_id": 1}},
 		{"POST", "/api/lists/%s/contents", jmap{"item_id": 1}},
+		{"POST", "/api/lists/%s/links", jmap{"sources": []int{1}}},
+		{"DELETE", "/api/lists/%s/links/1", nil},
+		{"DELETE", "/api/lists/1/links/%s", nil},
+		{"PATCH", "/api/lists/%s/linked/1", jmap{"notes": "x"}},
+		{"PATCH", "/api/lists/1/linked/%s", jmap{"notes": "x"}},
 		{"PATCH", "/api/contents/%s", jmap{"quantity": 2}},
 		{"DELETE", "/api/contents/%s", nil},
 		{"DELETE", "/api/contents/%s?contents=keep", nil},
@@ -297,6 +309,8 @@ func TestMalformedBodies(t *testing.T) {
 		{"POST", "/api/statuses/order"},
 		{"POST", "/api/lists/1/contents"},
 		{"PATCH", "/api/contents/1"},
+		{"POST", "/api/lists/1/links"},
+		{"PATCH", "/api/lists/1/linked/1"},
 		{"POST", "/api/ref/item_categories"},
 		{"PATCH", "/api/ref/item_categories/1"},
 		{"POST", "/api/ref/items"},
@@ -310,7 +324,7 @@ func TestMalformedBodies(t *testing.T) {
 	}
 	// null is not an object either, where the body is a set of fields.
 	for _, r := range [][2]string{
-		{"PATCH", "/api/lists/1"}, {"POST", "/api/lists/1/contents"}, {"PATCH", "/api/contents/1"},
+		{"PATCH", "/api/lists/1"}, {"POST", "/api/lists/1/contents"}, {"PATCH", "/api/contents/1"}, {"PATCH", "/api/lists/1/linked/1"},
 		{"POST", "/api/ref/item_categories"}, {"PATCH", "/api/ref/item_categories/1"},
 	} {
 		e.fails(http.StatusBadRequest, r[0], r[1], `null`, "invalid JSON body: expected an object")
@@ -321,12 +335,16 @@ func TestMalformedBodies(t *testing.T) {
 		method, path, body, mention string
 	}{
 		{"POST", "/api/lists", `{"name": "New", "template": true}`, `unknown field "template"`},
+		{"POST", "/api/lists", `{"name": "New", "is_template": true}`, `unknown field "is_template"`},
 		{"POST", "/api/lists", `{"name": "New", "contents": []}`, `unknown field "contents"`},
 		{"POST", "/api/lists/preview", `{"sources": [1], "name": "New"}`, `unknown field "name"`},
 		{"PATCH", "/api/lists/1", `{"name": "New", "rows": 3}`, `unknown field "rows"`},
+		{"PATCH", "/api/lists/1", `{"is_template": false}`, `unknown field "is_template"`},
 		{"POST", "/api/lists/1/statuses", `{"status_id": 2, "only": [1]}`, `unknown field "only"`},
 		{"POST", "/api/lists/1/contents", `{"item_id": 1, "count": 2}`, `unknown field "count"`},
 		{"PATCH", "/api/contents/1", `{"item_id": 1}`, `unknown field "item_id"`},
+		{"POST", "/api/lists/1/links", `{"sources": [1], "only": true}`, `unknown field "only"`},
+		{"PATCH", "/api/lists/1/linked/1", `{"quantity": 2}`, `unknown field "quantity" for a linked entry`},
 		{"POST", "/api/ref/item_categories", `{"name": "New", "colour": "red"}`, `unknown field "colour"`},
 		{"PATCH", "/api/ref/items/1", `{"category": "Gear"}`, `unknown field "category"`},
 	} {
@@ -338,7 +356,8 @@ func TestMalformedBodies(t *testing.T) {
 		method, path, body, mention string
 	}{
 		{"POST", "/api/lists", `{"name": 5}`, "invalid JSON body"},
-		{"POST", "/api/lists", `{"name": "New", "is_template": "yes"}`, "invalid JSON body"},
+		{"POST", "/api/lists", `{"name": "New", "list_category_id": "1"}`, "invalid JSON body"},
+		{"POST", "/api/lists", `{"name": "New", "list_status_id": "1"}`, "invalid JSON body"},
 		{"POST", "/api/lists", `{"name": "New", "sources": "1"}`, "invalid JSON body"},
 		{"POST", "/api/lists", `{"name": "New", "sources": [1.5]}`, "invalid JSON body"},
 		{"POST", "/api/lists", `{"name": "New", "sources": ["1"]}`, "invalid JSON body"},
@@ -353,7 +372,8 @@ func TestMalformedBodies(t *testing.T) {
 		{"POST", "/api/lists/1/statuses", `{"status_id": "2"}`, "invalid JSON body"},
 		{"POST", "/api/lists/1/statuses", `{"status_id": 2.5}`, "invalid JSON body"},
 		{"PATCH", "/api/lists/1", `{"name": 5}`, "name must be text"},
-		{"PATCH", "/api/lists/1", `{"is_template": "yes"}`, "is_template must be true or false"},
+		{"PATCH", "/api/lists/1", `{"list_category_id": "1"}`, "list_category_id must be a whole number"},
+		{"PATCH", "/api/lists/1", `{"list_status_id": "1"}`, "list_status_id must be a whole number"},
 		{"POST", "/api/lists/1/contents", `{"item_id": "1"}`, "item_id must be a whole number"},
 		{"PATCH", "/api/contents/1", `{"quantity": "2"}`, "quantity must be a whole number"},
 		{"POST", "/api/ref/items", `{"name": "comb", "item_category_id": "1"}`, "item_category_id must be a whole number"},
@@ -369,7 +389,8 @@ func TestMalformedBodies(t *testing.T) {
 	e.fails(http.StatusRequestEntityTooLarge, "POST", "/api/ref/item_categories", huge, "request is too large")
 
 	// None of it changed anything.
-	want := jmap{"id": 1.0, "name": "Trip", "is_template": false, "list_category_id": nil, "comments": nil, "rows": 1.0, "status_counts": jmap{"1": 1.0},
+	want := jmap{"id": 1.0, "name": "Trip", "list_category_id": nil, "list_status_id": nil, "comments": nil, "rows": 1.0, "status_counts": jmap{"1": 1.0},
+		"links": []any{}, "linked_by": 0.0, "linked": []any{},
 		"contents": []any{jmap{"id": 1.0, "list_id": 1.0, "parent_id": nil, "container_id": nil, "compartment_id": nil, "item_id": 1.0, "quantity": 1.0, "unit": nil, "status_id": 1.0, "notes": nil}}}
 	if got := e.obj(http.StatusOK, "GET", "/api/lists/1", nil); !reflect.DeepEqual(got, want) {
 		t.Fatalf("the list after the refused requests:\n got  %v\n want %v", got, want)

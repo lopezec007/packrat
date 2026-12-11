@@ -1,10 +1,10 @@
 package store
 
 // Generic create/read/update/delete for the library and settings tables:
-// Item_Categories, Statuses, Items and Compartments (every table except
-// Lists and List_Contents, which have their own files; Item_Storage, the
-// places an item is stored in, is read and written with the item:
-// storage.go).
+// Item_Categories, List_Categories, List_Statuses, Statuses, Items and
+// Compartments (every table except Lists and List_Contents, which have their
+// own files; Item_Storage, the places an item is stored in, is read and
+// written with the item: storage.go).
 //
 // Each table is described once in RefTables below; the SQL is generated from
 // that description. Rows travel as JSON objects whose keys are the column
@@ -103,6 +103,17 @@ var colorRe = regexp.MustCompile(`^[0-9a-f]{6}$`)
 
 func nameCol() Col { return Col{Name: "Name", Kind: KString, MaxLen: 127} }
 
+// iconPath is the drawing of a row's icon (from the set built in), or nil
+// when it has none.
+func iconPath(r Row) any {
+	if name, ok := r["icon"].(string); ok {
+		if p := icons.Path(name); p != "" {
+			return p
+		}
+	}
+	return nil
+}
+
 // RefTables lists the reference tables in dependency order (a table comes
 // after the tables it references).
 var RefTables = []RefTable{
@@ -117,14 +128,7 @@ var RefTables = []RefTable{
 		},
 		Extras: []Extra{
 			{Key: "item_count", Expr: "(SELECT count(*) FROM Items i WHERE i.Item_Category_ID = Item_Categories.ID)::int"},
-			{Key: "icon_path", Go: func(r Row) any {
-				if name, ok := r["icon"].(string); ok {
-					if p := icons.Path(name); p != "" {
-						return p
-					}
-				}
-				return nil
-			}},
+			{Key: "icon_path", Go: iconPath},
 		}},
 	// The categories the lists are grouped by on the Lists page. A list is in
 	// one or in none (Lists.List_Category_ID); deleting a category leaves its
@@ -133,6 +137,20 @@ var RefTables = []RefTable{
 		Cols: []Col{nameCol()},
 		Extras: []Extra{
 			{Key: "list_count", Expr: "(SELECT count(*) FROM Lists l WHERE l.List_Category_ID = List_Categories.ID)::int"},
+		}},
+	// How far along a list is ("In-Progress", "Final"): not the statuses of
+	// its entries (Statuses, below). A list has one or none
+	// (Lists.List_Status_ID); deleting one leaves its lists with none. Listed
+	// in the order they were made in; an icon and a colour as a category has.
+	{Key: "list_statuses", Table: "List_Statuses", What: "list status", OrderBy: "ID",
+		Cols: []Col{
+			nameCol(),
+			{Name: "Icon", Kind: KIcon, MaxLen: 64, Null: true},
+			{Name: "Color", Kind: KColor, Null: true},
+		},
+		Extras: []Extra{
+			{Key: "list_count", Expr: "(SELECT count(*) FROM Lists l WHERE l.List_Status_ID = List_Statuses.ID)::int"},
+			{Key: "icon_path", Go: iconPath},
 		}},
 	// Statuses are listed in the order they were created in: the first is the
 	// status a newly added item starts with (see defaultStatusID). Their rank
@@ -148,7 +166,9 @@ var RefTables = []RefTable{
 		InsertExprs: []InsertExpr{{Col: "Rank", Expr: "(SELECT COALESCE(max(Rank), 0) + 1 FROM Statuses)"}},
 		Extras: []Extra{
 			{Key: "rank", Expr: "Rank::int"},
-			{Key: "use_count", Expr: "(SELECT count(*) FROM List_Contents lc WHERE lc.Status_ID = Statuses.ID)::int"},
+			// How many entries have it: on their own lists, and on lists that
+			// link theirs (links.go).
+			{Key: "use_count", Expr: "((SELECT count(*) FROM List_Contents lc WHERE lc.Status_ID = Statuses.ID) + (SELECT count(*) FROM List_Link_Entries o WHERE o.Status_ID = Statuses.ID))::int"},
 		}},
 	{Key: "items", Table: "Items", What: "item", OrderBy: "lower(Name)",
 		Cols: []Col{

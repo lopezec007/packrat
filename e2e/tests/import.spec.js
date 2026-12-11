@@ -5,10 +5,10 @@ import { test, expect, openList, listMenu, row, rowNames, toast } from './helper
 const source = (page, name) => page.locator('.modal.import-lists .source-opt', { hasText: name }).locator('input');
 
 test('importing lists adds what they have and this list does not, and says so first', async ({ page, pack }) => {
-  const tpl = await pack.list('Imp Tpl', [
+  const tpl = await pack.list('Imp First', [
     ['Car', null], ['Blue Backpack', 'Car'], ['Socks', 'Blue Backpack', { quantity: 5, unit: 'pairs', status: 'Packed' }],
     ['Comb', 'Blue Backpack', { status: 'Packed' }], ['Camp Chair', 'Car', { status: 'Missing' }],
-  ], { template: true });
+  ]);
   const plain = await pack.list('Imp Plain', [
     ['Daypack', null], ['Sun Hat', 'Daypack', { status: 'Packed' }], ['Socks', null, { quantity: 2, unit: 'pairs', notes: 'spare', status: 'Packed' }],
   ]);
@@ -28,14 +28,14 @@ test('importing lists adds what they have and this list does not, and says so fi
   await expect(toast(page)).toContainText('Tick at least one list');
   await expect(dialog).toBeVisible();
 
-  // The template adds the car, the comb and the chair; its socks in the backpack raise the ones here.
+  // The first list adds the car, the comb and the chair; its socks in the backpack raise the ones here.
   await source(page, tpl.name).check();
   await expect(summary).toContainText('Adds 3 entries, and raises the quantity of 1 entry already here');
-  await expect(summary).toContainText('keep the status the template gives them');
+  await expect(summary).toContainText('What is added starts as “In Storage Location”');
   // The other list adds the daypack, the hat in it and the spare socks.
   await source(page, plain.name).check();
   await expect(summary).toContainText('Adds 6 entries, and raises the quantity of 1 entry already here to what the 2 lists have');
-  await expect(summary).toContainText('start as “In Storage Location”');
+  await expect(summary).toContainText('What is already here stays where it is, with its status');
   // The preview changed nothing.
   expect((await pack.fetch(trip.id)).entries).toHaveLength(3);
 
@@ -54,10 +54,10 @@ test('importing lists adds what they have and this list does not, and says so fi
   expect(got.entries.filter((e) => e.item === 'Blue Backpack')).toHaveLength(1);
   expect(got.entry('Socks', 'Blue Backpack')).toMatchObject({ id: trip.rows[1].id, quantity: 5, status: 'Missing' });
   expect(got.entry('Sun Hat', null)).toMatchObject({ id: trip.rows[2].id });
-  // What the template packs into the backpack went into it here; a template's statuses are kept.
-  expect(got.entry('Comb', 'Blue Backpack')).toMatchObject({ status: 'Packed' });
-  expect(got.entry('Camp Chair', 'Car')).toMatchObject({ status: 'Missing' });
-  // Entries from the ordinary list start at the default status.
+  // What the first list packs into the backpack went into it here. Whatever comes in starts at the default
+  // status, not the one it had on the list it came from.
+  expect(got.entry('Comb', 'Blue Backpack')).toMatchObject({ status: 'In Storage Location' });
+  expect(got.entry('Camp Chair', 'Car')).toMatchObject({ status: 'In Storage Location' });
   expect(got.entry('Sun Hat', 'Daypack')).toMatchObject({ status: 'In Storage Location' });
   expect(got.entry('Socks', null, 'spare')).toMatchObject({ quantity: 2, status: 'In Storage Location' });
   // The lists imported are as they were.

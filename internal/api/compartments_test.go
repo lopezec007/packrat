@@ -47,7 +47,7 @@ func TestCompartmentsAPI(t *testing.T) {
 		t.Fatalf("GET /api/ref/compartments:\n got  %v\n want %v", got, want)
 	}
 	all := a.obj(http.StatusOK, "GET", "/api/ref", nil)
-	if !reflect.DeepEqual(all["compartments"], any(want)) || len(all) != 5 {
+	if !reflect.DeepEqual(all["compartments"], any(want)) || len(all) != 6 {
 		t.Fatalf("GET /api/ref: compartments %v among %v", all["compartments"], jsonKeys(all))
 	}
 
@@ -296,7 +296,7 @@ func TestListsAPIFromSourcesWithCompartments(t *testing.T) {
 		{"Reversed", []float64{city, camp}, []string{"bag", "socks in bag/pocket", "towel in bag/lid", "comb in bag/pocket", "car"}},
 	} {
 		// The preview counts rows as before.
-		if p := a.obj(http.StatusOK, "POST", "/api/lists/preview", jmap{"sources": c.sources}); !reflect.DeepEqual(p, jmap{"rows": float64(len(c.want))}) {
+		if p := a.obj(http.StatusOK, "POST", "/api/lists/preview", jmap{"sources": c.sources}); !reflect.DeepEqual(p, jmap{"rows": float64(len(c.want)), "linked": 0.0}) {
 			t.Fatalf("%s: preview %v, want %d rows", c.name, p, len(c.want))
 		}
 		d := a.obj(http.StatusCreated, "POST", "/api/lists", jmap{"name": c.name, "sources": c.sources})

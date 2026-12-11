@@ -60,12 +60,16 @@ test('containers are boxes within boxes, and the items in each are listed inside
   await expect(socks.locator('.category')).toHaveText('Clothing');
   await expect(socks.locator('.location')).toHaveText('Bedroom Dresser');
   await expect(socks.locator('.status-chip')).toHaveText('In Storage Location');
+  // (Its notes too, once it has some or is selected to write some: notes.spec.js.)
+  await expect(socks.locator('.notes-input')).toBeHidden();
+  await socks.locator('.item-name').click();
   await expect(socks.locator('.notes-input')).toBeVisible();
   const head = row(page, 'Blue Backpack');
   await expect(head.locator('.qty-input')).toHaveValue('1');
   await expect(head.locator('.category')).toHaveText('Bags');
   await expect(head.locator('.location')).toHaveText('Hall Closet');
   await expect(head.locator('.status-chip')).toHaveText('In Storage Location');
+  await head.locator('.item-name').click();
   await expect(head.locator('.notes-input')).toBeVisible();
   // There is one view: no switch between a list and a treemap.
   await expect(page.locator('#btn-view-map, #btn-view-tree')).toHaveCount(0);
@@ -354,7 +358,7 @@ test('the filter keeps matches and the containers they are in; sorting reorders 
 });
 
 test('the title bar stays on one line, legend included, however many statuses there are; a narrower window gives the controls a line of their own', async ({ page, pack }) => {
-  const list = await pack.list('One line with a fairly long name', TRIP, { template: true });
+  const list = await pack.list('One line with a fairly long name', TRIP);
   await openList(page, list);
   const oneLine = async () => {
     const bar = await page.locator('.topbar').boundingBox();

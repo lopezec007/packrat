@@ -2,7 +2,7 @@ package store
 
 // Lists: the packing/equipment lists themselves. What is on a list is in
 // contents.go; how lists are combined into a new one, or imported into one
-// that exists, is in merge.go.
+// that exists, is in merge.go; lists that link other lists, in links.go.
 
 import (
 	"context"
@@ -15,18 +15,26 @@ import (
 
 // List is one row of Lists with a summary of its contents.
 type List struct {
-	ID         int64  `json:"id"`
-	Name       string `json:"name"`
-	IsTemplate bool   `json:"is_template"`
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
 	// ListCategoryID is the category (List_Categories) the list is in; null
 	// = in none.
 	ListCategoryID *int64 `json:"list_category_id"`
+	// ListStatusID is the list's status (List_Statuses: how far along it is,
+	// not the status of any entry on it); null = none.
+	ListStatusID *int64 `json:"list_status_id"`
 	// Comments is notes about the list as a whole; null = none.
 	Comments *string `json:"comments"`
-	// Rows is the number of List_Contents rows; StatusCounts splits them by
-	// status ID (statuses with no rows are left out).
+	// Rows is the number of entries on the list: its own List_Contents rows
+	// and those of every list it links (directly or through others, each
+	// once); StatusCounts splits them by status ID, a linked entry by its
+	// status on this list (statuses with no rows are left out).
 	Rows         int           `json:"rows"`
 	StatusCounts map[int64]int `json:"status_counts"`
+	// Links is the lists this list links directly, by ID; LinkedBy is how
+	// many lists link it directly (links.go).
+	Links    []int64 `json:"links"`
+	LinkedBy int     `json:"linked_by"`
 }
 
 // Content is one List_Contents row.
@@ -47,10 +55,12 @@ type Content struct {
 	Notes         *string `json:"notes"`
 }
 
-// ListDetail is a list with everything on it.
+// ListDetail is a list with everything on it: its own entries, and those of
+// the lists it links (links.go).
 type ListDetail struct {
 	List
-	Contents []Content `json:"contents"`
+	Contents []Content    `json:"contents"`
+	Linked   []LinkedList `json:"linked"`
 }
 
 const contentCols = `ID, List_ID, Parent_ID, Container_ID, Compartment_ID, Item_ID, Quantity, Unit, Status_ID, Notes`
@@ -80,15 +90,15 @@ func queryContents(ctx context.Context, q querier, listID int64) ([]Content, err
 
 // ListLists returns every list, by name, with its row and status counts.
 func (s *Store) ListLists(ctx context.Context) ([]List, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT ID, Name, Is_Template, List_Category_ID, Comments FROM Lists ORDER BY lower(Name), ID`)
+	rows, err := s.Pool.Query(ctx, `SELECT ID, Name, List_Category_ID, List_Status_ID, Comments FROM Lists ORDER BY lower(Name), ID`)
 	if err != nil {
 		return nil, err
 	}
 	out := []List{}
 	at := map[int64]int{}
 	for rows.Next() {
-		l := List{StatusCounts: map[int64]int{}}
-		if err := rows.Scan(&l.ID, &l.Name, &l.IsTemplate, &l.ListCategoryID, &l.Comments); err != nil {
+		l := List{StatusCounts: map[int64]int{}, Links: []int64{}}
+		if err := rows.Scan(&l.ID, &l.Name, &l.ListCategoryID, &l.ListStatusID, &l.Comments); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -100,23 +110,77 @@ func (s *Store) ListLists(ctx context.Context) ([]List, error) {
 		return nil, err
 	}
 
-	counts, err := s.Pool.Query(ctx, `SELECT List_ID, Status_ID, count(*) FROM List_Contents GROUP BY List_ID, Status_ID`)
+	links, err := s.Pool.Query(ctx, `SELECT List_ID, Source_List_ID FROM List_Links ORDER BY List_ID, Source_List_ID`)
 	if err != nil {
 		return nil, err
 	}
-	defer counts.Close()
-	for counts.Next() {
-		var listID, statusID int64
-		var n int
-		if err := counts.Scan(&listID, &statusID, &n); err != nil {
+	for links.Next() {
+		var listID, sourceID int64
+		if err := links.Scan(&listID, &sourceID); err != nil {
+			links.Close()
 			return nil, err
 		}
 		if i, ok := at[listID]; ok {
-			out[i].StatusCounts[statusID] = n
-			out[i].Rows += n
+			out[i].Links = append(out[i].Links, sourceID)
+		}
+		if i, ok := at[sourceID]; ok {
+			out[i].LinkedBy++
 		}
 	}
-	return out, counts.Err()
+	links.Close()
+	if err := links.Err(); err != nil {
+		return nil, err
+	}
+
+	// Each list's own entries by status, then the entries it shows from the
+	// lists it links by their status on it: null for the default status.
+	counts, err := s.Pool.Query(ctx, `
+		SELECT List_ID, Status_ID, count(*) FROM List_Contents GROUP BY List_ID, Status_ID
+		UNION ALL
+		(`+reachAllSQL+`
+		SELECT r.List_ID, o.Status_ID, count(*)
+		FROM reach r
+		JOIN List_Contents c ON c.List_ID = r.Source_ID
+		LEFT JOIN List_Link_Entries o ON o.List_ID = r.List_ID AND o.Content_ID = c.ID
+		GROUP BY r.List_ID, o.Status_ID)`)
+	if err != nil {
+		return nil, err
+	}
+	var atDefault map[int64]int // list ID -> entries at the default status
+	for counts.Next() {
+		var listID int64
+		var statusID *int64
+		var n int
+		if err := counts.Scan(&listID, &statusID, &n); err != nil {
+			counts.Close()
+			return nil, err
+		}
+		i, ok := at[listID]
+		if !ok {
+			continue
+		}
+		out[i].Rows += n
+		if statusID == nil {
+			if atDefault == nil {
+				atDefault = map[int64]int{}
+			}
+			atDefault[listID] += n
+		} else {
+			out[i].StatusCounts[*statusID] += n
+		}
+	}
+	counts.Close()
+	if err := counts.Err(); err != nil || atDefault == nil {
+		return out, err
+	}
+	def, err := defaultStatusID(ctx, s.Pool)
+	if err != nil {
+		return nil, err
+	}
+	for listID, n := range atDefault {
+		out[at[listID]].StatusCounts[def] += n
+	}
+	return out, nil
 }
 
 func getList(ctx context.Context, q querier, id int64) (*ListDetail, error) {
@@ -124,7 +188,7 @@ func getList(ctx context.Context, q querier, id int64) (*ListDetail, error) {
 		return nil, ErrNotFound
 	}
 	d := &ListDetail{List: List{StatusCounts: map[int64]int{}}}
-	err := q.QueryRow(ctx, `SELECT ID, Name, Is_Template, List_Category_ID, Comments FROM Lists WHERE ID = $1`, id).Scan(&d.ID, &d.Name, &d.IsTemplate, &d.ListCategoryID, &d.Comments)
+	err := q.QueryRow(ctx, `SELECT ID, Name, List_Category_ID, List_Status_ID, Comments FROM Lists WHERE ID = $1`, id).Scan(&d.ID, &d.Name, &d.ListCategoryID, &d.ListStatusID, &d.Comments)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -134,9 +198,21 @@ func getList(ctx context.Context, q querier, id int64) (*ListDetail, error) {
 	if d.Contents, err = queryContents(ctx, q, id); err != nil {
 		return nil, err
 	}
+	if err := linksOf(ctx, q, &d.List); err != nil {
+		return nil, err
+	}
+	if d.Linked, err = queryLinked(ctx, q, id); err != nil {
+		return nil, err
+	}
 	d.Rows = len(d.Contents)
 	for _, c := range d.Contents {
 		d.StatusCounts[c.StatusID]++
+	}
+	for _, l := range d.Linked {
+		d.Rows += len(l.Contents)
+		for _, c := range l.Contents {
+			d.StatusCounts[c.StatusID]++
+		}
 	}
 	return d, nil
 }
@@ -148,16 +224,17 @@ func (s *Store) GetList(ctx context.Context, id int64) (*ListDetail, error) {
 
 // ItemList is a list an item is on.
 type ItemList struct {
-	ID         int64  `json:"id"`
-	Name       string `json:"name"`
-	IsTemplate bool   `json:"is_template"`
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	// ListCategoryID is the category the list is in; null = in none.
+	ListCategoryID *int64 `json:"list_category_id"`
 	// Entries is how many entries of the item the list has (more than one
 	// when it is in several places on it, or in one with different notes).
 	Entries int `json:"entries"`
 }
 
-// ListsOfItem returns the lists an item is on: the ordinary lists first,
-// then the templates, each by name. (As many as the item's list_count.)
+// ListsOfItem returns the lists an item is on, by name. (As many as the
+// item's list_count.)
 func (s *Store) ListsOfItem(ctx context.Context, itemID int64) ([]ItemList, error) {
 	if !fitsInt(itemID) {
 		return nil, ErrNotFound
@@ -171,11 +248,11 @@ func (s *Store) ListsOfItem(ctx context.Context, itemID int64) ([]ItemList, erro
 		return nil, err
 	}
 	rows, err := s.Pool.Query(ctx, `
-		SELECT l.ID, l.Name, l.Is_Template, count(*)::int
+		SELECT l.ID, l.Name, l.List_Category_ID, count(*)::int
 		FROM List_Contents lc JOIN Lists l ON l.ID = lc.List_ID
 		WHERE lc.Item_ID = $1
-		GROUP BY l.ID, l.Name, l.Is_Template
-		ORDER BY l.Is_Template, lower(l.Name), l.ID`, itemID)
+		GROUP BY l.ID, l.Name, l.List_Category_ID
+		ORDER BY lower(l.Name), l.ID`, itemID)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +260,7 @@ func (s *Store) ListsOfItem(ctx context.Context, itemID int64) ([]ItemList, erro
 	out := []ItemList{}
 	for rows.Next() {
 		var l ItemList
-		if err := rows.Scan(&l.ID, &l.Name, &l.IsTemplate, &l.Entries); err != nil {
+		if err := rows.Scan(&l.ID, &l.Name, &l.ListCategoryID, &l.Entries); err != nil {
 			return nil, err
 		}
 		out = append(out, l)
@@ -194,8 +271,8 @@ func (s *Store) ListsOfItem(ctx context.Context, itemID int64) ([]ItemList, erro
 // NewList is what CreateList needs.
 type NewList struct {
 	Name           string  `json:"name"`
-	IsTemplate     bool    `json:"is_template"`
 	ListCategoryID *int64  `json:"list_category_id"` // the category to put it in; null or absent = none
+	ListStatusID   *int64  `json:"list_status_id"`   // the status to give it; null or absent = none (not the sources')
 	Comments       *string `json:"comments"`         // notes about the list; null, absent or blank = none
 	Sources        []int64 `json:"sources"`          // lists to combine into it, in order; empty = start from scratch
 }
@@ -211,6 +288,19 @@ func listCategoryExists(ctx context.Context, q querier, id int64) error {
 		}
 	}
 	return Invalid("list_category_id: there is no list category %d", id)
+}
+
+// listStatusExists checks that a list can be given the status. FOR SHARE: it
+// cannot be deleted before the list is written.
+func listStatusExists(ctx context.Context, q querier, id int64) error {
+	if fitsSmallint(id) {
+		var one int
+		err := q.QueryRow(ctx, `SELECT 1 FROM List_Statuses WHERE ID = $1 FOR SHARE`, id).Scan(&one)
+		if err == nil || !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+	}
+	return Invalid("list_status_id: there is no list status %d", id)
 }
 
 // maxListComments is the length of Lists.Comments.
@@ -263,7 +353,8 @@ func loadSources(ctx context.Context, q querier, ids []int64) ([]Source, map[int
 		}
 		var src Source
 		// FOR SHARE: the source cannot be deleted while it is being copied.
-		err := q.QueryRow(ctx, `SELECT Is_Template FROM Lists WHERE ID = $1 FOR SHARE`, id).Scan(&src.IsTemplate)
+		var one int
+		err := q.QueryRow(ctx, `SELECT 1 FROM Lists WHERE ID = $1 FOR SHARE`, id).Scan(&one)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil, Invalid("sources: there is no list %d", id)
 		}
@@ -348,12 +439,24 @@ func (s *Store) CreateList(ctx context.Context, n NewList) (*ListDetail, error) 
 				return err
 			}
 		}
+		if n.ListStatusID != nil {
+			if err := listStatusExists(ctx, tx, *n.ListStatusID); err != nil {
+				return err
+			}
+		}
 		var id int64
-		if err := tx.QueryRow(ctx, `INSERT INTO Lists (Name, Is_Template, List_Category_ID, Comments) VALUES ($1, $2, $3, $4) RETURNING ID`, name, n.IsTemplate, n.ListCategoryID, comments).Scan(&id); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO Lists (Name, List_Category_ID, List_Status_ID, Comments) VALUES ($1, $2, $3, $4) RETURNING ID`,
+			name, n.ListCategoryID, n.ListStatusID, comments).Scan(&id); err != nil {
 			return err
 		}
 		if err := insertEntries(ctx, tx, id, entries); err != nil {
 			return err
+		}
+		// What the sources link, the new list links too (links.go).
+		if len(n.Sources) > 0 {
+			if _, err := copyLinks(ctx, tx, id, n.Sources); err != nil {
+				return err
+			}
 		}
 		out, err = getList(ctx, tx, id)
 		return err
@@ -364,9 +467,11 @@ func (s *Store) CreateList(ctx context.Context, n NewList) (*ListDetail, error) 
 	return out, nil
 }
 
-// MergePreview says how many rows a list made from some sources would have.
+// MergePreview says how many rows a list made from some sources would have,
+// and how many lists it would link (the lists the sources link directly).
 type MergePreview struct {
-	Rows int `json:"rows"`
+	Rows   int `json:"rows"`
+	Linked int `json:"linked"`
 }
 
 // PreviewMerge counts what CreateList would produce, without creating anything.
@@ -382,7 +487,8 @@ func (s *Store) PreviewMerge(ctx context.Context, ids []int64) (*MergePreview, e
 		}
 		// The count does not depend on the statuses, so any status will do.
 		p.Rows = len(Merge(sources, isContainer, 0))
-		return nil
+		p.Linked, err = countCopiedLinks(ctx, tx, 0, ids)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -395,6 +501,7 @@ func (s *Store) PreviewMerge(ctx context.Context, ids []int64) (*MergePreview, e
 type Imported struct {
 	Added  int `json:"added"`  // entries the list gained
 	Raised int `json:"raised"` // entries it already had whose quantity went up
+	Linked int `json:"linked"` // lists it links now that it did not (what the sources link: links.go)
 	// List is the list afterwards, with its contents; absent from a preview.
 	List *ListDetail `json:"list,omitempty"`
 }
@@ -466,7 +573,8 @@ func (s *Store) importLists(ctx context.Context, id int64, ids []int64, write bo
 		}
 		out.Added, out.Raised = len(add), len(raise)
 		if !write {
-			return nil
+			out.Linked, err = countCopiedLinks(ctx, tx, id, ids)
+			return err
 		}
 		for i, q := range raise {
 			if _, err := tx.Exec(ctx, `UPDATE List_Contents SET Quantity = $1 WHERE ID = $2`, q, contents[i].ID); err != nil {
@@ -474,6 +582,9 @@ func (s *Store) importLists(ctx context.Context, id int64, ids []int64, write bo
 			}
 		}
 		if err := insertEntries(ctx, tx, id, add); err != nil {
+			return err
+		}
+		if out.Linked, err = copyLinks(ctx, tx, id, ids); err != nil {
 			return err
 		}
 		out.List, err = getList(ctx, tx, id)
@@ -543,12 +654,12 @@ func insertEntries(ctx context.Context, tx pgx.Tx, listID int64, entries []Entry
 	return err
 }
 
-// UpdateList renames a list, changes its template flag, puts it in a
-// category or changes its comments (fields: name, is_template,
-// list_category_id, comments; null = in no category, no comments) and
-// returns it with its contents.
+// UpdateList renames a list, puts it in a category, gives it a status or
+// changes its comments (fields: name, list_category_id, list_status_id,
+// comments; null = in no category, no status, no comments) and returns it
+// with its contents.
 func (s *Store) UpdateList(ctx context.Context, id int64, f Fields) (*ListDetail, error) {
-	if err := f.only("a list", "name", "is_template", "list_category_id", "comments"); err != nil {
+	if err := f.only("a list", "name", "list_category_id", "list_status_id", "comments"); err != nil {
 		return nil, err
 	}
 	if !fitsSmallint(id) {
@@ -563,13 +674,6 @@ func (s *Store) UpdateList(ctx context.Context, id int64, f Fields) (*ListDetail
 				return err
 			}
 			if _, err := tx.Exec(ctx, `UPDATE Lists SET Name = $1 WHERE ID = $2`, name, id); err != nil {
-				return err
-			}
-		}
-		if v, ok, err := f.Bool("is_template"); err != nil {
-			return err
-		} else if ok {
-			if _, err := tx.Exec(ctx, `UPDATE Lists SET Is_Template = $1 WHERE ID = $2`, v, id); err != nil {
 				return err
 			}
 		}
@@ -594,6 +698,20 @@ func (s *Store) UpdateList(ctx context.Context, id int64, f Fields) (*ListDetail
 				return err
 			}
 		}
+		if v, isNull, ok, err := f.Int("list_status_id"); err != nil {
+			return err
+		} else if ok {
+			var status *int64
+			if !isNull {
+				if err := listStatusExists(ctx, tx, v); err != nil {
+					return err
+				}
+				status = &v
+			}
+			if _, err := tx.Exec(ctx, `UPDATE Lists SET List_Status_ID = $1 WHERE ID = $2`, status, id); err != nil {
+				return err
+			}
+		}
 		var err error
 		out, err = getList(ctx, tx, id)
 		return err
@@ -604,7 +722,11 @@ func (s *Store) UpdateList(ctx context.Context, id int64, f Fields) (*ListDetail
 	return out, nil
 }
 
-// DeleteList removes a list and everything on it. (The library is untouched.)
+// DeleteList removes a list and everything on it. (The library is
+// untouched.) Its links go with it, both ways, and so do the statuses and
+// notes kept for its entries on the lists that link it, and its own for the
+// entries of lists it links (the foreign keys cascade); lists that reached
+// others only through it lose what they kept for those (pruneLinkEntries).
 func (s *Store) DeleteList(ctx context.Context, id int64) error {
 	return s.inTx(ctx, func(tx pgx.Tx) error {
 		if err := lockList(ctx, tx, id); err != nil {
@@ -613,13 +735,16 @@ func (s *Store) DeleteList(ctx context.Context, id int64) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM List_Contents WHERE List_ID = $1`, id); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `DELETE FROM Lists WHERE ID = $1`, id)
-		return err
+		if _, err := tx.Exec(ctx, `DELETE FROM Lists WHERE ID = $1`, id); err != nil {
+			return err
+		}
+		return pruneLinkEntries(ctx, tx)
 	})
 }
 
 // SetAllStatuses gives every row of a list the same status (to start
-// packing afresh, say) and returns the list.
+// packing afresh, say), and every entry it shows from the lists it links
+// the same status on it, and returns the list.
 func (s *Store) SetAllStatuses(ctx context.Context, id, statusID int64) (*ListDetail, error) {
 	var out *ListDetail
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
@@ -630,6 +755,9 @@ func (s *Store) SetAllStatuses(ctx context.Context, id, statusID int64) (*ListDe
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE List_Contents SET Status_ID = $1 WHERE List_ID = $2 AND Status_ID <> $1`, statusID, id); err != nil {
+			return err
+		}
+		if err := setLinkedStatuses(ctx, tx, id, statusID); err != nil {
 			return err
 		}
 		var err error

@@ -5,10 +5,9 @@ import { test, expect, uid, openList, listMenu, toast } from './helpers.js';
 
 const listRow = (page, name) => page.locator(`.lists-table .row[data-name="${name}"]`);
 const picker = (page, name) => listRow(page, name).locator('.cat-cell select');
-/** What the Lists table shows, top to bottom: "# group", "## category" and the lists' names. */
+/** What the Lists table shows, top to bottom: "## category" and the lists' names. */
 const outline = (page) => page.locator('.lists-table > .row:not(.header)').evaluateAll((rows) => rows.map((r) => {
   const text = r.firstElementChild.firstChild.textContent;
-  if (r.classList.contains('group-row')) return `# ${text}`;
   if (r.classList.contains('cat-row')) return `## ${text}`;
   return r.dataset.name;
 }));
@@ -18,19 +17,12 @@ test('the Lists page shows the lists of a category together, those in none last'
   await page.goto('/#/lists');
   await expect(listRow(page, 'Paris 2027')).toBeVisible();
   const rows = await outline(page);
-  // The demo lists: within the ordinary lists and within the templates, by category.
-  const at = (x) => rows.indexOf(x);
-  expect(rows[0]).toBe('# Lists');
-  expect(at('## Outings')).toBeLessThan(at('Park Day'));
-  expect(at('Park Day')).toBeLessThan(at('## Trips'));
-  expect(at('## Trips')).toBeLessThan(at('Paris 2027'));
-  expect(at('Paris 2027')).toBeLessThan(at('# Templates'));
-  expect(at('# Templates')).toBeLessThan(at('## Camping'));
-  expect(at('## Camping')).toBeLessThan(at('Camping Weekend'));
-  expect(at('Camping Weekend')).toBeLessThan(at('## No category'));
-  expect(at('## No category')).toBeLessThan(at('Cold Weather Add-on'));
+  // The demo lists, by category: the categories by name, the lists of each by name. ("Template" is a category
+  // like the others: up to 0.8 it was a flag on the list, and a group of its own here.)
+  expect(rows).toEqual(['## Outings', 'Park Day', '## Template', 'Camping Weekend', 'Cold Weather Add-on', '## Trips', 'Paris 2027']);
   await expect(picker(page, 'Paris 2027').locator('option:checked')).toHaveText('Trips');
-  await expect(picker(page, 'Cold Weather Add-on').locator('option:checked')).toHaveText('No category');
+  await expect(picker(page, 'Cold Weather Add-on').locator('option:checked')).toHaveText('Template');
+  await expect(page.locator('.lists-table .row.in-cat')).toHaveCount(4);
   // The filter finds a list by its category too.
   await page.locator('.filter-box').fill('trips');
   await expect(page.locator('.lists-table .row[data-name]')).toHaveCount(1);
@@ -59,7 +51,8 @@ test('a list is put in a category from its row: one made on the spot, another, n
   // The list is now under the category's heading; the other one is still in none.
   let rows = await outline(page);
   expect(rows.indexOf(`## ${cat}`)).toBe(rows.indexOf(a.name) - 1);
-  expect(rows.indexOf(b.name)).toBeLessThan(rows.indexOf('# Templates'));
+  expect(rows.indexOf('## No category')).toBe(rows.indexOf(b.name) - 1);
+  expect(rows[rows.length - 1]).toBe(b.name); // (the lists in no category are last)
   // The new category is offered on every row.
   saved = listsSaved(page);
   await picker(page, b.name).selectOption({ label: cat });

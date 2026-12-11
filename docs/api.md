@@ -49,7 +49,7 @@ per user.
 
 ## Version
 
-`GET /api/version` → `{"version": "0.8.0", "date": "2026-12-11", "build": "dev"}`
+`GET /api/version` → `{"version": "0.9.0", "date": "2026-12-11", "build": "dev"}`
 
 Answered to anyone, logged in or not (the portal asks, to show what is
 running).
@@ -65,19 +65,20 @@ that changes them. The title bar is drawn from this.
 
 ## Library and settings tables
 
-Five tables share one set of routes; `{table}` is one of:
+Six tables share one set of routes; `{table}` is one of:
 
 | `{table}` | Fields | Computed (read-only) | Order |
 |---|---|---|---|
 | `item_categories` | `name`, `icon` (default `null`), `color` (default `null`) | `item_count`: items in the category; `icon_path`: the icon's drawing | by name |
 | `list_categories` | `name` | `list_count`: lists in the category | by name |
+| `list_statuses` | `name`, `icon` (default `null`), `color` (default `null`) | `list_count`: lists with the status; `icon_path`: the icon's drawing | by id |
 | `statuses` | `name`, `color`, `shortcut` | `rank`: its place from the worst (1) to the best; `use_count`: list entries with the status | by id |
 | `items` | `name`, `item_category_id`, `is_container` (default `false`), `stored_in` (default `[]`), `places` (default `[]`), `warnings` (default `null`), `comments` (default `null`) | `list_count`: lists the item is on; `stored_count`: items stored in this one | by name |
 | `compartments` | `item_id` (set on create, fixed after), `name` | `use_count`: list entries in the compartment; `stored_count`: items stored in it | by item, then id |
 
 | Route | |
 |---|---|
-| `GET /api/ref` | Every table at once: `{"item_categories": [...], "list_categories": [...], "statuses": [...], "items": [...], "compartments": [...]}` |
+| `GET /api/ref` | Every table at once: `{"item_categories": [...], "list_categories": [...], "list_statuses": [...], "statuses": [...], "items": [...], "compartments": [...]}` |
 | `GET /api/ref/{table}` | One table's rows. |
 | `POST /api/ref/{table}` | Create a row. |
 | `PATCH /api/ref/{table}/{id}` | Change a row. |
@@ -218,8 +219,14 @@ set is in the binary.
 A list:
 
 ```json
-{"id": 3, "name": "Park Day", "is_template": false, "list_category_id": 2, "comments": "Bring the kite if it is windy.", "rows": 7, "status_counts": {"1": 2, "2": 4, "3": 1}}
+{"id": 3, "name": "Park Day", "list_category_id": 2, "list_status_id": null, "comments": "Bring the kite if it is windy.", "rows": 7, "status_counts": {"1": 2, "2": 4, "3": 1}, "links": [], "linked_by": 0}
 ```
+
+`links` is the ids of the lists this list links directly (see "Linked lists"
+below), ascending; `linked_by` is how many lists link it directly. `rows` and
+`status_counts` count what the list shows: its own entries and the entries of
+every list it links, directly or through another, those with the status they
+have on this list.
 
 `comments` is free text about the list as a whole (at most 4000 characters,
 line breaks kept), or `null`. It is trimmed; `PATCH` it with `""` or `null`
@@ -232,6 +239,15 @@ list category is 400). Deleting a list category (`DELETE
 /api/ref/list_categories/{id}`) is never refused for being in use: its lists
 are then in none.
 
+`list_status_id` is the list's own status (`/api/ref/list_statuses`:
+"In-Progress", "Final"), or `null` for none. It says how far along the list
+is, and has nothing to do with the statuses of its entries (`statuses`,
+`status_counts`). `PATCH` it to change it (`null` for none; an id that is not
+a list status is 400). A list status has a `name`, and optionally an `icon`
+and a `color`, as an item category has. Deleting one (`DELETE
+/api/ref/list_statuses/{id}`) is never refused for being in use: its lists
+then have none.
+
 `rows` is the number of entries and `status_counts` splits them by status id
 (statuses with no entries are left out). Routes that return one list add
 `"contents": [...]`, its entries ordered by id.
@@ -242,20 +258,26 @@ are then in none.
 | `POST /api/lists` | Create a list; returns it with its contents. |
 | `POST /api/lists/preview` | `{"sources": [1, 2]}` → `{"rows": 31}`: how many entries a list made from those lists would have. Creates nothing. |
 | `GET /api/lists/{id}` | One list with its contents. |
-| `PATCH /api/lists/{id}` | `{"name": ..., "is_template": ..., "list_category_id": ..., "comments": ...}`, any of them; returns the list with its contents. |
+| `PATCH /api/lists/{id}` | `{"name": ..., "list_category_id": ..., "comments": ...}`, any of them; returns the list with its contents. |
 | `DELETE /api/lists/{id}` | Delete the list and its entries. The library is not touched. |
 | `POST /api/lists/{id}/statuses` | `{"status_id": 1}`: give every entry that status; returns the list with its contents. |
 | `POST /api/lists/{id}/import` | `{"sources": [1, 2]}`: add to the list what those lists have and it does not; see below. |
 | `POST /api/lists/{id}/import/preview` | The same body → `{"added": 4, "raised": 1}`: what the import would do. Changes nothing. |
-| `GET /api/items/{id}/lists` | The lists an item is on: `[{"id": 4, "name": "Paris 2027", "is_template": false, "entries": 2}]`, the ordinary lists by name, then the templates. `entries` is how many entries of the item the list has. `[]` for an item on no list (as many rows as its `list_count`); 404 when there is no such item. |
+| `POST /api/lists/{id}/links` | `{"sources": [2, 5]}`: link those lists into the list; returns the list with its contents. See "Linked lists". |
+| `DELETE /api/lists/{id}/links/{source}` | Unlink a list it links directly; returns the list with its contents. |
+| `PATCH /api/lists/{id}/linked/{content}` | `{"status_id": ..., "notes": ...}`, either or both: the status and notes an entry of a linked list has on this list; returns that entry. |
+| `GET /api/items/{id}/lists` | The lists an item is on: `[{"id": 4, "name": "Paris 2027", "list_category_id": 2, "entries": 2}]`, by name. `entries` is how many entries of the item the list has. `[]` for an item on no list (as many rows as its `list_count`); 404 when there is no such item. |
 
 ### Creating a list
 
 ```json
-{"name": "Winter Camp", "is_template": false, "list_category_id": 2, "comments": null, "sources": [1, 2]}
+{"name": "Winter Camp", "list_category_id": 2, "list_status_id": null, "comments": null, "sources": [1, 2]}
 ```
 
 - `name`: required, at most 127 characters, unique.
+- `list_status_id`: the list's status; `null` or absent for none (400 for an
+  id that is not a list status). A list made from sources does not take
+  theirs (nor does an import).
 - `list_category_id`: the category to put the list in; `null` or absent puts
   it in none. An id that is not a list category is 400. A list made from
   sources does not take their categories.
@@ -275,8 +297,13 @@ are then in none.
     (several entries of one container item on a list, told apart by their
     notes) are the same copy across sources when their notes are the same,
     and separate copies otherwise.
-- Statuses: an entry taken from a source that is a template keeps its
-  status; an entry taken from an ordinary list gets the default status.
+- Statuses: every entry gets the default status, whatever it had on the
+  list it was taken from.
+
+Up to 0.8 a list had `is_template`, a flag for a list meant to be copied
+from, and entries taken from a template kept their statuses. Since 0.9.0
+there is no such field (sending it is 400): a template is a list in a
+category of that name.
 
 ### Importing lists into a list
 
@@ -287,7 +314,7 @@ are then in none.
 → `200`
 
 ```json
-{"added": 4, "raised": 1, "list": {"id": 3, "name": "Paris 2027", "is_template": false, "list_category_id": 2, "comments": null, "rows": 21, "status_counts": {"1": 13, "2": 7, "3": 1}, "contents": [...]}}
+{"added": 4, "raised": 1, "list": {"id": 3, "name": "Paris 2027", "list_category_id": 2, "list_status_id": null, "comments": null, "rows": 21, "status_counts": {"1": 13, "2": 7, "3": 1}, "contents": [...]}}
 ```
 
 The list ends up with everything that is on it or on any of the sources: what
@@ -297,8 +324,7 @@ list's own entries stay the entries they are (same ids).
 - `sources`: ids of the lists to import, in order; at least one. Repeats are
   ignored; an id that is not a list, or the list itself, is 400.
 - `added`: the entries the list gained: every placement on a source that it
-  did not have. Their statuses are as on a new list (a template's are kept,
-  an ordinary list's entries get the default status).
+  did not have. They get the default status, as on a new list.
 - `raised`: the entries it already had whose quantity went up, to the largest
   a source has for the same placement in the same unit. Nothing else about an
   existing entry changes (status, compartment, unit, notes, container), and a
@@ -308,6 +334,63 @@ list's own entries stay the entries they are (same ids).
 
 The sources are not changed. Importing the same sources again gives
 `{"added": 0, "raised": 0, ...}`.
+
+Both a list made from sources and an import also link the list to every list
+that a source links directly (not to itself, and not twice): `linked` in the
+import's answer and its preview, and in `POST /api/lists/preview`'s
+(`{"rows": 31, "linked": 1}`), is how many links that adds. The statuses and
+notes the source had for those lists' entries are not carried over.
+
+### Linked lists
+
+A list can link other lists: importing them by reference. Nothing is copied.
+The entries of a linked list are read from it every time, so they are always
+as they are there; what the linking list has of its own for each of them is
+a status and notes.
+
+A list's detail has `linked`, one object for every list it can reach through
+links (never itself, each once), the ones it links directly first, then by
+name; `[]` when there are none:
+
+```json
+{"id": 4, "name": "Paris 2027", "...": "...", "links": [2], "linked_by": 0, "contents": [],
+ "linked": [{"list_id": 2, "name": "Toiletries", "direct": true, "contents": [
+   {"id": 41, "list_id": 2, "parent_id": null, "container_id": null, "compartment_id": null, "item_id": 7,
+    "quantity": 1, "unit": null, "status_id": 1, "notes": "travel size", "source_notes": "travel size"}]}]}
+```
+
+- An entry there is the entry of the linked list (its own `id`, `list_id` and
+  place), except for `status_id` and `notes`, which are the ones it has on
+  the linking list: the default status (the status with the lowest id) and
+  the entry's own notes until they are set. `source_notes` is the notes it
+  has on its own list.
+- `direct` is false for a list reached through another: it is unlinked on
+  the list that links it.
+
+`POST /api/lists/{id}/links` with `{"sources": [2, 5]}` links lists (at least
+one; repeats and lists linked already are ignored) and returns the list.
+`400` for the list itself (`sources: a list cannot link itself`), an id that
+is not a list, or no sources. Lists may link each other in a circle.
+
+`DELETE /api/lists/{id}/links/{source}` unlinks one and returns the list;
+`404` unless the list links it directly. What the list had for entries it can
+no longer reach is deleted.
+
+`PATCH /api/lists/{id}/linked/{content}` sets what an entry of a linked list
+has on this list, and returns the entry as above. `status_id` must be a
+status. `notes` is as for an entry (at most 255 characters); `""` or `null`
+clears it, and the entry's own notes show again. Anything else in the body is
+`400`: the rest of a linked entry is changed on its own list
+(`PATCH /api/contents/{id}`). `404` unless the entry is on a list this one
+links, directly or through another.
+
+`POST /api/lists/{id}/statuses` gives every entry the list shows that status,
+the linked lists' entries on this list only. A status that only linked
+entries use is in use: deleting it is `409`. Deleting a list deletes its
+links both ways, and what other lists had for its entries.
+
+An item's `list_count`, and `GET /api/items/{id}/lists`, count the lists it
+is an entry of, not the lists that show it through a link.
 
 ## Entries
 

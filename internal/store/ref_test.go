@@ -142,10 +142,10 @@ func TestSeedsAndListAll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all) != len(store.RefTables) || len(all) != 5 {
+	if len(all) != len(store.RefTables) || len(all) != 6 {
 		t.Fatalf("got %d tables, want %d", len(all), len(store.RefTables))
 	}
-	for _, table := range []string{"item_categories", "list_categories", "items", "compartments"} {
+	for _, table := range []string{"item_categories", "list_categories", "list_statuses", "items", "compartments"} {
 		if rows, ok := all[table]; !ok || rows == nil || len(rows) != 0 {
 			t.Errorf("%s should start as an empty, non-nil list: %v", table, rows)
 		}
@@ -159,7 +159,7 @@ func TestSeedsAndListAll(t *testing.T) {
 		t.Fatalf("seeded statuses:\n got  %v\n want %v", all["statuses"], want)
 	}
 	if store.RefTableByKey("lists") != nil || store.RefTableByKey("Items") != nil {
-		t.Fatal("RefTableByKey should only know the five reference tables, by their lower-case keys")
+		t.Fatal("RefTableByKey should only know the six reference tables, by their lower-case keys")
 	}
 }
 
