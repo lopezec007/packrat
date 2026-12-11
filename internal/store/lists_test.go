@@ -1352,3 +1352,163 @@ func TestSetAllStatuses(t *testing.T) {
 	}
 	fx.want(trip, "car", "bag in car x2 #blue", "socks in bag x3 pairs", "socks in car")
 }
+
+// ---------------------------------------------------------------- the list's container
+
+// A list can say which of its top-level containers it is (a first aid kit):
+// set, cleared and checked by PATCH, cleared when that entry moves into a
+// container, goes or stops being a container, and taken by a copy of the
+// list alone.
+func TestListRoot(t *testing.T) {
+	fx := newFx(t)
+	ctx := context.Background()
+	aid := fx.list("First Aid", "kit", "lamp in kit/mesh", "bag", "comb in bag", "crate in bag", "towel")
+	kit, bag, crate, comb, towel := fx.row(aid, "kit").ID, fx.row(aid, "bag").ID, fx.row(aid, "crate in bag").ID, fx.row(aid, "comb in bag").ID, fx.row(aid, "towel").ID
+	update := func(js string) (*store.ListDetail, error) { return fx.st.UpdateList(ctx, aid, fields(t, js)) }
+	root := func() *int64 { t.Helper(); return fx.get(aid).RootID }
+	if r := root(); r != nil {
+		t.Fatalf("a new list's container: %v", *r)
+	}
+
+	d, err := update(mustJSON(t, map[string]any{"root_id": kit}))
+	if err != nil || d.RootID == nil || *d.RootID != kit || d.Rows != 6 {
+		t.Fatalf("set the container: %+v, %v", d, err)
+	}
+	if r := root(); r == nil || *r != kit {
+		t.Fatalf("the container after PATCH: %v", r)
+	}
+	lists, err := fx.st.ListLists(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range lists {
+		if want := fx.get(l.ID).List; !reflect.DeepEqual(l, want) {
+			t.Errorf("listing of %q:\n got  %+v\n want %+v", l.Name, l, want)
+		}
+	}
+
+	other := fx.list("Other", "car")
+	car := fx.row(other, "car").ID
+	for _, c := range []struct{ what, js, mention string }{
+		{"an entry of another list", mustJSON(t, map[string]any{"root_id": car}), fmt.Sprintf("root_id: there is no entry %d on this list", car)},
+		{"an entry that is not there", `{"root_id": 99999}`, "root_id: there is no entry 99999 on this list"},
+		{"an entry past int", `{"root_id": 3000000000}`, "root_id: there is no entry 3000000000 on this list"},
+		{"a container inside another", mustJSON(t, map[string]any{"root_id": crate}), `root_id: "crate" is inside another container: only a container at the top level can be the list's container`},
+		{"something that is not a container", mustJSON(t, map[string]any{"root_id": towel}), `root_id: "towel" is not a container`},
+		{"something inside that is not a container", mustJSON(t, map[string]any{"root_id": comb}), `root_id: "comb" is inside another container`},
+		{"not a number", `{"root_id": "1"}`, "root_id must be a whole number"},
+		{"with a good field", mustJSON(t, map[string]any{"name": "Renamed", "root_id": towel}), `root_id: "towel" is not a container`},
+	} {
+		_, err := update(c.js)
+		wantValidation(t, c.what, err, c.mention)
+	}
+	if d := fx.get(aid); d.Name != "First Aid" || d.RootID == nil || *d.RootID != kit {
+		t.Fatalf("after the refused updates: %+v", d.List)
+	}
+	for _, id := range []int64{999, pastSmallint} {
+		_, err := fx.st.UpdateList(ctx, id, fields(t, mustJSON(t, map[string]any{"root_id": kit})))
+		wantNotFound(t, fmt.Sprintf("the container of list %d", id), err)
+	}
+
+	// What else changes about the entry, or the list, leaves it.
+	fx.patch(kit, `{"notes": "red", "quantity": 2}`)
+	fx.add(aid, "socks in kit")
+	if _, err := update(`{"name": "Aid", "comments": "the big one"}`); err != nil {
+		t.Fatal(err)
+	}
+	if r := root(); r == nil || *r != kit {
+		t.Fatalf("the container after other changes: %v", r)
+	}
+	// null clears it.
+	if d, err := update(`{"root_id": null}`); err != nil || d.RootID != nil {
+		t.Fatalf("clear the container: %+v, %v", d, err)
+	}
+
+	// Moved into a container, it is no longer the list's.
+	if _, err := update(mustJSON(t, map[string]any{"root_id": bag})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.into(bag, kit); err != nil {
+		t.Fatal(err)
+	}
+	if r := root(); r != nil {
+		t.Fatalf("the container moved into another is still the list's: %v", *r)
+	}
+	// Taken off the list (keeping what is in it), the same.
+	if _, err := update(mustJSON(t, map[string]any{"root_id": kit})); err != nil {
+		t.Fatal(err)
+	}
+	fx.del(kit, true)
+	if r := root(); r != nil {
+		t.Fatalf("the container taken off the list is still the list's: %v", *r)
+	}
+	fx.want(aid, "lamp", "bag", "comb in bag", "crate in bag", "towel", "socks")
+
+	// An item that stops being a container stops being a list's container.
+	box := fx.list("Box", "crate")
+	if _, err := fx.st.UpdateList(ctx, box, fields(t, mustJSON(t, map[string]any{"root_id": fx.row(box, "crate").ID}))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.st.UpdateRef(ctx, store.RefTableByKey("items"), fx.crate, fields(t, `{"is_container": false}`)); err != nil {
+		t.Fatalf("un-flag the crate: %v", err)
+	}
+	if d := fx.get(box); d.RootID != nil {
+		t.Fatalf("the box's container after the crate stopped being one: %v", *d.RootID)
+	}
+}
+
+// A copy of one list is the same container; a list made from several, and
+// an import, take none. The lists that link it see it.
+func TestListRootCopiedAndLinked(t *testing.T) {
+	fx := newFx(t)
+	ctx := context.Background()
+	aid := fx.list("First Aid", "towel", "kit #red", "lamp in kit")
+	kit := fx.row(aid, "kit").ID
+	if _, err := fx.st.UpdateList(ctx, aid, fields(t, mustJSON(t, map[string]any{"root_id": kit}))); err != nil {
+		t.Fatal(err)
+	}
+	more := fx.list("More", "bag")
+
+	d, err := fx.st.CreateList(ctx, store.NewList{Name: "Copy", Sources: []int64{aid, aid}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fx.row(d.ID, "kit").ID; d.RootID == nil || *d.RootID != want || want == kit {
+		t.Fatalf("the copy's container: %v, want its own kit %d", d.RootID, want)
+	}
+	if d, err := fx.st.CreateList(ctx, store.NewList{Name: "Both", Sources: []int64{aid, more}}); err != nil || d.RootID != nil {
+		t.Fatalf("a list made from two: %+v, %v", d, err)
+	}
+	if d, err := fx.st.CreateList(ctx, store.NewList{Name: "Plain", Sources: []int64{more}}); err != nil || d.RootID != nil {
+		t.Fatalf("a copy of a list with no container: %+v, %v", d, err)
+	}
+	im, err := fx.st.ImportLists(ctx, more, []int64{aid})
+	if err != nil || im.List.RootID != nil {
+		t.Fatalf("an import: %+v, %v", im, err)
+	}
+
+	trip := fx.list("Trip")
+	fx.link(trip, aid, more)
+	l := fx.get(trip).Linked
+	if l[0].ListID != aid || l[0].RootID == nil || *l[0].RootID != kit || l[1].RootID != nil {
+		t.Fatalf("the linked lists' containers: %+v", l)
+	}
+	// Deleting the list deletes it all.
+	if err := fx.st.DeleteList(ctx, aid); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An import into a list with an entry inside a container that no source
+// has still adds what the sources have elsewhere.
+func TestImportBesideAContainerNoSourceHas(t *testing.T) {
+	fx := newFx(t)
+	ctx := context.Background()
+	trip := fx.list("Trip", "crate", "socks in crate")
+	src := fx.list("Src", "socks")
+	im, err := fx.st.ImportLists(ctx, trip, []int64{src})
+	if err != nil || im.Added != 1 || im.Raised != 0 {
+		t.Fatalf("import: %+v, %v", im, err)
+	}
+	fx.want(trip, "crate", "socks in crate", "socks")
+}

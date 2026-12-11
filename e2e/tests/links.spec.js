@@ -156,18 +156,24 @@ test('links are followed through other lists, counted on the Lists page, handed 
   await link(page, c, a); // (round in a circle: each list shows the other two, never itself)
 
   await openList(page, a);
-  // The list it links, then the one that list links: that one is not unlinked from here.
+  // The list it links, and inside its box the one that list links (where that list has it: at its top
+  // level): that one is not unlinked from here.
+  await expect(linkedBox(page, b).locator(`.pk-box.linked[data-link="${c.id}"]`)).toHaveCount(1);
   await expect(page.locator('.pk-box.linked .pk-link-name')).toHaveText([b.name, c.name]);
-  await expect(linkedBox(page, b).locator('.pk-link-what')).toHaveText('linked list');
-  await expect(linkedBox(page, b).locator('button.unlink')).toHaveCount(1);
+  await expect(linkedBox(page, b).locator(':scope > .pk-link-head .pk-link-what')).toHaveText('linked list');
+  await expect(linkedBox(page, b).locator(':scope > .pk-link-head button.unlink')).toHaveCount(1);
   await expect(linkedBox(page, c).locator('.pk-link-what')).toHaveText('linked through another list');
   await expect(linkedBox(page, c).locator('button.unlink')).toHaveCount(0);
-  expect(await rowNames(page)).toEqual(['Socks', 'Sun Hat', 'Comb']);
+  expect(await rowNames(page)).toEqual(['Socks', 'Comb', 'Sun Hat']); // (a box comes before the items beside it)
   // Without a container of its own to sit beside, a list's own items come first, under their heading.
   await expect(page.locator('.pk-box.loose .pk-loose-head')).toHaveText('Not in a container');
-  // The filter looks through the linked lists too, and leaves out the box of one with no match.
+  // The filter looks through the linked lists too, and leaves out the box of one with no match in it or in
+  // the lists inside it.
   await page.locator('.filter-box').fill('comb');
-  await expect(page.locator('.pk-box.linked .pk-link-name')).toHaveText([c.name]);
+  await expect(page.locator('.pk-box.linked .pk-link-name')).toHaveText([b.name, c.name]);
+  expect(await rowNames(page)).toEqual(['Comb']);
+  await page.locator('.filter-box').fill('socks');
+  await expect(page.locator('.pk-box.linked')).toHaveCount(0);
   await page.locator('.filter-box').fill('');
 
   // The Lists page counts what a list shows: its own entry and the two it links.
@@ -185,8 +191,8 @@ test('links are followed through other lists, counted on the Lists page, handed 
   await expect(page).toHaveURL(/#\/list\?id=\d+$/);
   const made = await pack.trackListByName(copy);
   expect(made.links).toEqual([b.id]);
-  // (The one it links, then those reached through it, by name: the list it was made from is one of them.)
-  await expect(page.locator('.pk-box.linked .pk-link-name')).toHaveText([b.name, a.name, c.name]);
+  // (The one it links, and inside each the one that links: the list it was made from is the innermost.)
+  await expect(page.locator('.pk-box.linked .pk-link-name')).toHaveText([b.name, c.name, a.name]);
 
   // Deleting a list that others link says so, and takes its entries out of them.
   await page.goto('/#/lists');

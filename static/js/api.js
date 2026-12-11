@@ -39,6 +39,10 @@ export const api = {
   /** Link other lists into a list (their entries show on it, and follow them): the list with its contents and what it links. */
   linkLists: (id, sources) => req('POST', `api/lists/${id}/links`, { sources }),
   unlinkList: (id, source) => req('DELETE', `api/lists/${id}/links/${source}`),
+  // {parent_id, compartment_id}: where on the list the linked list is shown (an entry of the list's own, a container; null = the top level).
+  moveLink: (id, source, body) => req('PATCH', `api/lists/${id}/links/${source}`, body),
+  // Make a linked list a copy: {added, raised, linked, list}.
+  copyLink: (id, source) => req('POST', `api/lists/${id}/links/${source}/copy`),
   /** The status or notes an entry of a linked list has on the list that links it: {status_id, notes} -> the entry as it then shows. */
   updateLinked: (id, contentId, body) => req('PATCH', `api/lists/${id}/linked/${contentId}`, body),
   updateList: (id, body) => req('PATCH', `api/lists/${id}`, body),

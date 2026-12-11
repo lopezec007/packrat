@@ -14,7 +14,7 @@
 //	storage.go   where an item is stored: the container items it is kept in, and the rules for them
 //	lists.go     lists: create (empty or from other lists), rename, delete
 //	contents.go  what is on a list: add, move, edit and remove rows, keeping the tree sound
-//	links.go     lists that link other lists: what they show of them, and their own status and notes for it
+//	links.go     lists that link other lists: what they show of them, where, their own status and notes for it, and turning a link into a copy
 //	merge.go     how several lists are combined into a new one: their union (pure functions)
 package store
 

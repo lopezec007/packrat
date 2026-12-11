@@ -49,7 +49,7 @@ per user.
 
 ## Version
 
-`GET /api/version` → `{"version": "0.9.0", "date": "2026-12-11", "build": "dev"}`
+`GET /api/version` → `{"version": "0.10.0", "date": "2026-12-11", "build": "dev"}`
 
 Answered to anyone, logged in or not (the portal asks, to show what is
 running).
@@ -219,8 +219,17 @@ set is in the binary.
 A list:
 
 ```json
-{"id": 3, "name": "Park Day", "list_category_id": 2, "list_status_id": null, "comments": "Bring the kite if it is windy.", "rows": 7, "status_counts": {"1": 2, "2": 4, "3": 1}, "links": [], "linked_by": 0}
+{"id": 3, "name": "Park Day", "list_category_id": 2, "list_status_id": null, "root_id": null, "comments": "Bring the kite if it is windy.", "rows": 7, "status_counts": {"1": 2, "2": 4, "3": 1}, "links": [], "linked_by": 0}
 ```
+
+`root_id` is the list's own container: one of its entries, a container at
+its top level, that the list is the contents of (a first aid kit), or `null`.
+Where the list is linked, that container is drawn in place of a box for the
+list. `PATCH` it (`null` clears it; `400` unless it is an entry of this list,
+at the top level, whose item is a container). It is cleared when that entry
+is removed or moved into another container. A list made from exactly one
+source takes the corresponding entry as its own; otherwise a new list has
+none.
 
 `links` is the ids of the lists this list links directly (see "Linked lists"
 below), ascending; `linked_by` is how many lists link it directly. `rows` and
@@ -264,6 +273,8 @@ then have none.
 | `POST /api/lists/{id}/import` | `{"sources": [1, 2]}`: add to the list what those lists have and it does not; see below. |
 | `POST /api/lists/{id}/import/preview` | The same body → `{"added": 4, "raised": 1}`: what the import would do. Changes nothing. |
 | `POST /api/lists/{id}/links` | `{"sources": [2, 5]}`: link those lists into the list; returns the list with its contents. See "Linked lists". |
+| `PATCH /api/lists/{id}/links/{source}` | `{"parent_id": ..., "compartment_id": ...}`: where on the list a list it links directly is shown; returns the list with its contents. |
+| `POST /api/lists/{id}/links/{source}/copy` | Make a list it links directly a copy; returns `{"added", "raised", "linked", "list"}`. |
 | `DELETE /api/lists/{id}/links/{source}` | Unlink a list it links directly; returns the list with its contents. |
 | `PATCH /api/lists/{id}/linked/{content}` | `{"status_id": ..., "notes": ...}`, either or both: the status and notes an entry of a linked list has on this list; returns that entry. |
 | `GET /api/items/{id}/lists` | The lists an item is on: `[{"id": 4, "name": "Paris 2027", "list_category_id": 2, "entries": 2}]`, by name. `entries` is how many entries of the item the list has. `[]` for an item on no list (as many rows as its `list_count`); 404 when there is no such item. |
@@ -314,7 +325,7 @@ category of that name.
 → `200`
 
 ```json
-{"added": 4, "raised": 1, "list": {"id": 3, "name": "Paris 2027", "list_category_id": 2, "list_status_id": null, "comments": null, "rows": 21, "status_counts": {"1": 13, "2": 7, "3": 1}, "contents": [...]}}
+{"added": 4, "raised": 1, "list": {"id": 3, "name": "Paris 2027", "list_category_id": 2, "list_status_id": null, "root_id": null, "comments": null, "rows": 21, "status_counts": {"1": 13, "2": 7, "3": 1}, "contents": [...]}}
 ```
 
 The list ends up with everything that is on it or on any of the sources: what
@@ -354,7 +365,7 @@ name; `[]` when there are none:
 
 ```json
 {"id": 4, "name": "Paris 2027", "...": "...", "links": [2], "linked_by": 0, "contents": [],
- "linked": [{"list_id": 2, "name": "Toiletries", "direct": true, "contents": [
+ "linked": [{"list_id": 2, "name": "Toiletries", "direct": true, "via": 4, "parent_id": 17, "compartment_id": null, "root_id": null, "contents": [
    {"id": 41, "list_id": 2, "parent_id": null, "container_id": null, "compartment_id": null, "item_id": 7,
     "quantity": 1, "unit": null, "status_id": 1, "notes": "travel size", "source_notes": "travel size"}]}]}
 ```
@@ -366,11 +377,41 @@ name; `[]` when there are none:
   has on its own list.
 - `direct` is false for a list reached through another: it is unlinked on
   the list that links it.
+- `via` is the list whose link shows it: the list itself for a direct link,
+  otherwise the list (this one or one in `linked`) that links it at the
+  fewest links from this list, the lowest id among equals. `parent_id` and
+  `compartment_id` say where that list's link puts it: inside one of the
+  `via` list's own entries (a container) and, optionally, one of that
+  container's compartments; both `null` for that list's top level.
+- `root_id` is the linked list's own container (its `root_id`), or `null`.
 
 `POST /api/lists/{id}/links` with `{"sources": [2, 5]}` links lists (at least
 one; repeats and lists linked already are ignored) and returns the list.
 `400` for the list itself (`sources: a list cannot link itself`), an id that
 is not a list, or no sources. Lists may link each other in a circle.
+`parent_id` and `compartment_id` beside `sources` put the lists newly linked
+by the call there (see the next route); without them they are at the top
+level.
+
+`PATCH /api/lists/{id}/links/{source}` with `{"parent_id": 17,
+"compartment_id": null}` (either or both) says where on the list a list it
+links directly is shown, and returns the list. `parent_id` is an entry of the
+list's own whose item is a container (`400` otherwise; an entry of a linked
+list is not one), or `null` for the top level, which clears the compartment;
+`compartment_id` is a compartment of that container or `null`. `404` unless
+the list links `{source}` directly. Removing the container does not remove
+the link: with its contents, the link goes to the top level; keeping them
+(`?contents=keep`), to where they go.
+
+`POST /api/lists/{id}/links/{source}/copy` makes a list it links directly a
+copy, and returns what an import does, `{"added", "raised", "linked",
+"list"}`. The source's entries become entries of the list, under the place
+the link had, each with the status and the notes it had on this list as a
+linked entry; where one clashes with an entry the list has, the rules of an
+import apply. The link is removed, and the list then links directly what the
+source links directly (`linked`: how many links that added), each where the
+source had it when that entry was copied. The source is not changed. `404`
+unless the list links `{source}` directly.
 
 `DELETE /api/lists/{id}/links/{source}` unlinks one and returns the list;
 `404` unless the list links it directly. What the list had for entries it can

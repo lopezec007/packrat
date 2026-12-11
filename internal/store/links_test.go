@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"sort"
 	"strings"
@@ -14,7 +15,7 @@ import (
 // link makes a list link others, and has to work.
 func (f *fx) link(list int64, sources ...int64) *store.ListDetail {
 	f.t.Helper()
-	d, err := f.st.LinkLists(context.Background(), list, sources)
+	d, err := f.st.LinkLists(context.Background(), list, sources, store.LinkPlace{})
 	if err != nil {
 		f.t.Fatalf("list %d links %v: %v", list, sources, err)
 	}
@@ -197,12 +198,12 @@ func TestLinkListsRefused(t *testing.T) {
 		{"a list that is not there", []int64{other, 999}, "sources: there is no list 999"},
 		{"an id past smallint", []int64{pastSmallint}, "sources: there is no list 40000"},
 	} {
-		_, err := fx.st.LinkLists(ctx, trip, c.sources)
+		_, err := fx.st.LinkLists(ctx, trip, c.sources, store.LinkPlace{})
 		wantValidation(t, c.what, err, c.mention)
 	}
-	_, err := fx.st.LinkLists(ctx, 999, []int64{trip})
+	_, err := fx.st.LinkLists(ctx, 999, []int64{trip}, store.LinkPlace{})
 	wantNotFound(t, "a list that is not there links", err)
-	_, err = fx.st.LinkLists(ctx, pastSmallint, []int64{trip})
+	_, err = fx.st.LinkLists(ctx, pastSmallint, []int64{trip}, store.LinkPlace{})
 	wantNotFound(t, "a list past smallint links", err)
 	if d := fx.get(trip); len(d.Links) != 0 || fx.get(other).LinkedBy != 0 {
 		t.Errorf("a refused link was made: %v", d.Links)
@@ -574,7 +575,7 @@ func TestLinkListsBothWaysAtOnce(t *testing.T) {
 			if i%2 == 1 {
 				from, to = b, a
 			}
-			_, errs[i] = fx.st.LinkLists(ctx, from, []int64{to})
+			_, errs[i] = fx.st.LinkLists(ctx, from, []int64{to}, store.LinkPlace{})
 		}(i)
 	}
 	wg.Wait()
@@ -593,5 +594,441 @@ func TestLinkListsBothWaysAtOnce(t *testing.T) {
 	sort.Strings(got)
 	if !reflect.DeepEqual(got, []string{"A", "B"}) {
 		t.Errorf("each shows the other: %v", got)
+	}
+}
+
+// ---------------------------------------------------------------- places
+
+// linkAt makes a list link others in a place, and has to work.
+func (f *fx) linkAt(list int64, at store.LinkPlace, sources ...int64) *store.ListDetail {
+	f.t.Helper()
+	d, err := f.st.LinkLists(context.Background(), list, sources, at)
+	if err != nil {
+		f.t.Fatalf("list %d links %v at %+v: %v", list, sources, at, err)
+	}
+	return d
+}
+
+// moveLink moves a link, and has to work.
+func (f *fx) moveLink(list, source int64, js string) *store.ListDetail {
+	f.t.Helper()
+	d, err := f.st.MoveLink(context.Background(), list, source, fields(f.t, js))
+	if err != nil {
+		f.t.Fatalf("list %d moves its link to %d %s: %v", list, source, js, err)
+	}
+	return d
+}
+
+// in is a place inside an entry, in a compartment (0 = none).
+func in(parent, compartment int64) store.LinkPlace {
+	at := store.LinkPlace{ParentID: &parent}
+	if compartment != 0 {
+		at.CompartmentID = &compartment
+	}
+	return at
+}
+
+// linkPlaces writes where a list shows each list it shows, in the order of
+// linked: "Name: top", "Name: in bag/lid" (the entry of the list whose link
+// shows it, "bag~red" for one with notes, and its compartment), and
+// " (via Other)" when that is another list's link.
+func (f *fx) linkPlaces(list int64) []string {
+	f.t.Helper()
+	d := f.get(list)
+	names := map[int64]string{d.ID: d.Name}
+	for _, l := range d.Linked {
+		names[l.ListID] = l.Name
+	}
+	out := []string{}
+	for _, l := range d.Linked {
+		s := l.Name + ": "
+		switch {
+		case l.ParentID == nil && l.CompartmentID != nil:
+			f.t.Fatalf("%s is at the top level of %d, in a compartment: %+v", l.Name, l.Via, l)
+		case l.ParentID == nil:
+			s += "top"
+		default:
+			var p *store.Content
+			rows := f.get(l.Via).Contents
+			for i := range rows {
+				if rows[i].ID == *l.ParentID {
+					p = &rows[i]
+				}
+			}
+			if p == nil {
+				f.t.Fatalf("%s is in entry %d, which list %d does not have", l.Name, *l.ParentID, l.Via)
+			}
+			s += "in " + f.itemName[p.ItemID]
+			if p.Notes != nil {
+				s += "~" + *p.Notes
+			}
+			if l.CompartmentID != nil {
+				s += "/" + f.compartmentName[*l.CompartmentID]
+			}
+		}
+		if l.Via != list {
+			via, ok := names[l.Via]
+			if !ok {
+				f.t.Fatalf("%s is shown by list %d's link, which %q does not show", l.Name, l.Via, d.Name)
+			}
+			s += " (via " + via + ")"
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func (f *fx) wantPlaces(list int64, want ...string) {
+	f.t.Helper()
+	if want == nil {
+		want = []string{}
+	}
+	if got := f.linkPlaces(list); !reflect.DeepEqual(got, want) {
+		f.t.Errorf("where list %d shows the lists it links:\n got  %q\n want %q", list, got, want)
+	}
+}
+
+// A link can put the linked list inside a container of the linking list,
+// and in one of its compartments, and be moved like an entry.
+func TestLinkPlaces(t *testing.T) {
+	fx := newFx(t)
+	ctx := context.Background()
+	kit := fx.list("Kit", "lamp")
+	more := fx.list("More", "towel")
+	trip := fx.list("Trip", "bag", "comb in bag", "crate", "car")
+	bag, crate, car, comb := fx.row(trip, "bag").ID, fx.row(trip, "crate").ID, fx.row(trip, "car").ID, fx.row(trip, "comb in bag").ID
+
+	d := fx.linkAt(trip, in(bag, fx.lid), kit)
+	if l := d.Linked[0]; l.Via != trip || l.ParentID == nil || *l.ParentID != bag || l.CompartmentID == nil || *l.CompartmentID != fx.lid || l.RootID != nil || !l.Direct {
+		t.Fatalf("the kit on the trip: %+v", l)
+	}
+	fx.wantPlaces(trip, "Kit: in bag/lid")
+	fx.wantLinked(trip, "Kit: lamp")
+	// A list linked already stays where it is; one newly linked goes where
+	// the call says.
+	fx.linkAt(trip, in(crate, 0), kit, more)
+	fx.wantPlaces(trip, "Kit: in bag/lid", "More: in crate")
+
+	for _, c := range []struct{ js, want string }{
+		{mustJSON(t, map[string]any{"compartment_id": fx.pocket}), "Kit: in bag/pocket"},
+		// The container it is in already: the compartment stays.
+		{mustJSON(t, map[string]any{"parent_id": bag}), "Kit: in bag/pocket"},
+		// Another: out of the compartment.
+		{mustJSON(t, map[string]any{"parent_id": crate}), "Kit: in crate"},
+		{mustJSON(t, map[string]any{"parent_id": car, "compartment_id": fx.boot}), "Kit: in car/boot"},
+		{`{"compartment_id": null}`, "Kit: in car"},
+		{mustJSON(t, map[string]any{"parent_id": bag, "compartment_id": fx.lid}), "Kit: in bag/lid"},
+		{`{"parent_id": null}`, "Kit: top"},
+		{`{}`, "Kit: top"},
+		{mustJSON(t, map[string]any{"parent_id": bag, "compartment_id": nil}), "Kit: in bag"},
+		{`{"parent_id": null, "compartment_id": null}`, "Kit: top"},
+	} {
+		d := fx.moveLink(trip, kit, c.js)
+		if got := fx.linkPlaces(trip); got[0] != c.want || got[1] != "More: in crate" {
+			t.Errorf("move %s: %q, want %q", c.js, got, c.want)
+		}
+		if d.ID != trip || !reflect.DeepEqual(d.Links, []int64{kit, more}) || len(d.Contents) != 4 {
+			t.Errorf("move %s returned %+v", c.js, d)
+		}
+	}
+
+	lamp := fx.row(kit, "lamp").ID
+	for _, c := range []struct {
+		what    string
+		body    map[string]any
+		mention string
+	}{
+		{"an unknown field", map[string]any{"source_list_id": kit}, `unknown field "source_list_id" for a link`},
+		{"an entry of the linked list", map[string]any{"parent_id": lamp}, fmt.Sprintf("parent_id: there is no entry %d on this list", lamp)},
+		{"an entry that is not there", map[string]any{"parent_id": 99999}, "parent_id: there is no entry 99999 on this list"},
+		{"an entry past int", map[string]any{"parent_id": pastInt}, "parent_id: there is no entry 3000000000 on this list"},
+		{"an entry that is not a container", map[string]any{"parent_id": comb}, `parent_id: "comb" is not a container`},
+		{"a compartment of another container", map[string]any{"parent_id": bag, "compartment_id": fx.boot}, `that compartment is not one of "bag"'s`},
+		{"a compartment that is not there", map[string]any{"parent_id": bag, "compartment_id": 99999}, "compartment_id: there is no compartment 99999"},
+		{"a compartment at the top level", map[string]any{"compartment_id": fx.lid}, "a linked list at the top level of a list is in no container, so it cannot be in a compartment"},
+		{"a compartment with no parent", map[string]any{"parent_id": nil, "compartment_id": fx.lid}, "a linked list at the top level of a list is in no container"},
+		{"a parent that is not a number", map[string]any{"parent_id": "1"}, "parent_id must be a whole number"},
+		{"a compartment that is not a number", map[string]any{"compartment_id": true}, "compartment_id must be a whole number"},
+	} {
+		_, err := fx.st.MoveLink(ctx, trip, kit, fields(t, mustJSON(t, c.body)))
+		wantValidation(t, c.what, err, c.mention)
+	}
+	fx.wantPlaces(trip, "Kit: top", "More: in crate")
+
+	// Linking somewhere that is not a place links nothing.
+	other := fx.list("Other", "socks")
+	_, err := fx.st.LinkLists(ctx, trip, []int64{other}, in(comb, 0))
+	wantValidation(t, "link into an entry that is not a container", err, `parent_id: "comb" is not a container`)
+	_, err = fx.st.LinkLists(ctx, trip, []int64{other}, store.LinkPlace{CompartmentID: &fx.lid})
+	wantValidation(t, "link into a compartment at the top level", err, "a linked list at the top level of a list is in no container")
+	_, err = fx.st.LinkLists(ctx, trip, []int64{other}, in(bag, fx.mesh))
+	wantValidation(t, "link into a compartment of another container", err, `that compartment is not one of "bag"'s`)
+	if d := fx.get(trip); !reflect.DeepEqual(d.Links, []int64{kit, more}) {
+		t.Errorf("a refused link was made: %v", d.Links)
+	}
+
+	// Only a list the list links itself can be moved.
+	fx.link(kit, other)
+	for _, x := range []struct {
+		what         string
+		list, source int64
+	}{
+		{"a list reached through another", trip, other},
+		{"a list it does not link", more, trip},
+		{"itself", trip, trip},
+		{"a list that is not there", trip, 999},
+		{"a source past smallint", trip, pastSmallint},
+		{"from a list that is not there", 999, kit},
+		{"from a list past smallint", pastSmallint, kit},
+	} {
+		_, err := fx.st.MoveLink(ctx, x.list, x.source, fields(t, mustJSON(t, map[string]any{"parent_id": bag})))
+		wantNotFound(t, x.what, err)
+	}
+	fx.wantPlaces(trip, "Kit: top", "More: in crate", "Other: top (via Kit)")
+	// The lists linked are not changed.
+	fx.want(kit, "lamp")
+	fx.want(more, "towel")
+}
+
+// A list reached through others is where the list that shows it put it:
+// the one that links it at the fewest links away, the lowest id among them.
+func TestLinkedViaAnother(t *testing.T) {
+	fx := newFx(t)
+	a := fx.list("A")
+	b := fx.list("B", "kit", "lamp in kit")
+	c := fx.list("C", "comb")
+	d := fx.list("D", "car")
+	e := fx.list("E", "towel")
+	fx.link(a, b, d)
+	kitB, carD := fx.row(b, "kit").ID, fx.row(d, "car").ID
+	fx.linkAt(b, in(kitB, fx.mesh), c)
+	fx.wantPlaces(a, "B: top", "D: top", "C: in kit/mesh (via B)")
+	if l := fx.get(a).Linked[2]; l.ListID != c || l.Via != b || *l.ParentID != kitB || *l.CompartmentID != fx.mesh || l.Direct {
+		t.Errorf("C on A: %+v", l)
+	}
+
+	fx.linkAt(d, in(carD, fx.boot), e)
+	fx.wantPlaces(a, "B: top", "D: top", "C: in kit/mesh (via B)", "E: in car/boot (via D)")
+	// B and D are both one link from A: the lower id says where.
+	fx.link(b, e)
+	fx.wantPlaces(a, "B: top", "D: top", "C: in kit/mesh (via B)", "E: top (via B)")
+	// Fewer links win over a lower id: C is two links from A, D one.
+	fx.unlink(b, e)
+	fx.link(c, e)
+	fx.wantPlaces(a, "B: top", "D: top", "C: in kit/mesh (via B)", "E: in car/boot (via D)")
+	// Each list sees from where it stands.
+	fx.wantPlaces(b, "C: in kit/mesh", "E: top (via C)")
+	// Linked directly, the list's own link says where; and C, one link
+	// from A now, has a lower id than D.
+	fx.link(a, c)
+	fx.wantPlaces(a, "B: top", "C: top", "D: top", "E: top (via C)")
+	// A circle back to A shows nothing new and changes nothing.
+	fx.link(e, a)
+	fx.wantPlaces(a, "B: top", "C: top", "D: top", "E: top (via C)")
+	fx.wantPlaces(e, "A: top", "B: top (via A)", "C: top (via A)", "D: top (via A)")
+}
+
+// A link is never lost with the container it is placed in: it goes to the
+// top level with the container's contents, or where they go when they are
+// kept. A compartment that goes leaves it in its container, and a container
+// that holds one cannot stop being a container.
+func TestLinksOutliveTheirContainer(t *testing.T) {
+	fx := newFx(t)
+	ctx := context.Background()
+	kit := fx.list("Kit", "lamp")
+	aid := fx.list("Aid", "towel")
+	more := fx.list("More", "socks")
+	trip := fx.list("Trip", "car", "bag in car/boot", "kit in bag/lid", "comb in kit")
+	car, bag, kitE := fx.row(trip, "car").ID, fx.row(trip, "bag in car").ID, fx.row(trip, "kit in bag").ID
+	fx.linkAt(trip, in(kitE, fx.mesh), kit)
+	fx.linkAt(trip, in(bag, fx.lid), aid)
+	fx.linkAt(trip, in(car, fx.boot), more)
+
+	// The bag and everything in it go: the links in it, or in the kit
+	// inside it, go to the top level.
+	fx.del(bag, false)
+	fx.want(trip, "car")
+	fx.wantPlaces(trip, "Aid: top", "Kit: top", "More: in car/boot")
+	fx.wantLinked(trip, "Aid: towel", "Kit: lamp", "More: socks")
+
+	// Kept, the contents go where the container was, out of its
+	// compartments: and so do the links.
+	bag = fx.add(trip, "bag in car/boot").ID
+	fx.moveLink(trip, kit, mustJSON(t, map[string]any{"parent_id": bag, "compartment_id": fx.lid}))
+	fx.del(bag, true)
+	fx.wantPlaces(trip, "Aid: top", "Kit: in car", "More: in car/boot")
+	fx.del(car, true)
+	fx.wantPlaces(trip, "Aid: top", "Kit: top", "More: top")
+
+	// A compartment deleted leaves the link in its container.
+	bag = fx.add(trip, "bag").ID
+	fx.moveLink(trip, aid, mustJSON(t, map[string]any{"parent_id": bag, "compartment_id": fx.pocket}))
+	fx.wantPlaces(trip, "Aid: in bag/pocket", "Kit: top", "More: top")
+	if err := fx.st.DeleteRef(ctx, store.RefTableByKey("compartments"), fx.pocket); err != nil {
+		t.Fatalf("delete a compartment a link is in: %v", err)
+	}
+	fx.wantPlaces(trip, "Aid: in bag", "Kit: top", "More: top")
+
+	// The bag holds a linked list: it stays a container until that moves.
+	items := store.RefTableByKey("items")
+	_, err := fx.st.UpdateRef(ctx, items, fx.bag, fields(t, `{"is_container": false}`))
+	wantConflict(t, "un-flag a container a linked list is in", err, `this item holds the linked list "Aid" on the list "Trip": move it out there before it stops being a container`)
+	fx.moveLink(trip, aid, `{"parent_id": null}`)
+	if _, err := fx.st.UpdateRef(ctx, items, fx.bag, fields(t, `{"is_container": false}`)); err != nil {
+		t.Fatalf("un-flag the empty bag: %v", err)
+	}
+
+	// The linking list deleted takes its links; the lists linked stay.
+	if err := fx.st.DeleteList(ctx, trip); err != nil {
+		t.Fatal(err)
+	}
+	if d := fx.get(kit); d.LinkedBy != 0 || d.Rows != 1 {
+		t.Errorf("the kit after the trip went: %+v", d.List)
+	}
+}
+
+// Linked lists copied with their lists keep their places, in the copy's
+// entries that correspond to them; when several sources link a list, the
+// first says where; an import leaves the lists the list links already where
+// they are.
+func TestCopiesCarryLinkPlaces(t *testing.T) {
+	fx := newFx(t)
+	ctx := context.Background()
+	toiletries := fx.list("Toiletries", "comb")
+	aid := fx.list("First Aid", "lamp")
+	deep := fx.list("Deep", "towel")
+	camp := fx.list("Camp", "car", "bag in car/boot", "kit #red")
+	bag, kit := fx.row(camp, "bag in car").ID, fx.row(camp, "kit").ID
+	fx.linkAt(camp, in(bag, fx.lid), toiletries)
+	fx.linkAt(camp, in(kit, fx.mesh), aid)
+	fx.link(camp, deep)
+
+	d, err := fx.st.CreateList(ctx, store.NewList{Name: "Copy", Sources: []int64{camp}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.want(d.ID, "car", "bag in car/boot", "kit #red")
+	fx.wantPlaces(d.ID, "Deep: top", "First Aid: in kit~red/mesh", "Toiletries: in bag/lid")
+	if l := d.Linked[1]; *l.ParentID != fx.row(d.ID, "kit").ID {
+		t.Errorf("the copy's first aid is in %v, not in its own kit", *l.ParentID)
+	}
+	fx.wantPlaces(camp, "Deep: top", "First Aid: in kit~red/mesh", "Toiletries: in bag/lid")
+
+	// The first source that links a list says where.
+	city := fx.list("City", "kit #red", "crate")
+	fx.linkAt(city, in(fx.row(city, "crate").ID, 0), aid)
+	both, err := fx.st.CreateList(ctx, store.NewList{Name: "Both", Sources: []int64{city, camp}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.wantPlaces(both.ID, "Deep: top", "First Aid: in crate", "Toiletries: in bag/lid")
+	both, err = fx.st.CreateList(ctx, store.NewList{Name: "Both Again", Sources: []int64{camp, city}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.wantPlaces(both.ID, "Deep: top", "First Aid: in kit~red/mesh", "Toiletries: in bag/lid")
+
+	// An import: the toiletries the trip links already stay where they are.
+	trip := fx.list("Trip", "bag #big")
+	fx.linkAt(trip, in(fx.row(trip, "bag").ID, fx.pocket), toiletries)
+	im, err := fx.st.ImportLists(ctx, trip, []int64{camp})
+	if err != nil || im.Linked != 2 {
+		t.Fatalf("import: %+v, %v", im, err)
+	}
+	fx.wantPlaces(trip, "Deep: top", "First Aid: in kit~red/mesh", "Toiletries: in bag~big/pocket")
+}
+
+// A link turned into a copy: the linked list's entries become the list's
+// own, where the link was, as the list showed them; what the linked list
+// links, the list links, placed as it was there.
+func TestConvertLink(t *testing.T) {
+	fx := newFx(t)
+	ctx := context.Background()
+	kit := fx.list("Kit", "bag", "comb in bag/lid #travel", "towel x2", "lamp", "crate", "socks in crate", "socks x3 #wool")
+	more := fx.list("More", "lamp")
+	deep := fx.list("Deep", "comb")
+	other := fx.list("Other", "towel")
+	trip := fx.list("Trip", "car", "towel in car", "socks in car #thick", "crate")
+	camp := fx.list("Camp")
+	fx.linkAt(kit, in(fx.row(kit, "bag").ID, fx.pocket), more)
+	fx.link(kit, deep, other, trip)
+	fx.link(trip, other)
+	car := fx.row(trip, "car").ID
+	fx.linkAt(trip, in(car, fx.boot), kit)
+	fx.link(camp, kit)
+	comb, lamp, wool := fx.row(kit, "comb in bag").ID, fx.row(kit, "lamp").ID, fx.row(kit, "socks #wool").ID
+	fx.setLinked(trip, comb, `{"status_id": 2, "notes": "blue"}`)
+	fx.setLinked(trip, lamp, `{"status_id": 3}`)
+	fx.setLinked(trip, wool, `{"notes": "thick"}`) // the same notes as the trip's socks in the car
+	fx.setLinked(trip, fx.row(more, "lamp").ID, `{"status_id": 2}`)
+	fx.setLinked(camp, comb, `{"notes": "camp"}`)
+	wasKit := fx.lines(fx.get(kit).Contents)
+
+	im, err := fx.st.ConvertLink(ctx, trip, kit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The bag, the comb, the lamp and the socks in the crate are new; the
+	// towel and the thick socks were there, in the car, and have more now;
+	// the crate is the trip's, where it is, with the socks inside.
+	if im.Added != 4 || im.Raised != 2 || im.Linked != 2 {
+		t.Errorf("convert: added %d, raised %d, linked %d; want 4, 2, 2", im.Added, im.Raised, im.Linked)
+	}
+	fx.want(trip, "car", "towel in car x2", "socks in car x3 #thick", "crate",
+		"bag in car/boot", "comb in bag/lid @packed #blue", "lamp in car/boot @missing", "socks in crate")
+	// It links what the kit linked (not itself, not the other list twice):
+	// the more list in the trip's own bag, now, and the deep list where the
+	// kit was.
+	if !reflect.DeepEqual(im.List.Links, []int64{more, deep, other}) {
+		t.Errorf("the trip's links: %v", im.List.Links)
+	}
+	fx.wantPlaces(trip, "Deep: in car/boot", "More: in bag/pocket", "Other: top")
+	if !reflect.DeepEqual(im.List, fx.get(trip)) {
+		t.Errorf("the list in the answer is not the list:\n got  %+v\n want %+v", im.List, fx.get(trip))
+	}
+	// What the trip said of the more list's lamp stays; of the kit's
+	// entries, it went with the link. The camp still links the kit.
+	fx.wantLinked(trip, "Deep: comb", "More: lamp @packed", "Other: towel")
+	if n := fx.linkEntries(); n != 2 {
+		t.Errorf("%d rows of linked entries, want 2 (the trip's lamp of the more list, the camp's comb)", n)
+	}
+	fx.wantLinked(camp, "Kit: bag, comb in bag/lid #camp, towel x2, lamp, crate, socks in crate, socks x3 #wool",
+		"Deep (through another): comb", "More (through another): lamp", "Other (through another): towel", "Trip (through another): car, towel in car x2, socks in car x3 #thick, crate, bag in car/boot, comb in bag/lid #blue, lamp in car/boot, socks in crate")
+	// The kit is as it was.
+	fx.want(kit, wasKit...)
+	if d := fx.get(kit); !reflect.DeepEqual(d.Links, []int64{more, deep, other, trip}) || d.LinkedBy != 1 {
+		t.Errorf("the kit's links: %v, linked by %d", d.Links, d.LinkedBy)
+	}
+	fx.wantPlaces(kit, "Deep: top", "More: in bag/pocket", "Other: top", "Trip: top")
+
+	// At the top level, the entries go to the top level, and so do the
+	// links the source has there.
+	im, err = fx.st.ConvertLink(ctx, camp, kit)
+	if err != nil || im.Added != 7 || im.Raised != 0 || im.Linked != 4 {
+		t.Fatalf("convert the camp's link: %+v, %v", im, err)
+	}
+	fx.want(camp, "bag", "comb in bag/lid #camp", "towel x2", "lamp", "crate", "socks in crate", "socks x3 #wool")
+	fx.wantPlaces(camp, "Deep: top", "More: in bag/pocket", "Other: top", "Trip: top")
+	if n := fx.linkEntries(); n != 1 {
+		t.Errorf("%d rows of linked entries, want 1", n)
+	}
+
+	far := fx.list("Far")
+	fx.link(deep, far)
+	for _, x := range []struct {
+		what         string
+		list, source int64
+	}{
+		{"a link that went", trip, kit},
+		{"a list reached through another", camp, far},
+		{"a list it does not link", more, kit},
+		{"itself", trip, trip},
+		{"a list that is not there", trip, 999},
+		{"a source past smallint", trip, pastSmallint},
+		{"from a list that is not there", 999, kit},
+		{"from a list past smallint", pastSmallint, kit},
+	} {
+		_, err := fx.st.ConvertLink(ctx, x.list, x.source)
+		wantNotFound(t, x.what, err)
 	}
 }

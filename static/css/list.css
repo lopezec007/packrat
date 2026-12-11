@@ -111,6 +111,26 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
 .pk-link-head > button.unlink { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border-color: transparent; background: none; color: var(--fg-muted); }
 .pk-link-head > button.unlink:hover, .pk-link-head > button.unlink:focus-visible { border-color: var(--border); background: var(--bg); color: var(--red); }
 .pk-link-empty { padding: 4px 2px; font-size: 13px; }
+.pk-link-head[draggable="true"] { cursor: grab; }
+.pk-link-head > button.move-link, .pk-link-head > button.copy-link { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border-color: transparent; background: none; color: var(--fg-muted); }
+.pk-link-head > button.move-link:hover, .pk-link-head > button.copy-link:hover, .pk-link-head > button.move-link:focus-visible, .pk-link-head > button.copy-link:focus-visible { border-color: var(--border); background: var(--bg); color: var(--fg); }
+/* A linked list that has a container of its own is drawn as that container (rootedBox): the container's
+   box, in the double frame of a link, its heading carrying the link's mark (a pill that opens the list) and
+   one button for what is done with the link. What else the list has is under a heading inside. */
+.pk-link-pill {
+  /* (It gives way before the container's name does: down to its icon, on a phone.) */
+  flex: 0 100 auto; min-width: 22px; overflow: hidden; display: inline-flex; align-items: center; gap: 3px; max-width: 46%; margin-left: 6px; padding: 0 7px 0 5px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 9px; background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+  color: var(--header-fg); font-size: 11px; font-weight: 600; line-height: 1.55; text-decoration: none; white-space: nowrap;
+}
+.pk-link-pill > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pk-link-pill .icon { flex: none; color: var(--accent); }
+.pk-link-pill:hover { border-color: var(--accent); color: var(--accent); }
+.pack .row.entry.linked.as-link:not(.new) > .name { cursor: grab; }
+.pack .row.entry > .actions > button.link-menu { color: var(--accent); }
+.pk-link-beside-head { margin-top: 2px; padding-top: 6px; border-top: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--border)); }
+/* The list's own container, on the list itself: a quiet mark after its name. */
+.pk-root-pill { flex: 0 0 auto; margin-left: 6px; padding: 0 6px; border: 1px dashed var(--border-strong); border-radius: 9px; color: var(--fg-muted); font-size: 11px; font-weight: 600; line-height: 1.5; white-space: nowrap; cursor: help; }
 .pack .row.entry.linked:not(.new) > .name { cursor: default; }
 .pack .row.entry.linked .cell-input[readonly] { border-color: transparent; background: none; cursor: default; }
 .pk-box.loose > .pk-list:first-child { margin-top: 8px; }
@@ -501,7 +521,8 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
 @media print {
   .pk-box.linked { border-width: 3px; }
   .pk-link-head { min-height: 0; padding: 2px 4px; background: none; border-bottom: 1px solid #8b949e; }
-  .pk-link-head > button.unlink, .pk-link-mark { display: none; }
+  .pk-link-head > button, .pk-link-mark, .pk-root-pill { display: none; }
+  .pk-link-pill { border: none; background: none; padding: 0 0 0 4px; color: #000; font-size: 8px; }
   .pk-link-name { font-size: 10.5px; color: #000; }
   .pk-link-what, .pk-link-count { font-size: 8px; border: none; padding: 0; }
   .list-layout { display: block; }

@@ -416,13 +416,41 @@ be kept in one place and linked into every trip.
   drag in or out, or add. The name in the box's heading opens the linked
   list, which is where that is done. (The pencil still opens the item
   itself: that is the Library's, not the list's.)
+- **A linked list can be put inside a container** of the list that links
+  it, or in one of the container's compartments: the toiletries in the
+  suitcase. Drag its box there by the heading, or use the Move button in
+  the heading (the only way on a touch screen), which also takes it back to
+  the top level. It is then a box inside the container's, among the
+  containers there, and the container counts its entries with its own.
+  Removing the container never unlinks the list: it goes back to the top
+  level (or, when the container's contents are kept, where they go).
+- **Make it a copy** (the copy button in the heading) turns the link into
+  entries of the list's own, where the link was, with the status and notes
+  they had on this list; from then on they are changed and removed like any
+  others and no longer follow the linked list, which is not changed. Where
+  the list already has the same thing in the same place, the rules of
+  *Copy* above apply (the entry that is there stays, and its quantity goes
+  up). What the linked list linked itself, the list then links directly.
 - The × in the heading unlinks the list: its entries no longer show, and
   the statuses and notes they had on this list are forgotten. The linked
   list is not changed.
 - Links are followed: if "Paris" links "Travel basics" and that links
-  "Toiletries", Paris shows both, the second marked *linked through another
-  list* and unlinked on "Travel basics", not on Paris. A list never shows
-  itself, however the links run.
+  "Toiletries", Paris shows both, Toiletries inside the box of Travel
+  basics, where that list has it (inside its toiletry bag, if that is where
+  it put it), marked *linked through another list*: it is moved, copied and
+  unlinked on "Travel basics", not on Paris. A list never shows itself,
+  however the links run.
+- **A list's container.** A list that is one container and what goes in it
+  (a first aid kit, a toiletry bag) can say so: ⋯ › *List's container…*
+  names one of its top-level containers, which is then marked *the list*.
+  Where such a list is linked there is no box for the list: its container's
+  own box is the link, with a pill after the container's name that opens
+  the list and a link button among the row's buttons (move, make it a copy,
+  unlink). So the kit in the daypack is Daypack › First Aid Kit › plasters,
+  not Daypack › the list › First Aid Kit › plasters, and the kit itself has
+  a status on the trip like anything else. What else such a list has at its
+  top level is shown in the same box, under a heading that says it is not
+  in the container.
 - A list made from other lists (*New list*, and *Copy* in this dialog)
   links what they link, so a copy of a trip still shows its toiletries.
 - The entry counts and status bars of the Lists page count what a list
@@ -871,6 +899,38 @@ the place to change it is named.
     (`internal/db/migrations/0013_list_statuses.sql`,
     `static/js/liststatus.js`.)
 
+38. **A link has a place, can become a copy, and a list can be a
+    container** (0.10.0, at the owner's request: "It needs to be possible
+    to put a linked list inside a container in the linking list. Also add
+    an option to convert the linked list into a copy. And for each list,
+    add an option to assign a container as the list's top-level item. This
+    avoids an extra level of nesting with linked lists such as first aid
+    kits"). What was decided here and not asked:
+    - **The place is the link's** (`List_Links.Parent_ID`,
+      `Compartment_ID`): an entry of the linking list's own, a container.
+      A linked list is not put inside another linked list's container,
+      which is not this list's to change.
+    - **A list reached through another is drawn where that list has it**,
+      inside that list's box, instead of in a box of its own at the top
+      level as in 0.9: otherwise a place given on one list would be lost
+      on the lists that link it. Each list is still shown once, under the
+      list that links it at the fewest links from this one.
+    - **A link outlives its container.** Removing the container puts the
+      link at the top level (or where the kept contents go).
+    - **A copy keeps what the list had for the entries**: their status and
+      notes on this list, not the linked list's. Clashes are settled as
+      for an import by copy. It is not undone in one step.
+    - **The list's container is one of its entries** (`Lists.
+      Root_Content_ID`): a container at its top level, so that it has a
+      quantity, a status and notes like anything else, on the list and
+      where the list is linked. Nothing forces the rest of the list inside
+      it: what is beside it is shown under a heading of its own. It is
+      cleared when the entry is removed or moved into another container,
+      and a copy of one list takes it over.
+    (`internal/db/migrations/0014_link_places_and_list_container.sql`,
+    `internal/store/links.go`, `static/js/list/model.js`,
+    `static/js/list/boxes.js` linkBox.)
+
 Not done, deliberately: reordering compartments, selecting several entries at
 once, and importing from or exporting to files.
 
@@ -891,7 +951,10 @@ and lists and an item's warning (all 0.7.0, below);
 entry, so that a container can be on a list more than once (0.8.0, below);
 `0011_templates_are_a_category.sql` drops `Lists.Is_Template`,
 `0012_list_links.sql` adds the tables for linked lists and
-`0013_list_statuses.sql` the statuses of lists (all 0.9.0, below).
+`0013_list_statuses.sql` the statuses of lists (all 0.9.0, below);
+`0014_link_places_and_list_container.sql` gives a link a place on the list
+that links it and a list a container of its own (0.10.0: three empty
+columns, nothing there is changes).
 Migrations are applied on start, each in
 its own transaction, and recorded in `Schema_Migrations`. A released
 migration is never edited: schema changes are new files.
@@ -979,6 +1042,7 @@ Additions (marked `[+]`):
 | `List_Contents.Parent_ID` (nullable, indexed), `UN_List_Contents_Entry (ID, List_ID, Item_ID)`, `FK_List_Contents_Parent_ID` (`Parent_ID`, `List_ID`, `Container_ID`) → `List_Contents (ID, List_ID, Item_ID)`, `CK_List_Contents_Parent`: `Parent_ID` and `Container_ID` are null together | 0.8.0 (migration 0010, at the owner's request): the entry of the container an entry is inside, so that a container can be on a list more than once with each copy holding its own things. The three-column foreign key makes the parent an entry of the same list whose item is the entry's `Container_ID`, which therefore still means what spec.md says. See assumption 2. |
 | Indexes on the foreign-key columns | So "is this in use?" checks and joins do not scan. |
 | `Schema_Migrations` table | Records which migrations have been applied. |
+| `List_Links.Parent_ID` (→ `List_Contents`), `List_Links.Compartment_ID` (→ `Compartments`) and `Lists.Root_Content_ID` (→ `List_Contents`, `ON DELETE SET NULL`), all nullable | 0.10.0 (migration 0014, at the owner's request): where on the linking list a linked list is shown, and the container a list is the contents of. Assumption 38. |
 | `List_Statuses` (`ID`, `Name`; unique; `Icon`, `Color`, both nullable and checked as on `Item_Categories`) and `Lists.List_Status_ID` (→ `List_Statuses`, `ON DELETE SET NULL`) | 0.9.0 (migration 0013, at the owner's request): how far along a list is, apart from the statuses of its entries. Assumption 37. |
 | `List_Links` (`List_ID`, `Source_List_ID`; both → `Lists`, `ON DELETE CASCADE`) and `List_Link_Entries` (`List_ID` → `Lists`, `Content_ID` → `List_Contents`, both `ON DELETE CASCADE`; `Status_ID` → `Statuses`, `Notes`, both nullable) | 0.9.0 (migration 0012, at the owner's request): a list imported by reference, and the status and notes each of its entries has on the list that links it. Assumption 36. |
 | `List_Categories` (`ID`, `Name`; unique) and `Lists.List_Category_ID` (nullable, → `List_Categories`, `ON DELETE SET NULL`, indexed) | 0.7.0 (migration 0008, at the owner's request): the categories the Lists page groups lists by. A list is in one or in none; deleting a category leaves its lists in none. See assumption 30. |

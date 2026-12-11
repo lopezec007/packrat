@@ -23,6 +23,12 @@ type List struct {
 	// ListStatusID is the list's status (List_Statuses: how far along it is,
 	// not the status of any entry on it); null = none.
 	ListStatusID *int64 `json:"list_status_id"`
+	// RootID is the list's own top-level container: one of its entries, at
+	// the top level, whose item is a container. It says the list is that
+	// container and what goes in it (a first aid kit), so that where the
+	// list is linked the container can be drawn in place of a box for the
+	// list. Null = none.
+	RootID *int64 `json:"root_id"`
 	// Comments is notes about the list as a whole; null = none.
 	Comments *string `json:"comments"`
 	// Rows is the number of entries on the list: its own List_Contents rows
@@ -90,7 +96,7 @@ func queryContents(ctx context.Context, q querier, listID int64) ([]Content, err
 
 // ListLists returns every list, by name, with its row and status counts.
 func (s *Store) ListLists(ctx context.Context) ([]List, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT ID, Name, List_Category_ID, List_Status_ID, Comments FROM Lists ORDER BY lower(Name), ID`)
+	rows, err := s.Pool.Query(ctx, `SELECT ID, Name, List_Category_ID, List_Status_ID, Root_Content_ID, Comments FROM Lists ORDER BY lower(Name), ID`)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +104,7 @@ func (s *Store) ListLists(ctx context.Context) ([]List, error) {
 	at := map[int64]int{}
 	for rows.Next() {
 		l := List{StatusCounts: map[int64]int{}, Links: []int64{}}
-		if err := rows.Scan(&l.ID, &l.Name, &l.ListCategoryID, &l.ListStatusID, &l.Comments); err != nil {
+		if err := rows.Scan(&l.ID, &l.Name, &l.ListCategoryID, &l.ListStatusID, &l.RootID, &l.Comments); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -188,7 +194,7 @@ func getList(ctx context.Context, q querier, id int64) (*ListDetail, error) {
 		return nil, ErrNotFound
 	}
 	d := &ListDetail{List: List{StatusCounts: map[int64]int{}}}
-	err := q.QueryRow(ctx, `SELECT ID, Name, List_Category_ID, List_Status_ID, Comments FROM Lists WHERE ID = $1`, id).Scan(&d.ID, &d.Name, &d.ListCategoryID, &d.ListStatusID, &d.Comments)
+	err := q.QueryRow(ctx, `SELECT ID, Name, List_Category_ID, List_Status_ID, Root_Content_ID, Comments FROM Lists WHERE ID = $1`, id).Scan(&d.ID, &d.Name, &d.ListCategoryID, &d.ListStatusID, &d.RootID, &d.Comments)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -404,6 +410,41 @@ func loadSources(ctx context.Context, q querier, ids []int64) ([]Source, map[int
 	return sources, isContainer, rows.Err()
 }
 
+// markContainers adds to isContainer the containers among the items of rows
+// (a list's own entries, merged with sources whose items loadSources has
+// read), holding their flags still as loadSources does. Without them, an
+// entry of the list inside a container no source has would look misplaced
+// to Merge, and stand in the way of what it should not.
+func markContainers(ctx context.Context, q querier, isContainer map[int64]bool, rows []Entry) error {
+	var itemIDs []int64
+	seen := map[int64]bool{}
+	for _, r := range rows {
+		if !seen[r.ItemID] {
+			seen[r.ItemID] = true
+			itemIDs = append(itemIDs, r.ItemID)
+		}
+	}
+	if len(itemIDs) == 0 {
+		return nil
+	}
+	items, err := q.Query(ctx, `SELECT ID, Is_Container FROM Items WHERE ID = ANY($1) ORDER BY ID FOR SHARE`, itemIDs)
+	if err != nil {
+		return err
+	}
+	defer items.Close()
+	for items.Next() {
+		var id int64
+		var is bool
+		if err := items.Scan(&id, &is); err != nil {
+			return err
+		}
+		if is {
+			isContainer[id] = true
+		}
+	}
+	return items.Err()
+}
+
 // CreateList makes a list: empty, or the union of other lists (see merge.go).
 func (s *Store) CreateList(ctx context.Context, n NewList) (*ListDetail, error) {
 	name, err := checkListName(n.Name)
@@ -417,6 +458,7 @@ func (s *Store) CreateList(ctx context.Context, n NewList) (*ListDetail, error) 
 	var out *ListDetail
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		var entries []Entry
+		var root *int64 // the source's container, when there is one source
 		if len(n.Sources) > 0 {
 			sources, isContainer, err := loadSources(ctx, tx, n.Sources)
 			if err != nil {
@@ -432,6 +474,12 @@ func (s *Store) CreateList(ctx context.Context, n NewList) (*ListDetail, error) 
 					return err
 				}
 				entries = Merge(sources, isContainer, def)
+			}
+			if len(sources) == 1 {
+				// (loadSources has locked it FOR SHARE.)
+				if err := tx.QueryRow(ctx, `SELECT Root_Content_ID FROM Lists WHERE ID = $1`, n.Sources[0]).Scan(&root); err != nil {
+					return err
+				}
 			}
 		}
 		if n.ListCategoryID != nil {
@@ -449,8 +497,20 @@ func (s *Store) CreateList(ctx context.Context, n NewList) (*ListDetail, error) 
 			name, n.ListCategoryID, n.ListStatusID, comments).Scan(&id); err != nil {
 			return err
 		}
-		if err := insertEntries(ctx, tx, id, entries); err != nil {
+		newID, err := insertEntries(ctx, tx, id, entries)
+		if err != nil {
 			return err
+		}
+		// A copy of one list is the same container: the copy of its entry,
+		// still at the top level.
+		if root != nil {
+			for _, e := range entries {
+				if e.ID == *root && e.ParentID == nil {
+					if _, err := tx.Exec(ctx, `UPDATE Lists SET Root_Content_ID = $1 WHERE ID = $2`, newID[e.ID], id); err != nil {
+						return err
+					}
+				}
+			}
 		}
 		// What the sources link, the new list links too (links.go).
 		if len(n.Sources) > 0 {
@@ -555,6 +615,9 @@ func (s *Store) importLists(ctx context.Context, id int64, ids []int64, write bo
 		for i, c := range contents {
 			have[i] = entryOf(c)
 		}
+		if err := markContainers(ctx, tx, isContainer, have); err != nil {
+			return err
+		}
 		total := 0
 		for _, src := range srcs {
 			total += len(src.Rows)
@@ -581,7 +644,7 @@ func (s *Store) importLists(ctx context.Context, id int64, ids []int64, write bo
 				return err
 			}
 		}
-		if err := insertEntries(ctx, tx, id, add); err != nil {
+		if _, err := insertEntries(ctx, tx, id, add); err != nil {
 			return err
 		}
 		if out.Linked, err = copyLinks(ctx, tx, id, ids); err != nil {
@@ -612,32 +675,32 @@ func lockable(ids []int64) []int64 {
 // entry gets a new row, and one whose ParentID names another of the entries
 // goes inside that one's new row. A ParentID that names none of them is a row
 // the list already has (an import puts new things into the list's own
-// containers).
-func insertEntries(ctx context.Context, tx pgx.Tx, listID int64, entries []Entry) error {
+// containers). It returns each entry's new row, by the entry's ID.
+func insertEntries(ctx context.Context, tx pgx.Tx, listID int64, entries []Entry) (map[int64]int64, error) {
 	if len(entries) == 0 {
-		return nil
+		return nil, nil
 	}
 	// The new rows' ids, taken first so that a row can name its parent
 	// whichever of the two is written first.
 	newID := make(map[int64]int64, len(entries))
 	ids, err := tx.Query(ctx, `SELECT nextval(pg_get_serial_sequence('list_contents', 'id')) FROM generate_series(1, $1)`, len(entries))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for i := 0; ids.Next(); i++ {
 		var id int64
 		if err := ids.Scan(&id); err != nil {
 			ids.Close()
-			return err
+			return nil, err
 		}
 		newID[entries[i].ID] = id
 	}
 	ids.Close()
 	if err := ids.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	if len(newID) != len(entries) {
-		return fmt.Errorf("insertEntries: %d entries share an id", len(entries)-len(newID)+1)
+		return nil, fmt.Errorf("insertEntries: %d entries share an id", len(entries)-len(newID)+1)
 	}
 	rows := make([][]any, len(entries))
 	for i, e := range entries {
@@ -651,15 +714,16 @@ func insertEntries(ctx context.Context, tx pgx.Tx, listID int64, entries []Entry
 	}
 	_, err = tx.CopyFrom(ctx, pgx.Identifier{"list_contents"},
 		[]string{"id", "list_id", "parent_id", "container_id", "compartment_id", "item_id", "quantity", "unit", "status_id", "notes"}, pgx.CopyFromRows(rows))
-	return err
+	return newID, err
 }
 
-// UpdateList renames a list, puts it in a category, gives it a status or
-// changes its comments (fields: name, list_category_id, list_status_id,
-// comments; null = in no category, no status, no comments) and returns it
-// with its contents.
+// UpdateList renames a list, puts it in a category, gives it a status,
+// changes its comments or says which of its entries is its container
+// (fields: name, list_category_id, list_status_id, comments, root_id; null =
+// in no category, no status, no comments, no container) and returns it with
+// its contents.
 func (s *Store) UpdateList(ctx context.Context, id int64, f Fields) (*ListDetail, error) {
-	if err := f.only("a list", "name", "list_category_id", "list_status_id", "comments"); err != nil {
+	if err := f.only("a list", "name", "list_category_id", "list_status_id", "comments", "root_id"); err != nil {
 		return nil, err
 	}
 	if !fitsSmallint(id) {
@@ -712,6 +776,24 @@ func (s *Store) UpdateList(ctx context.Context, id int64, f Fields) (*ListDetail
 				return err
 			}
 		}
+		if v, isNull, ok, err := f.Int("root_id"); err != nil {
+			return err
+		} else if ok {
+			// The list's lock: its entries cannot move meanwhile.
+			if err := lockList(ctx, tx, id); err != nil {
+				return err
+			}
+			var root *int64
+			if !isNull {
+				if err := checkRoot(ctx, tx, id, v); err != nil {
+					return err
+				}
+				root = &v
+			}
+			if _, err := tx.Exec(ctx, `UPDATE Lists SET Root_Content_ID = $1 WHERE ID = $2`, root, id); err != nil {
+				return err
+			}
+		}
 		var err error
 		out, err = getList(ctx, tx, id)
 		return err
@@ -720,6 +802,34 @@ func (s *Store) UpdateList(ctx context.Context, id int64, f Fields) (*ListDetail
 		return nil, TranslateErr(err, "list")
 	}
 	return out, nil
+}
+
+// checkRoot verifies that an entry can be a list's container (List.RootID):
+// an entry of the list, at the top level, whose item is a container (its
+// flag held still until the transaction ends: ref.go guardContainerFlag).
+func checkRoot(ctx context.Context, tx pgx.Tx, listID, contentID int64) error {
+	var parent *int64
+	var name string
+	var is bool
+	err := pgx.ErrNoRows
+	if fitsInt(contentID) {
+		err = tx.QueryRow(ctx, `
+			SELECT c.Parent_ID, i.Name, i.Is_Container FROM List_Contents c JOIN Items i ON i.ID = c.Item_ID
+			WHERE c.ID = $1 AND c.List_ID = $2 FOR SHARE OF i`, contentID, listID).Scan(&parent, &name, &is)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Invalid("root_id: there is no entry %d on this list", contentID)
+	}
+	if err != nil {
+		return err
+	}
+	if parent != nil {
+		return Invalid("root_id: %q is inside another container: only a container at the top level can be the list's container", name)
+	}
+	if !is {
+		return Invalid("root_id: %q is not a container", name)
+	}
+	return nil
 }
 
 // DeleteList removes a list and everything on it. (The library is

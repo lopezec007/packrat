@@ -111,7 +111,7 @@ func TestListsAPIShapes(t *testing.T) {
 	}
 
 	status, _, raw := a.call("POST", "/api/lists", jmap{"name": "  Trip "})
-	if status != http.StatusCreated || raw != `{"id":1,"name":"Trip","list_category_id":null,"list_status_id":null,"comments":null,"rows":0,"status_counts":{},"links":[],"linked_by":0,"contents":[],"linked":[]}` {
+	if status != http.StatusCreated || raw != `{"id":1,"name":"Trip","list_category_id":null,"list_status_id":null,"root_id":null,"comments":null,"rows":0,"status_counts":{},"links":[],"linked_by":0,"contents":[],"linked":[]}` {
 		t.Fatalf("POST /api/lists: %d %s", status, raw)
 	}
 	basics := a.obj(http.StatusCreated, "POST", "/api/lists", jmap{"name": "Basics", "sources": []int{}})
@@ -133,15 +133,15 @@ func TestListsAPIShapes(t *testing.T) {
 	}
 
 	// The list with its contents; status counts are keyed by status id.
-	wantList := jmap{"id": 1.0, "name": "Trip", "list_category_id": nil, "list_status_id": nil, "comments": nil, "rows": 2.0,
+	wantList := jmap{"id": 1.0, "name": "Trip", "list_category_id": nil, "list_status_id": nil, "root_id": nil, "comments": nil, "rows": 2.0,
 		"status_counts": jmap{"1": 1.0, "2": 1.0}, "links": []any{}, "linked_by": 0.0, "contents": []any{wantBare, wantFull}, "linked": []any{}}
 	if got := a.obj(http.StatusOK, "GET", "/api/lists/1", nil); !reflect.DeepEqual(got, wantList) {
 		t.Fatalf("GET /api/lists/1:\n got  %v\n want %v", got, wantList)
 	}
 	// The listing has the summaries, by name, without the contents.
 	wantAll := []any{
-		jmap{"id": 2.0, "name": "Basics", "list_category_id": nil, "list_status_id": nil, "comments": nil, "rows": 0.0, "status_counts": jmap{}, "links": []any{}, "linked_by": 0.0},
-		jmap{"id": 1.0, "name": "Trip", "list_category_id": nil, "list_status_id": nil, "comments": nil, "rows": 2.0, "status_counts": jmap{"1": 1.0, "2": 1.0}, "links": []any{}, "linked_by": 0.0},
+		jmap{"id": 2.0, "name": "Basics", "list_category_id": nil, "list_status_id": nil, "root_id": nil, "comments": nil, "rows": 0.0, "status_counts": jmap{}, "links": []any{}, "linked_by": 0.0},
+		jmap{"id": 1.0, "name": "Trip", "list_category_id": nil, "list_status_id": nil, "root_id": nil, "comments": nil, "rows": 2.0, "status_counts": jmap{"1": 1.0, "2": 1.0}, "links": []any{}, "linked_by": 0.0},
 	}
 	if got := a.arr(http.StatusOK, "GET", "/api/lists", nil); !reflect.DeepEqual(got, wantAll) {
 		t.Fatalf("GET /api/lists:\n got  %v\n want %v", got, wantAll)

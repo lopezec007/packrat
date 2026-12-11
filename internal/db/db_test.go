@@ -42,7 +42,7 @@ func TestMigrateFromScratch(t *testing.T) {
 	want := []string{"0001_schema.sql", "0002_seed.sql", "0003_compartments.sql", "0004_status_rank.sql", "0005_storage_items.sql",
 		"0006_places_and_icons.sql", "0007_notes_tell_entries_apart.sql", "0008_list_categories.sql",
 		"0009_comments_and_warnings.sql", "0010_container_copies.sql", "0011_templates_are_a_category.sql", "0012_list_links.sql",
-		"0013_list_statuses.sql"}
+		"0013_list_statuses.sql", "0014_link_places_and_list_container.sql"}
 	if len(names) < len(want) || !reflect.DeepEqual(names[:len(want)], want) {
 		t.Fatalf("applied migrations %v, want %v first", names, want)
 	}
@@ -291,5 +291,86 @@ func TestStatusRankConstraints(t *testing.T) {
 	}
 	if got, want := statusesByRank(t, pool), []string{"1 Missing", "3 Packed", "10 Bought"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("with gaps %v, want %v", got, want)
+	}
+}
+
+// The constraints of 0014_link_places_and_list_container.sql: a link's place
+// is an entry of the linking list, and a list's container one of its own
+// entries; neither column keeps the entry from going, and neither loses the
+// link or the list when it goes. (That the entry is a container, at the top
+// level for a list, and that a compartment is its container's, the store
+// checks.)
+func TestLinkPlaceAndListContainerConstraints(t *testing.T) {
+	pool := testdb.NewPool(t)
+	ctx := context.Background()
+	exec := func(sql string, args ...any) error {
+		_, err := pool.Exec(ctx, sql, args...)
+		return err
+	}
+	must := func(sql string, args ...any) {
+		t.Helper()
+		if err := exec(sql, args...); err != nil {
+			t.Fatalf("%s %v: %v", sql, args, err)
+		}
+	}
+	links := func() []string {
+		t.Helper()
+		return strings1(t, pool, `SELECT List_ID || '>' || Source_List_ID || ' in ' || coalesce(Parent_ID::text, '-') || '/' || coalesce(Compartment_ID::text, '-') FROM List_Links ORDER BY List_ID, Source_List_ID`)
+	}
+	roots := func() []string {
+		t.Helper()
+		return strings1(t, pool, `SELECT ID || ' ' || coalesce(Root_Content_ID::text, '-') FROM Lists ORDER BY ID`)
+	}
+
+	// Items 1 bag, 2 kit (containers), 3 socks; compartments 1 the bag's
+	// lid, 2 its pocket. Lists 1 Trip, 2 Kit, 3 Aid; entries 1 (the trip's
+	// bag), 2 (the kit list's kit), 3 (the aid list's socks).
+	for _, sql := range []string{
+		`INSERT INTO Item_Categories (Name) VALUES ('Gear')`,
+		`INSERT INTO Items (Item_Category_ID, Name, Is_Container) VALUES (1, 'bag', true), (1, 'kit', true), (1, 'socks', false)`,
+		`INSERT INTO Compartments (Item_ID, Name) VALUES (1, 'lid'), (1, 'pocket')`,
+		`INSERT INTO Lists (Name) VALUES ('Trip'), ('Kit'), ('Aid')`,
+		`INSERT INTO List_Contents (List_ID, Item_ID, Quantity, Status_ID) VALUES (1, 1, 1, 1), (2, 2, 1, 1), (3, 3, 1, 1)`,
+	} {
+		must(sql)
+	}
+
+	// A link is placed in an entry of the linking list, in a compartment.
+	must(`INSERT INTO List_Links (List_ID, Source_List_ID, Parent_ID, Compartment_ID) VALUES (1, 2, 1, 1), (1, 3, NULL, NULL), (3, 2, NULL, NULL)`)
+	wantPgError(t, "a link in an entry of another list", exec(`UPDATE List_Links SET Parent_ID = 2 WHERE List_ID = 1 AND Source_List_ID = 3`), foreignKeyViolation, "fk_list_links_parent_id")
+	wantPgError(t, "a link in an entry that is not there", exec(`UPDATE List_Links SET Parent_ID = 99 WHERE List_ID = 1 AND Source_List_ID = 3`), foreignKeyViolation, "fk_list_links_parent_id")
+	wantPgError(t, "a link in a compartment that is not there", exec(`UPDATE List_Links SET Compartment_ID = 99 WHERE List_ID = 1 AND Source_List_ID = 2`), foreignKeyViolation, "fk_list_links_compartment_id")
+
+	// A list's container is one of its own entries.
+	must(`UPDATE Lists SET Root_Content_ID = 2 WHERE ID = 2`)
+	wantPgError(t, "a container of another list's", exec(`UPDATE Lists SET Root_Content_ID = 1 WHERE ID = 3`), foreignKeyViolation, "fk_lists_root_content_id")
+	wantPgError(t, "a container that is not there", exec(`UPDATE Lists SET Root_Content_ID = 99 WHERE ID = 3`), foreignKeyViolation, "fk_lists_root_content_id")
+	if got, want := roots(), []string{"1 -", "2 2", "3 -"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the lists' containers: %q, want %q", got, want)
+	}
+
+	// A compartment that goes leaves the link in its entry.
+	must(`DELETE FROM Compartments WHERE ID = 1`)
+	if got, want := links(), []string{"1>2 in 1/-", "1>3 in -/-", "3>2 in -/-"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the compartment went: %q, want %q", got, want)
+	}
+	// An entry that goes leaves the link, at the top level, and the list,
+	// with no container. (Only the entry's column is emptied: the store reads
+	// a compartment with no entry as none, and never writes one.)
+	must(`UPDATE List_Links SET Compartment_ID = 2 WHERE List_ID = 1 AND Source_List_ID = 2`)
+	must(`DELETE FROM List_Contents WHERE ID = 1`)
+	if got := links(); !reflect.DeepEqual(got[0], "1>2 in -/2") || len(got) != 3 {
+		t.Fatalf("after the link's entry went: %q", got)
+	}
+	must(`DELETE FROM List_Contents WHERE ID = 2`)
+	if got, want := roots(), []string{"1 -", "2 -", "3 -"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the container's entry went: %q, want %q", got, want)
+	}
+	// A list goes with its entries and its links, its container among them.
+	must(`UPDATE Lists SET Root_Content_ID = 3 WHERE ID = 3`)
+	must(`DELETE FROM List_Contents WHERE List_ID = 3`)
+	must(`DELETE FROM Lists WHERE ID = 3`)
+	if got, want := links(), []string{"1>2 in -/2"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after a list went: %q, want %q", got, want)
 	}
 }

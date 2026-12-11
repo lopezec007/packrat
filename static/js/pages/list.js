@@ -27,9 +27,9 @@ import { api } from '../api.js';
 import { ref, reloadRef, statuses, statusForKey, compartmentsOf } from '../state.js';
 import { el, toast, sentence, plural, fold, typingTarget, prefs } from '../util.js';
 import { icon } from '../icons.js';
-import { menuButton, multiSelect, modal, popover, overlayOpen, promptText } from '../widgets.js';
+import { menuButton, multiSelect, modal, popover, overlayOpen, promptText, menu as widgetMenu } from '../widgets.js';
 import { statusChip, countByStatus } from '../status.js';
-import { buildTree, applyFilter, visibleNodes, isWithin, clashWith, copyName } from '../list/model.js';
+import { buildTree, applyFilter, visibleNodes, isWithin, above, clashWith, copyName } from '../list/model.js';
 import { normalizeSort, sortButton } from '../list/sort.js';
 import { boxesView } from '../list/boxes.js';
 import { openNewList } from '../newlist.js';
@@ -53,7 +53,7 @@ export async function mount(ctx) {
   // ---------------------------------------------------------------- state
 
   const st = {
-    list: { id: detail.id, name: detail.name, list_category_id: detail.list_category_id, list_status_id: detail.list_status_id ?? null, comments: detail.comments ?? '' },
+    list: { id: detail.id, name: detail.name, list_category_id: detail.list_category_id, list_status_id: detail.list_status_id ?? null, root_id: detail.root_id ?? null, comments: detail.comments ?? '' },
     rows: detail.contents, // the list's own entries
     // The lists it links (importlists.js, "Link"): [{list_id, name, direct, contents}], each one's entries as they
     // are on that list now, with the status and notes they have on this one. linkedRows is those entries, each
@@ -77,6 +77,8 @@ export async function mount(ctx) {
 
   /** Take the list as the server has it: its own entries and those of the lists it links. */
   function take(d) {
+    // (The list's own container goes with its entry: the server clears it when that is moved or removed.)
+    if (st.list && 'root_id' in d) st.list.root_id = d.root_id ?? null;
     st.rows = d.contents;
     st.linked = d.linked ?? [];
     st.linkedRows = st.linked.flatMap((l) => l.contents.map((c) => Object.assign(c, { linked: l.list_id })));
@@ -96,7 +98,7 @@ export async function mount(ctx) {
 
   function rebuild() {
     const before = st.visible.map((n) => n.id); // the order the entries were in view, to find the selection a new home
-    st.tree = buildTree([...st.rows, ...st.linkedRows], st.sort);
+    st.tree = buildTree([...st.rows, ...st.linkedRows], st.sort, st.linked);
     st.filtering = st.words.length > 0 || st.statusFilter.size > 0;
     st.matches = applyFilter(st.tree, { words: st.words, statuses: st.statusFilter });
     st.visible = visibleNodes(st.tree, st.collapsed, st.filtering);
@@ -222,7 +224,7 @@ export async function mount(ctx) {
 
     /** Open or close a container (open: true/false; omitted = the other state). */
     toggle(node, open) {
-      if (!node.children.length) return;
+      if (!node.children.length && !node.links.length) return;
       const isOpen = !st.collapsed.has(node.id);
       const want = open ?? !isOpen;
       if (want === isOpen) return;
@@ -237,10 +239,10 @@ export async function mount(ctx) {
     expandAll() { st.collapsed.clear(); saveCollapsed(); render({ rebalance: true }); },
 
     collapseAll() {
-      for (const n of st.tree.containers) if (n.children.length) st.collapsed.add(n.id);
+      for (const n of st.tree.containers) if (n.children.length || n.links.length) st.collapsed.add(n.id);
       // The selection moves up to its outermost container, which is still in view.
       let sel = st.selected != null ? st.tree.nodes.get(st.selected) : null;
-      while (sel && sel.parent) sel = sel.parent;
+      while (sel && above(sel)) sel = above(sel);
       if (sel) st.selected = sel.id;
       saveCollapsed();
       render({ rebalance: true });
@@ -378,6 +380,73 @@ export async function mount(ctx) {
       return container === here || !taken(node, container);
     },
 
+    /**
+     * Can a linked list be put there: in a container of this list (not a linked list's) and one of its
+     * compartments, or at the top level? Only a list this one links itself, and not where it already is.
+     */
+    canMoveLink(link, container, compartment = null) {
+      if (!link.l.direct || Number.isNaN(container)) return false;
+      if (container == null) { if (compartment != null) return false; }
+      else {
+        const target = containerNode(container);
+        if (!target) return false;
+        if (compartment != null && ref.by.compartments.get(compartment)?.item_id !== target.row.item_id) return false;
+      }
+      return (link.parent?.id ?? null) !== (container ?? null) || (link.compartment ?? null) !== (compartment ?? null);
+    },
+
+    /** Put a linked list in a container of this list (its entry's id) and a compartment, or at the top level (null). */
+    async moveLink(listId, container, compartment = null) {
+      const link = st.tree.linkById.get(listId);
+      if (!link || !act.canMoveLink(link, container, compartment)) return;
+      try {
+        take(await tracked(() => queue.then(() => api.moveLink(st.list.id, listId, { parent_id: container ?? null, compartment_id: compartment ?? null }))));
+      } catch (e) {
+        toast(sentence(e.message));
+        return;
+      }
+      if (container != null) st.collapsed.delete(container);
+      saveCollapsed();
+      render();
+    },
+
+    /** Offer the places a linked list can be put: the top level, every container of this list, and their compartments. */
+    openLinkMoveMenu(anchor, link) {
+      const here = link.parent?.id ?? null;
+      const items = [];
+      if (here != null) items.push({ label: 'Top level', depth: 0, to: null, compartment: null });
+      for (const c of st.tree.containers) {
+        if (c.row.linked != null) continue; // not into a linked list's container
+        const isHere = c.id === here;
+        const compartments = compartmentsOf(c.row.item_id).filter((k) => !(isHere && k.id === link.compartment));
+        if (isHere && !compartments.length && link.compartment == null) continue;
+        items.push({ label: copyName(st.tree, c), depth: c.depth + 1, to: c.id, compartment: null, box: true, disabled: isHere && link.compartment == null,
+          title: isHere ? (link.compartment == null ? 'It is in this container (in no compartment)' : 'Out of its compartment: in the container, in no compartment') : null });
+        for (const k of compartments) items.push({ label: k.name, depth: c.depth + 2, to: c.id, compartment: k.id });
+      }
+      const close = popover(anchor, el('div', { class: 'menu move-menu', role: 'menu', 'aria-label': `Move ${link.l.name} to` },
+        el('div', { class: 'combo-group' }, `Move the linked list “${link.l.name}” to`),
+        items.length
+          ? items.map((it) => el('button', {
+            type: 'button', role: 'menuitem', class: it.compartment != null ? 'to-compartment' : null, disabled: it.disabled, title: it.title,
+            style: { paddingLeft: `${12 + it.depth * 14}px` }, dataset: { container: it.to ?? '', compartment: it.compartment ?? '' },
+            onClick: () => { close(); act.moveLink(link.id, it.to, it.compartment); },
+          }, it.box ? icon('box', { size: 13 }) : null, it.label))
+          : el('div', { class: 'combo-empty' }, 'There is nowhere to put it: add a container to this list first.')), { flush: true, align: 'right' });
+    },
+
+    /** What is done with a linked list that is drawn as its container (which has no heading of the list's own to carry the buttons). */
+    openLinkMenu(anchor, link) {
+      const close = popover(anchor, widgetMenu([
+        { label: `Open “${link.l.name}”`, href: `#/list?id=${link.id}` },
+        { separator: true },
+        { label: 'Move…', title: 'Into a container of this list, or out of one', onClick: () => act.openLinkMoveMenu(anchor, link) },
+        { label: 'Make it a copy', title: 'Its entries become this list’s own, and it is no longer linked', onClick: () => act.copyLink(link.id) },
+        { label: 'Unlink', onClick: () => act.unlink(link.id) },
+      ], () => close()), { flush: true, align: 'right' });
+      close.element.classList.add('link-menu-panel');
+    },
+
     /** Offer the places an entry can move to: the top level, every container it can go into, and their compartments. */
     openMoveMenu(anchor, node) {
       const here = node.row.parent_id ?? null;
@@ -503,6 +572,7 @@ export async function mount(ctx) {
     { label: 'Print…', onClick: () => window.print() },
     { label: 'Rename…', onClick: renameList },
     { label: 'Category…', onClick: setCategory },
+    { label: 'List’s container…', title: 'A container at the top level that the list is the contents of: shown in place of the list where it is linked', onClick: setRoot },
     statusItem,
     { label: 'Comments…', onClick: () => side.open(true) },
     { label: 'Give every entry a status…', onClick: setAllStatuses },
@@ -537,7 +607,7 @@ export async function mount(ctx) {
       ].filter(Boolean).join(' · ')),
       // (On paper the comments are under the heading: the panel is the screen's.)
       ...(st.list.comments ? [el('p', { class: 'print-comments' }, st.list.comments)] : []));
-    const anyOpenable = st.tree.containers.some((n) => n.children.length);
+    const anyOpenable = st.tree.containers.some((n) => n.children.length || n.links.length);
     expandBtn.disabled = !anyOpenable || st.filtering;
     collapseBtn.disabled = !anyOpenable || st.filtering;
     expandBtn.title = st.filtering ? 'Every match is shown while the filter is on' : 'Open every container';
@@ -635,7 +705,7 @@ export async function mount(ctx) {
   async function patchList(body) {
     try {
       const d = await tracked(() => api.updateList(st.list.id, body));
-      st.list = { ...st.list, id: d.id, name: d.name, list_category_id: d.list_category_id, list_status_id: d.list_status_id ?? null };
+      st.list = { ...st.list, id: d.id, name: d.name, list_category_id: d.list_category_id, list_status_id: d.list_status_id ?? null, root_id: d.root_id ?? null };
       lists = await api.lists();
     } catch (e) {
       toast(sentence(e.message));
@@ -745,6 +815,62 @@ export async function mount(ctx) {
   }
   act.unlink = unlink;
 
+  // A linked list made a copy: its entries become this list's own (with the status and notes they have
+  // here), where the link was, and the link is gone. What the list linked itself, this list then links.
+  async function copyLink(listId) {
+    const l = st.linked.find((x) => x.list_id === listId);
+    if (!l) return;
+    const n = l.contents.length;
+    if (!confirm(`Make "${l.name}" a copy on this list?\n\n${n ? `Its ${plural(n, 'entry', 'entries')} become entries of this list, with the status and notes they have here, and can then be changed and removed like any other. ` : ''}They no longer follow "${l.name}", which is not changed. This cannot be undone in one step.`)) return;
+    let result;
+    try {
+      result = await tracked(() => queue.then(() => api.copyLink(st.list.id, listId)));
+    } catch (e) {
+      toast(sentence(e.message));
+      return;
+    }
+    take(result.list);
+    render();
+    const parts = [
+      `${plural(result.added, 'entry', 'entries')} added`,
+      result.raised ? `${plural(result.raised, 'quantity', 'quantities')} raised` : null,
+      result.linked ? `${plural(result.linked, 'list')} it links now linked here` : null,
+    ].filter(Boolean).join(', ');
+    toast(`“${l.name}” is now a copy: ${parts}.`, { info: true, ms: 6000 });
+    try { lists = await api.lists(); } catch { /* as above */ }
+  }
+  act.copyLink = copyLink;
+
+  // The list's own container: one of its containers at the top level, which the list is the contents of (a
+  // first aid kit). Where the list is linked, that container is drawn in place of a box for the list.
+  function setRoot() {
+    const tops = st.tree.roots.filter((n) => n.item?.is_container);
+    const sel = el('select', { id: 'list-root', 'aria-label': 'The list’s container' },
+      el('option', { value: '' }, 'None'),
+      tops.map((n) => el('option', { value: String(n.id) }, copyName(st.tree, n))));
+    sel.value = tops.some((n) => n.id === st.list.root_id) ? String(st.list.root_id) : '';
+    const m = modal({
+      title: `Container of “${st.list.name}”`,
+      narrow: true,
+      body: [
+        el('div', { class: 'field' }, el('label', { for: 'list-root' }, 'The list’s container'), sel),
+        el('p', { class: 'hint' }, 'For a list that is one container and what goes in it: a first aid kit, a toiletry bag. Where the list is linked into another, that container is then shown in place of a box for the list, so there is one level less.'),
+        tops.length ? null : el('p', { class: 'hint' }, 'This list has no container at its top level yet: add one first.'),
+      ],
+      actions: [{ label: 'Cancel' }, { label: 'Save', primary: true, onClick: async () => {
+        const want = sel.value === '' ? null : Number(sel.value);
+        if (want === (st.list.root_id ?? null)) return true;
+        await patchList({ root_id: want });
+        if ((st.list.root_id ?? null) !== want) return false;
+        render();
+        toast(want == null ? `“${st.list.name}” has no container of its own now.` : `“${nameOfEntry(want)}” is now the container of “${st.list.name}”.`, { info: true, ms: 4000 });
+        return true;
+      } }],
+    });
+    m.el.classList.add('list-root');
+  }
+  const nameOfEntry = (id) => st.tree.nodes.get(id)?.name ?? 'It';
+
   async function deleteList() {
     const what = st.rows.length ? ` and its ${plural(st.rows.length, 'entry', 'entries')}` : '';
     // (A list that others link takes its entries out of them too.)
@@ -816,7 +942,7 @@ export async function mount(ctx) {
       // What was read is only used when nothing was changed here meanwhile (else it may predate the change).
       if (seen === writes && !pendingStatus.size) {
         take(fresh);
-        st.list = { ...st.list, id: fresh.id, name: fresh.name, list_category_id: fresh.list_category_id, list_status_id: fresh.list_status_id ?? null };
+        st.list = { ...st.list, id: fresh.id, name: fresh.name, list_category_id: fresh.list_category_id, list_status_id: fresh.list_status_id ?? null, root_id: fresh.root_id ?? null };
         side.took(fresh.comments ?? '');
         ctx.setTitle(st.list.name);
       }

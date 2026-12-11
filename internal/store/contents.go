@@ -479,6 +479,13 @@ func (s *Store) UpdateContent(ctx context.Context, id int64, f Fields) (*Content
 				to.parent, to.container, in, notes, id); err != nil {
 				return err
 			}
+			// Only a container at the top level is a list's container
+			// (lists.go List.RootID): moved inside another, it is no longer.
+			if to.parent != nil {
+				if _, err := tx.Exec(ctx, `UPDATE Lists SET Root_Content_ID = NULL WHERE Root_Content_ID = $1`, id); err != nil {
+					return err
+				}
+			}
 		}
 		if v, ok, err := quantityField(f); err != nil {
 			return err
@@ -591,6 +598,13 @@ func checkNoCircle(ctx context.Context, tx pgx.Tx, cur Content, to spot, itemNam
 // things inside it, keepContents says what becomes of them: false removes
 // them too (everything inside, at every depth); true moves what was directly
 // inside to where the container was.
+//
+// A linked list placed in the container is never lost with it (links.go):
+// when the contents go too, the links placed in the container or in anything
+// inside it go to the top level of the list; when the contents are kept, the
+// links placed in the container go where they go (the container's own place,
+// in no compartment). A list whose container (List.RootID) the row is has
+// none from then on (the foreign key sees to that).
 func (s *Store) DeleteContent(ctx context.Context, id int64, keepContents bool) error {
 	return s.inTx(ctx, func(tx pgx.Tx) error {
 		cur, err := lockContent(ctx, tx, id)
@@ -598,6 +612,16 @@ func (s *Store) DeleteContent(ctx context.Context, id int64, keepContents bool) 
 			return err
 		}
 		if !keepContents {
+			// (The list is locked: nothing can be put inside meanwhile.)
+			if _, err := tx.Exec(ctx, `
+				WITH RECURSIVE sub AS (
+				    SELECT ID FROM List_Contents WHERE ID = $1
+				    UNION
+				    SELECT c.ID FROM List_Contents c JOIN sub ON c.Parent_ID = sub.ID
+				)
+				UPDATE List_Links SET Parent_ID = NULL, Compartment_ID = NULL WHERE Parent_ID IN (SELECT ID FROM sub)`, id); err != nil {
+				return err
+			}
 			// In one statement, so that no row is left naming a parent that
 			// is gone. UNION (not UNION ALL) so that even an unsound list
 			// cannot loop.
@@ -637,6 +661,9 @@ func (s *Store) DeleteContent(ctx context.Context, id int64, keepContents bool) 
 		// (Out of the removed container's compartments too: they are not the new container's.)
 		if _, err := tx.Exec(ctx, `UPDATE List_Contents SET Parent_ID = $1, Container_ID = $2, Compartment_ID = NULL WHERE Parent_ID = $3`,
 			cur.ParentID, cur.ContainerID, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE List_Links SET Parent_ID = $1, Compartment_ID = NULL WHERE Parent_ID = $2`, cur.ParentID, id); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `DELETE FROM List_Contents WHERE ID = $1`, id)

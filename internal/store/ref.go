@@ -689,9 +689,11 @@ func (s *Store) UpdateRef(ctx context.Context, t *RefTable, id int64, f Fields) 
 
 // guardContainerFlag refuses a change to Items.Is_Container that would leave
 // a list's tree unsound: an item holding things cannot stop being a
-// container, and an item that some list has twice with the same notes cannot
-// become one (the copies of a container on a list are told apart by their
-// notes; see contents.go).
+// container (a linked list placed in it on a list counts: links.go), and an
+// item that some list has twice with the same notes cannot become one (the
+// copies of a container on a list are told apart by their notes; see
+// contents.go). An item that stops being a container stops being any list's
+// container (List.RootID) too.
 func guardContainerFlag(ctx context.Context, tx pgx.Tx, id int64, as []assignment) error {
 	var want, sent bool
 	for _, a := range as {
@@ -724,8 +726,23 @@ func guardContainerFlag(ctx context.Context, tx pgx.Tx, id int64, as []assignmen
 			return Conflict("this item holds other items on the list %q: empty it there before it stops being a container", list)
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
+			var linked string
+			err = tx.QueryRow(ctx, `
+				SELECT l.Name, s.Name FROM List_Links k
+				JOIN List_Contents p ON p.ID = k.Parent_ID
+				JOIN Lists l ON l.ID = k.List_ID JOIN Lists s ON s.ID = k.Source_List_ID
+				WHERE p.Item_ID = $1 ORDER BY lower(l.Name), l.ID, lower(s.Name), s.ID LIMIT 1`, id).Scan(&list, &linked)
+			if err == nil {
+				return Conflict("this item holds the linked list %q on the list %q: move it out there before it stops being a container", linked, list)
+			}
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
 			// Nor while things are stored in it (storage.go).
 			err = guardStoredIn(ctx, tx, id, "it can stop being a container")
+		}
+		if err == nil {
+			_, err = tx.Exec(ctx, `UPDATE Lists SET Root_Content_ID = NULL WHERE Root_Content_ID IN (SELECT ID FROM List_Contents WHERE Item_ID = $1)`, id)
+			return err
 		}
 	} else {
 		err = tx.QueryRow(ctx, `

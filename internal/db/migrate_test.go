@@ -922,3 +922,81 @@ func TestListStatusesMigration(t *testing.T) {
 		t.Errorf("a second Migrate applied %v, %v", again, err)
 	}
 }
+
+// 0014_link_places_and_list_container.sql on a database that has been in
+// use: the links are as they were, each at the top level of the list that
+// links it, and the lists and their entries as they were, each list with no
+// container; from then on a link can be placed in an entry of the linking
+// list and a list given one of its own entries as its container.
+func TestLinkPlacesMigration(t *testing.T) {
+	const before = 13 // 0014 is the next
+	ctx := context.Background()
+	migs := migrationFiles(t)
+	if len(migs) <= before || migs[before] != "0014_link_places_and_list_container.sql" {
+		t.Fatalf("migration %d should be 0014_link_places_and_list_container.sql: %v", before+1, migs)
+	}
+	pool := scratchSchema(t)
+	migrateTo(t, pool, before)
+	exec := func(sql string, args ...any) error { _, err := pool.Exec(ctx, sql, args...); return err }
+	must := func(sql string, args ...any) {
+		t.Helper()
+		if err := exec(sql, args...); err != nil {
+			t.Fatalf("%s %v: %v", sql, args, err)
+		}
+	}
+	// Lists 1 Trip, 2 Kit, 3 Camp; items 1 bag, 2 socks; entries 1 (the
+	// trip's bag), 2 (socks in it), 3 (the kit's socks).
+	for _, sql := range []string{
+		`INSERT INTO Item_Categories (Name) VALUES ('Gear')`,
+		`INSERT INTO Items (Item_Category_ID, Name, Is_Container) VALUES (1, 'bag', true), (1, 'socks', false)`,
+		`INSERT INTO Compartments (Item_ID, Name) VALUES (1, 'lid')`,
+		`INSERT INTO Lists (Name, Comments) VALUES ('Trip', 'to Paris'), ('Kit', NULL), ('Camp', NULL)`,
+		`INSERT INTO List_Contents (List_ID, Item_ID, Quantity, Status_ID) VALUES (1, 1, 1, 2)`,
+		`INSERT INTO List_Contents (List_ID, Parent_ID, Container_ID, Compartment_ID, Item_ID, Quantity, Status_ID, Notes) VALUES (1, 1, 1, 1, 2, 2, 1, 'wool')`,
+		`INSERT INTO List_Contents (List_ID, Item_ID, Quantity, Status_ID) VALUES (2, 2, 1, 3)`,
+		`INSERT INTO List_Links (List_ID, Source_List_ID) VALUES (1, 2), (3, 2), (2, 1)`,
+		`INSERT INTO List_Link_Entries (List_ID, Content_ID, Status_ID, Notes) VALUES (1, 3, 2, 'blue')`,
+	} {
+		must(sql)
+	}
+	entries := func() []string {
+		return strings1(t, pool, `SELECT ID || ': list ' || List_ID || ' in ' || coalesce(Parent_ID::text, '-') || '/' || coalesce(Compartment_ID::text, '-') || ' item ' || Item_ID || ' x' || Quantity || ' @' || Status_ID || ' ' || coalesce(Notes, '-') FROM List_Contents ORDER BY ID`)
+	}
+	lists := func() []string {
+		return strings1(t, pool, `SELECT ID || ' ' || Name || ' ' || coalesce(Comments, '-') FROM Lists ORDER BY ID`)
+	}
+	overlays := func() []string {
+		return strings1(t, pool, `SELECT List_ID || ':' || Content_ID || ' @' || coalesce(Status_ID::text, '-') || ' ' || coalesce(Notes, '-') FROM List_Link_Entries ORDER BY List_ID, Content_ID`)
+	}
+	wasEntries, wasLists, wasOverlays := entries(), lists(), overlays()
+	if applied, err := db.Migrate(ctx, pool); err != nil || !reflect.DeepEqual(applied, migs[before:]) {
+		t.Fatalf("Migrate applied %v, %v; want %v", applied, err, migs[before:])
+	}
+	if got := entries(); !reflect.DeepEqual(got, wasEntries) {
+		t.Errorf("the entries changed:\n got  %q\n want %q", got, wasEntries)
+	}
+	if got := lists(); !reflect.DeepEqual(got, wasLists) {
+		t.Errorf("the lists changed:\n got  %q\n want %q", got, wasLists)
+	}
+	if got := overlays(); !reflect.DeepEqual(got, wasOverlays) {
+		t.Errorf("the linked entries changed:\n got  %q\n want %q", got, wasOverlays)
+	}
+	links := func() []string {
+		return strings1(t, pool, `SELECT List_ID || '>' || Source_List_ID || ' in ' || coalesce(Parent_ID::text, '-') || '/' || coalesce(Compartment_ID::text, '-') FROM List_Links ORDER BY List_ID, Source_List_ID`)
+	}
+	if got, want := links(), []string{"1>2 in -/-", "2>1 in -/-", "3>2 in -/-"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the links after the migration: %q, want %q", got, want)
+	}
+	if got, want := strings1(t, pool, `SELECT ID || ' ' || coalesce(Root_Content_ID::text, '-') FROM Lists ORDER BY ID`), []string{"1 -", "2 -", "3 -"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the lists' containers after the migration: %q, want %q", got, want)
+	}
+
+	// The trip shows the kit in its bag's lid, and is the bag.
+	must(`UPDATE List_Links SET Parent_ID = 1, Compartment_ID = 1 WHERE List_ID = 1 AND Source_List_ID = 2`)
+	must(`UPDATE Lists SET Root_Content_ID = 1 WHERE ID = 1`)
+	wantPgError(t, "a link in an entry of another list", exec(`UPDATE List_Links SET Parent_ID = 1 WHERE List_ID = 3`), foreignKeyViolation, "fk_list_links_parent_id")
+	wantPgError(t, "a container of another list's", exec(`UPDATE Lists SET Root_Content_ID = 3 WHERE ID = 1`), foreignKeyViolation, "fk_lists_root_content_id")
+	if again, err := db.Migrate(ctx, pool); err != nil || len(again) != 0 {
+		t.Errorf("a second Migrate applied %v, %v", again, err)
+	}
+}

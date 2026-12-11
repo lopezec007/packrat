@@ -5,6 +5,19 @@ shows these entries when a release is installed, so every release adds its
 own: a `## X.Y.Z (date)` line, then `### Changed` and `### Fixed` with one
 plain line per bullet.
 
+## 0.10.0 (2026-12-11)
+
+### Changed
+- A linked list can be put inside a container of the list that links it, or one of the container's compartments: drag it there by its heading, or use the Move button in its heading.
+- A linked list can be made a copy: its entries become the list's own, where the link was, with the status and notes they had there, and it is no longer linked.
+- A list can name one of its top-level containers as the list's container (⋯ › List's container…). Where such a list is linked, that container is shown in place of a box for the list: one level less for a first aid kit.
+- A list that a linked list links is now shown inside that list's box, where that list has it, instead of in a box of its own at the top level.
+- Removing a container does not unlink a list that was put in it: the linked list goes back to the top level, or where the container's kept contents go.
+- For the API: `PATCH /api/lists/{id}/links/{source}`, `POST /api/lists/{id}/links/{source}/copy`, `root_id` on lists, and `via`, `parent_id`, `compartment_id` and `root_id` on a list's `linked`.
+
+### Fixed
+- Importing a list by copy left out an entry when the list already had the same item inside a container that none of the imported lists had.
+
 ## 0.9.0 (2026-12-11)
 
 ### Changed

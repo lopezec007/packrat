@@ -6,13 +6,15 @@ package api
 //	POST   /api/lists                    create: {name, list_category_id, list_status_id, comments, sources: [list ids to combine]}; returns the list with its contents (201)
 //	POST   /api/lists/preview            {sources: [list ids]} -> {rows: n, linked: n}: how many entries a list made from them would have, and how many lists it would link
 //	GET    /api/lists/{id}               one list with its contents, and those of the lists it links (linked)
-//	PATCH  /api/lists/{id}               {name, list_category_id, list_status_id, comments}; returns the list with its contents
+//	PATCH  /api/lists/{id}               {name, list_category_id, list_status_id, comments, root_id}; returns the list with its contents
 //	DELETE /api/lists/{id}               delete the list and everything on it
 //	POST   /api/lists/{id}/statuses      {status_id}: give every row, and every linked entry, that status; returns the list with its contents
 //	POST   /api/lists/{id}/import        {sources: [list ids]}: add what those lists have and this one does not, and link what they link; returns {added, raised, linked, list}
 //	POST   /api/lists/{id}/import/preview  the same, without doing it: {added, raised, linked}
-//	POST   /api/lists/{id}/links         {sources: [list ids]}: link those lists; returns the list with its contents
+//	POST   /api/lists/{id}/links         {sources: [list ids], parent_id, compartment_id}: link those lists, there; returns the list with its contents
+//	PATCH  /api/lists/{id}/links/{source}  {parent_id, compartment_id}: move a link; returns the list with its contents
 //	DELETE /api/lists/{id}/links/{source}  stop linking that list; returns the list with its contents
+//	POST   /api/lists/{id}/links/{source}/copy  turn the link into a copy of the list's entries; returns {added, raised, linked, list}
 //	PATCH  /api/lists/{id}/linked/{content}  {status_id, notes}: a linked entry's status and notes on this list; returns the entry as the list shows it
 //	GET    /api/items/{id}/lists         the lists an item is on: [{id, name, list_category_id, entries}], by name
 //	POST   /api/lists/{id}/contents      add an item: {item_id, parent_id (or container_id), compartment_id, quantity, unit, status_id, notes}; returns the row (201)
@@ -38,7 +40,9 @@ func init() {
 		mux.HandleFunc("POST /api/lists/{id}/import", s.importLists)
 		mux.HandleFunc("POST /api/lists/{id}/import/preview", s.previewImport)
 		mux.HandleFunc("POST /api/lists/{id}/links", s.linkLists)
+		mux.HandleFunc("PATCH /api/lists/{id}/links/{source}", s.moveLink)
 		mux.HandleFunc("DELETE /api/lists/{id}/links/{source}", s.unlinkList)
+		mux.HandleFunc("POST /api/lists/{id}/links/{source}/copy", s.convertLink)
 		mux.HandleFunc("PATCH /api/lists/{id}/linked/{content}", s.updateLinked)
 		mux.HandleFunc("GET /api/items/{id}/lists", s.listsOfItem)
 		mux.HandleFunc("POST /api/lists/{id}/contents", s.addContent)
@@ -194,12 +198,13 @@ func (s *Server) linkLists(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Sources []int64 `json:"sources"`
+		store.LinkPlace
 	}
 	if err := decode(w, r, &body); err != nil {
 		writeErr(w, err)
 		return
 	}
-	list, err := s.St.LinkLists(r.Context(), id, body.Sources)
+	list, err := s.St.LinkLists(r.Context(), id, body.Sources, body.LinkPlace)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -224,6 +229,50 @@ func (s *Server) unlinkList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) moveLink(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	source, err := pathValueID(r, "source")
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	f, err := decodeFields(w, r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	list, err := s.St.MoveLink(r.Context(), id, source, f)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+// convertLink takes no body (any that is sent is not read).
+func (s *Server) convertLink(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	source, err := pathValueID(r, "source")
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	res, err := s.St.ConvertLink(r.Context(), id, source)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) updateLinked(w http.ResponseWriter, r *http.Request) {
