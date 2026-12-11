@@ -2,7 +2,7 @@
 // be in one place more than once while the entries' notes differ ("wool" socks and "cotton" socks in the
 // backpack, or one pair with notes and one without), but not twice with the same notes, or twice with none.
 // Adding, editing the notes and moving all keep that rule, and say so when they cannot.
-import { test, expect, openList, row, rowById, saved, toast } from './helpers.js';
+import { test, expect, openList, row, rowById, moveMenu, saved, toast } from './helpers.js';
 
 const draft = (page) => page.locator('.pack .row.new');
 const option = (page, name) => page.locator('.combo-opt', { hasText: name }).first();
@@ -64,7 +64,8 @@ test('an item already in a place is added again with other notes, not with the s
   await page.keyboard.press('Enter');
   await done;
   expect(await notesOf(pack, list, 'Socks', 'Blue Backpack')).toEqual(['wool', 'cotton', null, 'Wool']);
-  // A container on the list is still not offered again, whatever notes it would have.
+  // The backpack itself is not offered here: nothing goes straight into another of itself (copies.spec.js has
+  // the places a second backpack can go).
   await draft(page).locator('.combo-input').fill('blue backpack');
   await expect(page.locator('.combo-opt:not(.create)', { hasText: 'Blue Backpack' })).toHaveCount(0);
 });
@@ -115,7 +116,7 @@ test('an entry moves next to the same item only when their notes differ', async 
   ]);
   await openList(page, list);
   const [, , , backpackWool, binWool, binCotton] = list.rows.map((r) => rowById(page, r.id));
-  const menu = async (entry) => { await entry.hover(); await entry.locator('button.move').click(); };
+  const menu = (entry) => moveMenu(page, entry);
 
   // The wool socks in the backpack cannot go into the bin (wool socks are there); the cotton ones in the bin can go
   // into the backpack.

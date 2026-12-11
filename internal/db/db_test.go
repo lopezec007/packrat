@@ -41,7 +41,7 @@ func TestMigrateFromScratch(t *testing.T) {
 	}
 	want := []string{"0001_schema.sql", "0002_seed.sql", "0003_compartments.sql", "0004_status_rank.sql", "0005_storage_items.sql",
 		"0006_places_and_icons.sql", "0007_notes_tell_entries_apart.sql", "0008_list_categories.sql",
-		"0009_comments_and_warnings.sql"}
+		"0009_comments_and_warnings.sql", "0010_container_copies.sql"}
 	if len(names) < len(want) || !reflect.DeepEqual(names[:len(want)], want) {
 		t.Fatalf("applied migrations %v, want %v first", names, want)
 	}
@@ -147,7 +147,9 @@ func TestCompartmentConstraints(t *testing.T) {
 		(1, 'bag', true), (1, 'kit', true), (1, 'crate', true), (1, 'socks', false)`)
 	must(`INSERT INTO Compartments (Item_ID, Name) VALUES (1, 'lid'), (1, 'pocket'), (2, 'mesh'), (3, 'tray')`)
 	must(`INSERT INTO Lists (Name, Is_Template) VALUES ('Trip', false)`)
-	const insert = `INSERT INTO List_Contents (List_ID, Container_ID, Compartment_ID, Item_ID, Quantity, Status_ID) VALUES (1, $1, $2, $3, 1, 1)`
+	// (An entry is inside its container's own entry: here each container is on the list once.)
+	const insert = `INSERT INTO List_Contents (List_ID, Parent_ID, Container_ID, Compartment_ID, Item_ID, Quantity, Status_ID)
+		VALUES (1, (SELECT min(ID) FROM List_Contents WHERE Item_ID = $1::int), $1, $2, $3, 1, 1)`
 	must(insert, nil, nil, 1) // the bag, at the top level
 	must(insert, 1, nil, 2)   // the kit in the bag, in no compartment
 
@@ -173,12 +175,12 @@ func TestCompartmentConstraints(t *testing.T) {
 	socks := count(`SELECT ID FROM List_Contents WHERE Item_ID = 4`) // the row's id
 	// The same holds for every later change to the row: container and
 	// compartment have to change together.
-	wantPgError(t, "into the kit, still in the bag's lid", exec(`UPDATE List_Contents SET Container_ID = 2 WHERE ID = $1`, socks), foreignKeyViolation, fk)
-	wantPgError(t, "to the top level, still in the lid", exec(`UPDATE List_Contents SET Container_ID = NULL WHERE ID = $1`, socks), checkViolation, ck)
+	wantPgError(t, "into the kit, still in the bag's lid", exec(`UPDATE List_Contents SET Parent_ID = 2, Container_ID = 2 WHERE ID = $1`, socks), foreignKeyViolation, fk)
+	wantPgError(t, "to the top level, still in the lid", exec(`UPDATE List_Contents SET Parent_ID = NULL, Container_ID = NULL WHERE ID = $1`, socks), checkViolation, ck)
 	wantPgError(t, "into the kit's mesh, still in the bag", exec(`UPDATE List_Contents SET Compartment_ID = 3 WHERE ID = $1`, socks), foreignKeyViolation, fk)
 	must(`UPDATE List_Contents SET Compartment_ID = 2 WHERE ID = $1`, socks)
-	must(`UPDATE List_Contents SET Container_ID = 2, Compartment_ID = 3 WHERE ID = $1`, socks)
-	must(`UPDATE List_Contents SET Container_ID = 1, Compartment_ID = 1 WHERE ID = $1`, socks)
+	must(`UPDATE List_Contents SET Parent_ID = 2, Container_ID = 2, Compartment_ID = 3 WHERE ID = $1`, socks)
+	must(`UPDATE List_Contents SET Parent_ID = 1, Container_ID = 1, Compartment_ID = 1 WHERE ID = $1`, socks)
 	// Still one row per item, container and notes (here none), whatever the compartment.
 	wantPgError(t, "socks in the bag's pocket as well", exec(insert, 1, 2, 4), uniqueViolation, "un_list_contents")
 	wantPgError(t, "socks in the bag as well, in no compartment", exec(insert, 1, nil, 4), uniqueViolation, "un_list_contents")

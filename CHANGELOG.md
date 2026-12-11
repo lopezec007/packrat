@@ -5,6 +5,26 @@ shows these entries when a release is installed, so every release adds its
 own: a `## X.Y.Z (date)` line, then `### Changed` and `### Fixed` with one
 plain line per bullet.
 
+## 0.8.0 (2026-12-11)
+
+### Changed
+- A container can be on a list more than once: two packing cubes, a second backpack. Each copy holds its own things.
+- The copies of a container are told apart by their notes, which must differ anywhere on the list (one of them may have none). Adding a container the list already has asks for notes of its own.
+- When adding to a list, a container that is already on it is offered again, marked "already on this list". Before, it was missing from the search.
+- The Move menu names a container with its notes when the list has several of it, e.g. "Daypack (hers)" and "Daypack (no notes)".
+- A new list made from several lists, and an import, treat copies with the same notes as the same container and keep the others apart.
+- Which containers are open or closed on a list is now remembered for each copy. What was closed before this release starts open once.
+- For the API: an entry has `parent_id`, the entry of the container it is in. `container_id` still works for a container the list has once.
+- On a list, an item's name has more room again: the status is a quarter narrower, and the room it gave up is the name's.
+- A row no longer has the "Move into another container" button, and its room is the name's too. Entries are moved by dragging. On a phone, where nothing can be dragged, a selected row still has the button.
+- The boxes on a list are at least 500px wide, up from 400px, so a wide window shows fewer and wider columns.
+
+### Fixed
+- An item that could not be added a second time because it is a container can now be added, with notes.
+- When adding to a list, a name typed into the item box is no longer erased by moving on to another field or pressing the tick without choosing from the list. Nothing typed in the row is lost when it is incomplete.
+- Pressing the tick with a new name typed opens the New item dialog for it, as choosing "Create" does. Cancelling that dialog leaves the name in the box.
+- After the New item dialog has added the item, the add row starts empty; it kept the last quantity and notes.
+
 ## 0.7.0 (2026-12-10)
 
 ### Changed

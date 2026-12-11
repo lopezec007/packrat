@@ -58,9 +58,10 @@ test('a new item made from a list takes the entry’s fields and goes straight o
   await expect(row(page, name)).toBeVisible();
   expect((await pack.fetch(list.id)).entry(name)).toMatchObject({ container: 'Car', quantity: 3, unit: 'boxes', notes: 'Windproof', status: 'Packed' });
   await expect(row(page, name)).toHaveClass(/has-warning/);
-  // The add row is still open for the next item, empty, with the cursor in it.
+  // The add row is still open for the next item, empty (the quantity it had went with this one), with the cursor in it.
   await expect(draft).toHaveCount(1);
   await expect(draft.locator('.combo input')).toHaveValue('');
+  await expect(draft.locator('.qty-input')).toHaveValue('1');
   await expect(draft.locator('.combo input')).toBeFocused();
   // The next new item starts with no category either.
   await page.keyboard.type(`Flint ${uid()}`);

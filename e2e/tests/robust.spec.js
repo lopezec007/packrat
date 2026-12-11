@@ -2,7 +2,7 @@
 // always something on screen, keys go where they should whatever was clicked
 // last, and what is shown agrees with the server when changes come quickly,
 // fail, or cross a refresh.
-import { test, expect, openList, row, rowNames, selectedName, saved, toast } from './helpers.js';
+import { test, expect, uid, openList, row, rowNames, selectedName, saved, toast } from './helpers.js';
 
 const TRIP = [
   ['Car', null],
@@ -157,6 +157,83 @@ test('what was typed into the add-entry row survives a redraw; a name typed in f
   await expect(draft(page).locator('.combo-input')).toHaveValue('');
   await expect(draft(page).locator('.qty-input')).toHaveValue('1');
   await expect(draft(page).locator('.notes-input')).toHaveValue('');
+});
+
+test('a name typed into the add-entry row and left unpicked is kept; saving it leads to the item', async ({ page, pack }) => {
+  const list = await pack.list('Typed', [['Car', null], ['Socks', 'Car']]);
+  const name = `Kazoo ${uid()}`;
+  await openList(page, list);
+  let posts = 0;
+  page.on('request', (r) => { if (r.method() === 'POST' && r.url().includes('/contents')) posts++; });
+  await page.locator('#btn-add-item').click();
+  const box = draft(page).locator('.combo-input');
+  const dialog = page.locator('.modal.new-item');
+
+  // A new name, then on to the other fields without choosing "Create": the name stays in its box.
+  await page.keyboard.type(name);
+  await draft(page).locator('.notes-input').click();
+  await page.keyboard.type('loud');
+  await draft(page).locator('.qty-input').fill('2');
+  await expect(box).toHaveValue(name);
+  // The tick asks for the rest of a new item, with what the row has. Cancelled, everything is as it was.
+  await draft(page).locator('button.save').click();
+  await expect(dialog.locator('#new-item-name')).toHaveValue(name);
+  await expect(dialog.locator('#new-item-qty')).toHaveValue('2');
+  await expect(dialog.locator('#new-item-notes')).toHaveValue('loud');
+  await dialog.locator('button', { hasText: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(box).toHaveValue(name);
+  await expect(draft(page).locator('.qty-input')).toHaveValue('2');
+  await expect(draft(page).locator('.notes-input')).toHaveValue('loud');
+  expect(posts).toBe(0);
+  // Incomplete in the dialog (no category): it says so and keeps what it has.
+  await draft(page).locator('.notes-input').press('Enter');
+  await dialog.locator('#new-item-warnings').fill('Not on a plane');
+  await dialog.locator('button.primary').click();
+  await expect(toast(page)).toContainText('Pick a category');
+  await expect(dialog.locator('#new-item-name')).toHaveValue(name);
+  await expect(dialog.locator('#new-item-warnings')).toHaveValue('Not on a plane');
+  await expect(dialog.locator('#new-item-notes')).toHaveValue('loud');
+  await dialog.locator('select').first().selectOption({ label: 'Camp' });
+  let done = saved(page, 'POST');
+  await dialog.locator('button.primary').click();
+  await done;
+  await pack.track('items', name);
+  expect((await pack.fetch(list.id)).entry(name)).toMatchObject({ container: null, quantity: 2, notes: 'loud' });
+  // Added: now the row is emptied, for the next one.
+  await expect(box).toHaveValue('');
+  await expect(draft(page).locator('.qty-input')).toHaveValue('1');
+  await expect(draft(page).locator('.notes-input')).toHaveValue('');
+
+  // Part of a name the library has: it is kept too, and the choices are offered to settle which item is meant.
+  posts = 0;
+  await box.fill('sock');
+  await draft(page).locator('.notes-input').click();
+  await page.keyboard.type('thick');
+  await expect(box).toHaveValue('sock');
+  await page.keyboard.press('Enter');
+  await expect(toast(page)).toContainText('“sock” is not one item yet: pick the item from the list, or choose Create to make a new one.');
+  await expect(box).toHaveValue('sock');
+  await expect(box).toBeFocused();
+  await expect(draft(page).locator('.notes-input')).toHaveValue('thick');
+  await expect(dialog).toHaveCount(0);
+  expect(posts).toBe(0);
+  await page.locator('.combo-opt:not(.create)', { hasText: 'Socks' }).first().click();
+  await expect(box).toHaveValue('Socks');
+  done = saved(page, 'POST');
+  await draft(page).locator('button.save').click();
+  await done;
+  expect((await pack.fetch(list.id)).entry('Socks', null)).toMatchObject({ notes: 'thick' });
+
+  // Escape in the box is how to throw away what was typed there; nothing comes back afterwards.
+  await box.fill('zzz');
+  await box.press('Escape');
+  await expect(box).toHaveValue('');
+  await draft(page).locator('.notes-input').click();
+  await expect(box).toHaveValue('');
+  // And with nothing typed, the tick still asks for the item.
+  await draft(page).locator('button.save').click();
+  await expect(toast(page)).toContainText('Pick the item to add');
 });
 
 test('an edit made after the tab regains the focus stays as typed', async ({ page, pack }) => {

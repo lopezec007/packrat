@@ -295,9 +295,13 @@ simple count, with what status, and inside which container. Containers nest
 as deep as you like: a car holding a backpack holding a toiletry kit. Two
 rules keep that a tree:
 
-- A container is on a list **once**: "inside the Blue Backpack" has to mean
-  one place. Move it rather than add it again.
-- Anything else can be on a list **several times**: in different containers
+- A container can be on a list **more than once** (two packing cubes, a
+  second backpack), and each copy holds its own things. The copies are told
+  apart by their **notes**, which no two copies of a container share
+  anywhere on the list ("shirts" and "socks"; one of them may have none):
+  adding a container the list already has asks for notes of its own. A
+  container does not go straight into another copy of itself.
+- Anything else can be on a list **several times** too: in different containers
   (socks in the suitcase and a spare pair in the day bag), and in the same
   container as long as the entries' notes differ ("wool" socks and "cotton"
   socks in the suitcase, or one pair with notes and one without). The same
@@ -313,7 +317,8 @@ later in the Library, with the button in the container's row. On a list,
 anything inside the container can be put in one of its compartments, or
 left in none; the container's box shows its contents compartment by
 compartment. The rule above still counts the container as one place: socks
-cannot be in two compartments of the same backpack.
+cannot be in two compartments of the same backpack. (Two backpacks on a list
+each have the compartments to themselves.)
 
 A container's status is its own. Packing everything inside the backpack does
 not mark the backpack packed, and marking the backpack does not touch what is
@@ -432,9 +437,10 @@ one of its compartments, or out to the top level (onto what is in no
 container, or the strip that appears at the bottom while dragging). A
 container is dragged by its heading and takes what is in it along. The place
 that would take the drop is outlined; a place the entry cannot go (inside
-itself, or where the same item already is) is not. The move button on each
-row offers the same places as a menu, which is also the way on a touch
-screen.
+itself, or where the same item already is) is not. On a phone-sized page,
+where nothing can be dragged, a selected row has a move button that offers
+the same places as a menu. (Up to 0.7 every row had that button at every
+width; since 0.8.0 its room is the item's name's.)
 
 **Sorting** works as in the planner: the Sort menu holds a list of columns
 applied in order (name, quantity, category, stored in, status, notes), each
@@ -487,13 +493,27 @@ the place to change it is named.
    Entries of an item in one place with different notes stay separate
    entries. Importing lists into one that exists follows the same rules
    with that list counted first, and leaves its entries as they are but for
-   a quantity another list has more of. (`internal/store/merge.go`.)
-2. **A container is on a list at most once.** `List_Contents.Container_ID`
-   refers to `Items.ID` (as specified), not to another `List_Contents` row,
-   so a container that was on a list twice would show its contents in both
-   places. The store refuses a second placement of a container, refuses
-   moving a container into itself or its own contents, and only lets
-   `Is_Container` change while that keeps every list sound.
+   a quantity another list has more of. The copies of a container are the
+   same copy across lists when their notes are the same: the "shirts" cube
+   of two lists is one cube in the result, holding what both pack into it,
+   and a "socks" cube stays another. (`internal/store/merge.go`.)
+2. **A container can be on a list several times, each copy with its own
+   contents** (0.8.0, at the owner's request; up to 0.7 it could be there
+   once). `List_Contents.Container_ID` refers to `Items.ID` (as specified),
+   which cannot say which of two backpacks a pair of socks is in, so an
+   entry inside a container also names that container's own entry on the
+   list: `List_Contents.Parent_ID` (migration 0010). `Container_ID` stays,
+   and always agrees with it. The copies of a container must differ in
+   their notes. The owner's words were "each copy holds its own, and note
+   must differ"; that the notes must differ anywhere on the list, and not
+   only between copies in one place, is this implementation's reading: it
+   lets a copy be named by its item and notes ("Packing Cube (shirts)") in
+   the Move menu, in messages, and when lists are combined. The store
+   refuses a second copy with the same notes (or a second with none),
+   moving an entry into itself, into its own contents or straight into
+   another copy of its item, and only lets `Is_Container` change while that
+   keeps every list sound: an item that a list has twice with the same
+   notes cannot become a container until they differ.
    (`internal/store/contents.go`, `guardContainerFlag` in `ref.go`.)
 3. **Only items flagged `Is_Container` can hold things.** "Any item can be a
    container" is taken to mean any item can be flagged as one (in the
@@ -595,6 +615,10 @@ the place to change it is named.
     they follow the boxes as before.
 22. **Dragging is for a mouse.** On a touch screen the move menu does the
     same; entries are not reordered by dragging (there is no manual order).
+    Since 0.8.0 the menu's button is only in the phone layout (a page up to
+    760px wide), at the owner's request to take it off the rows: there it
+    costs the name nothing, and it is the only way to move an entry by
+    touch. A touch screen wider than that has no way to move an entry.
 
 23. **The schema is backed up before every schema upgrade** (0.2.0), by
     the service itself with `pg_dump`, and the upgrade does not happen if the
@@ -635,8 +659,9 @@ the place to change it is named.
     each of its notes: "wool" socks and "cotton" socks in the suitcase, or a
     pair with notes and a pair without. Notes are compared exactly as
     stored ("Wool" is not "wool"; empty notes are none), and the compartment
-    does not count. A container is still on a list once, whatever its notes
-    (assumption 2). On a list, the add-entry row still offers an item that is
+    does not count. For a container the notes do more: they tell its copies
+    apart wherever on the list they are (assumption 2). On a list, the
+    add-entry row still offers an item that is
     already in that place (marked "already here") and refuses it before
     sending only when the notes typed are that entry's; editing an entry's
     notes into another's there is refused and the old notes come back; the
@@ -675,10 +700,28 @@ the place to change it is named.
     list; there is no per-list copy of an item's name or category. The New
     item dialog on a list creates the item first and then the entry: if the
     list refuses the entry, the item is in the library all the same and
-    stays picked in the add row. A new item starts with no category and no
+    stays picked in the add row. Nothing typed into the add row is thrown
+    away while the entry is incomplete (0.8.0): a name left in the item box
+    without picking stays there, and the tick then opens the New item dialog
+    for a name the library has nothing like, or the choices for one it has.
+    A new item starts with no category and no
     storage place wherever it is made (before 0.7.0 both started as the last
     item's), at the owner's request: a wrong guess that goes unnoticed is
     worse than a blank that has to be filled in.
+
+33. **On a list's page a container is its entry** (0.8.0). What is open or
+    closed, where the add-entry row is, and where a move or a drop goes are
+    all kept by the container's entry, so two copies of a container open,
+    close and fill separately. (Which containers were closed before 0.8.0 is
+    not carried over: it was remembered by item.) The add-entry row offers a
+    container the list already has, marked "already on this list", and
+    refuses it before sending only when the notes typed are another copy's;
+    it does not offer a container inside itself. The Move menu names a
+    container with its notes when the list has several of it ("Daypack
+    (hers)", "Daypack (no notes)"). The API still takes `container_id` (the
+    item) for where an entry goes, as long as the list has that container
+    once; with several it asks for `parent_id` (the entry).
+    (`static/js/list/model.js`, `static/js/list/boxes.js`.)
 
 Not done, deliberately: reordering compartments, selecting several entries at
 once, and importing from or exporting to files.
@@ -695,7 +738,10 @@ stored in a compartment and a category carry an icon and a colour (0.5.0,
 below); `0007_notes_tell_entries_apart.sql` makes an entry's notes part of
 `UN_List_Contents`, `0008_list_categories.sql` adds the categories lists
 are grouped by and `0009_comments_and_warnings.sql` the comments of items
-and lists and an item's warning (all 0.7.0, below). Migrations are applied on start, each in
+and lists and an item's warning (all 0.7.0, below);
+`0010_container_copies.sql` puts each entry inside its container's own
+entry, so that a container can be on a list more than once (0.8.0, below).
+Migrations are applied on start, each in
 its own transaction, and recorded in `Schema_Migrations`. A released
 migration is never edited: schema changes are new files.
 
@@ -730,6 +776,15 @@ No list is changed otherwise. `0009_comments_and_warnings.sql` adds the
 columns `Items.Comments`, `Items.Warnings` and `Lists.Comments`, all empty.
 The way back is the dump, as for every upgrade.
 
+**Upgrading to 0.8.0** runs `0010_container_copies.sql`: it adds
+`List_Contents.Parent_ID` and fills it in for every entry that is inside a
+container, with the entry of that container on the same list (there was
+exactly one, by the rule 0.7 kept). `UN_List_Contents` then counts the
+parent entry in place of the container's item. No entry is added, removed
+or moved, and every list looks as it did. (An entry naming a container that
+its list does not have, which no release allowed, would be put at the top
+level.) The way back is the dump, as for every upgrade.
+
 Since 0.3.0 the tables are the schema `packrat` of Burrow's database
 (`burrow`) rather than a database of their own; the tables themselves did
 not change (no migration came with the move). The service's search path is
@@ -749,7 +804,7 @@ Corrections of what look like slips (marked `[~]` in the schema):
 | `List_Contents.Container_ID` | `smallint` | `int` | It refers to `Items.ID`, which is `serial` (int). |
 | `List_Contents` primary key and unique constraint | named `PK_Items`, `UN_Items` | `PK_List_Contents`, `UN_List_Contents` | The names are already taken by `Items`; PostgreSQL would refuse the table. |
 | `FK_List_Contents_Status_ID` | references `Status.ID` | references `Statuses (ID)` | The table is `Statuses`. |
-| `UN_List_Contents` | `UNIQUE (List_ID, Container_ID, Item_ID)` | `UNIQUE NULLS NOT DISTINCT (List_ID, Container_ID, Item_ID, Notes)` | NULLS NOT DISTINCT: otherwise the rule would not hold at the top level, where `Container_ID` is null (nulls count as distinct by default), nor for entries without notes. `Notes` since 0.7.0 (migration 0007, at the owner's request): the same item can be in one place more than once while the entries' notes differ, compared exactly as stored (two with the same notes, or both with none, still clash). The compartment is not part of the key, and a container is still on a list once whatever its notes (assumption 2). |
+| `UN_List_Contents` | `UNIQUE (List_ID, Container_ID, Item_ID)` | `UNIQUE NULLS NOT DISTINCT (List_ID, Parent_ID, Item_ID, Notes)` | NULLS NOT DISTINCT: otherwise the rule would not hold at the top level, where `Parent_ID` is null (nulls count as distinct by default), nor for entries without notes. `Notes` since 0.7.0 (migration 0007, at the owner's request): the same item can be in one place more than once while the entries' notes differ, compared exactly as stored (two with the same notes, or both with none, still clash). The compartment is not part of the key. `Parent_ID` in place of `Container_ID` since 0.8.0 (migration 0010): the place is one copy of the container, not the container's item, so two copies can each hold the same thing (assumption 2). That the copies of a container differ in their notes list-wide is the store's rule, not this constraint's. |
 
 Additions (marked `[+]`):
 
@@ -758,7 +813,8 @@ Additions (marked `[+]`):
 | `CK_Statuses_Color`: six lower-case hex digits | So a colour is always drawable. Stored without the `#`, as specified; the API speaks `#rrggbb`. |
 | `CK_Statuses_Shortcut`: one visible character, lower case | See assumption 6. |
 | `CK_List_Contents_Quantity`: `Quantity > 0` | A quantity of nothing is not an entry. |
-| `CK_List_Contents_Container`: `Container_ID <> Item_ID` | Nothing is inside itself. |
+| `CK_List_Contents_Container`: `Container_ID <> Item_ID` | Nothing is inside itself, nor straight inside another copy of itself. |
+| `List_Contents.Parent_ID` (nullable, indexed), `UN_List_Contents_Entry (ID, List_ID, Item_ID)`, `FK_List_Contents_Parent_ID` (`Parent_ID`, `List_ID`, `Container_ID`) → `List_Contents (ID, List_ID, Item_ID)`, `CK_List_Contents_Parent`: `Parent_ID` and `Container_ID` are null together | 0.8.0 (migration 0010, at the owner's request): the entry of the container an entry is inside, so that a container can be on a list more than once with each copy holding its own things. The three-column foreign key makes the parent an entry of the same list whose item is the entry's `Container_ID`, which therefore still means what spec.md says. See assumption 2. |
 | Indexes on the foreign-key columns | So "is this in use?" checks and joins do not scan. |
 | `Schema_Migrations` table | Records which migrations have been applied. |
 | `List_Categories` (`ID`, `Name`; unique) and `Lists.List_Category_ID` (nullable, → `List_Categories`, `ON DELETE SET NULL`, indexed) | 0.7.0 (migration 0008, at the owner's request): the categories the Lists page groups lists by. A list is in one or in none; deleting a category leaves its lists in none. See assumption 30. |

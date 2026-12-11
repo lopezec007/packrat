@@ -811,9 +811,18 @@ func TestContainerFlagGuard(t *testing.T) {
 	fx.del(fx.row(beach, "towel in bag").ID, false)
 	wantConflict(t, "still full on the other list", flag(fx.bag, false), `on the list "Zoo Trip"`)
 
-	// Something on a list more than once cannot become a container.
+	// Something a list has twice with the same notes cannot become a
+	// container: its copies there could not be told apart.
 	wantConflict(t, "set while on a list twice", flag(fx.socks, true),
-		`this item is on the list "Zoo Trip" more than once, and a container can only be in one place on a list`)
+		`this item is on the list "Zoo Trip" more than once with the same notes, and the copies of a container on a list are told apart by their notes`)
+	// With other notes on one of them it can, and is then on the list twice.
+	fx.patch(fx.row(zoo, "socks in car").ID, `{"notes": "spare"}`)
+	if err := flag(fx.socks, true); err != nil {
+		t.Errorf("set for an item on a list twice with other notes: %v", err)
+	}
+	if err := flag(fx.socks, false); err != nil {
+		t.Errorf("unset again: %v", err)
+	}
 	// Once on each of several lists is fine, and so is on none.
 	if err := flag(fx.comb, true); err != nil {
 		t.Errorf("set for an item on one list: %v", err)
@@ -825,9 +834,10 @@ func TestContainerFlagGuard(t *testing.T) {
 	if err := flag(fx.socks, true); err != nil {
 		t.Errorf("set for an item on two lists, once each: %v", err)
 	}
-	// And then the rules of a container hold for it: it cannot be added again.
+	// And then the rules of a container hold for it: it cannot be added again
+	// with the notes it has there (none), wherever on the list.
 	_, err = fx.addErr(beach, "socks in bag")
-	wantConflict(t, "adding the new container a second time", err, "is a container and is already on this list")
+	wantConflict(t, "adding the new container a second time", err, "is a container and is already on this list with no notes")
 
 	wantNotFound(t, "flag of a missing item", flag(4242, true))
 }

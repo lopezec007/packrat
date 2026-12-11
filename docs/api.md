@@ -35,7 +35,7 @@ per user.
   | 401 | Nobody is logged in (see above). The UI goes to the portal's login. |
   | 403 | The request came with an API token, or (from the portal) from another site. |
   | 404 | No such row, or no such endpoint. |
-  | 409 | The request is well formed but the data forbids it: a duplicate name, deleting a row that is in use (an item that others are stored in included), a second placement of a container, or a second entry of an item in one place with the same notes. |
+  | 409 | The request is well formed but the data forbids it: a duplicate name, deleting a row that is in use (an item that others are stored in included), a second copy of a container with the same notes, or a second entry of an item in one place with the same notes. |
   | 413 | The body is larger than 1 MiB. |
   | 500 | A bug or a database failure; the details are in the service's log. |
 
@@ -49,7 +49,7 @@ per user.
 
 ## Version
 
-`GET /api/version` → `{"version": "0.7.0", "date": "2026-12-10", "build": "dev"}`
+`GET /api/version` → `{"version": "0.8.0", "date": "2026-12-11", "build": "dev"}`
 
 Answered to anyone, logged in or not (the portal asks, to show what is
 running).
@@ -271,7 +271,10 @@ are then in none.
     different notes (or with notes on one source and none on another) is two
     placements, and two entries.
   - A container is placed where the first source that has it puts it; what
-    later sources put inside it follows it there.
+    later sources put inside it follows it there. Copies of a container
+    (several entries of one container item on a list, told apart by their
+    notes) are the same copy across sources when their notes are the same,
+    and separate copies otherwise.
 - Statuses: an entry taken from a source that is a template keeps its
   status; an entry taken from an ordinary list gets the default status.
 
@@ -311,13 +314,16 @@ The sources are not changed. Importing the same sources again gives
 An entry is one `List_Contents` row:
 
 ```json
-{"id": 33, "list_id": 3, "container_id": 2, "compartment_id": null, "item_id": 20, "quantity": 2, "unit": null, "status_id": 2, "notes": null}
+{"id": 33, "list_id": 3, "parent_id": 31, "container_id": 2, "compartment_id": null, "item_id": 20, "quantity": 2, "unit": null, "status_id": 2, "notes": null}
 ```
 
-`container_id` is the **item** the entry is inside (`null` = the top level of
-the list), not another entry's id. `compartment_id` is the compartment of
-that container the entry is in (`null` = in the container, in no
-compartment).
+`parent_id` is the **entry** this one is inside: the id of the container's
+own entry on the same list (`null` = the top level of the list).
+`container_id` is the **item** that container is, and is `null` exactly when
+`parent_id` is. A container can be on a list more than once, each copy with
+its own contents, which is why an entry names the copy and not just the
+item. `compartment_id` is the compartment of that container the entry is in
+(`null` = in the container, in no compartment).
 
 | Route | |
 |---|---|
@@ -331,33 +337,45 @@ Fields:
 | Field | On create | Rules |
 |---|---|---|
 | `item_id` | required | Cannot be changed afterwards. |
-| `container_id` | default `null` | See the rules below. `PATCH` with `null` moves the entry to the top level. |
+| `parent_id` | default `null` | The entry of the container to put it in; see the rules below. `PATCH` with `null` moves the entry to the top level. |
+| `container_id` | default `null` | Another way to say where: the container's item id, for a container the list has once. 400 when the list has several copies of it (`"..." is on this list more than once: say which one with parent_id`). `null` is the top level. Sent together with `parent_id`, the two must agree (400 otherwise). |
 | `compartment_id` | default `null` | Must be a compartment of the entry's container (400 otherwise; never at the top level). A `PATCH` that moves the entry to another container clears it unless it names one of the new container's compartments; on its own it changes or (with `null`) clears the compartment. |
 | `quantity` | default `1` | A whole number from 1 up. |
 | `unit` | default `null` | At most 127 characters; `""` and `null` both clear it. |
 | `status_id` | default: the first status | Must exist. |
-| `notes` | default `null` | At most 255 characters; `""` and `null` both clear it. Tells entries of one item in one place apart (rule 2 below): a `PATCH` that would give an entry the notes of another entry of its item in the same place is refused (409). |
+| `notes` | default `null` | At most 255 characters; `""` and `null` both clear it. Tells entries of one item in one place apart, and the copies of a container anywhere on the list (rule 2 below): a `PATCH` that would give an entry the notes of another such entry is refused (409). |
 
 What keeps a list a tree:
 
-1. `container_id` must be an item with `is_container` that is itself on the
-   same list (400 otherwise).
-2. A container item can be on a list only once, whatever its notes (409 on
-   a second placement). Other items can be on a list several times: in
-   different containers, and in the same container (or at the top level)
-   once for each of their notes, compared exactly as stored, whatever the
-   compartment. A second entry with the same notes, or a second one with
-   none, is refused (409: change the quantity instead, or give it different
-   notes). This holds for adding, for editing `notes`, and for moving, where
-   a `PATCH` that moves an entry and changes its notes is checked with the
-   container and notes it ends up with.
-3. An entry cannot be moved into itself or into anything inside it (400).
-   Moving a container takes its contents along: they refer to its item.
+1. `parent_id` must be an entry of the same list whose item has
+   `is_container` (400 otherwise); `container_id` must be such an item that
+   is on the list.
+2. A container item can be on a list several times, and each copy holds its
+   own entries. The copies must differ in their notes, compared exactly as
+   stored, wherever on the list they are: a second copy with the same notes,
+   or a second one with none, is refused (409: give it notes that tell the
+   two apart). Other items can be on a list several times too: in different
+   containers (or copies of one), and in the same one (or at the top level)
+   once for each of their notes, whatever the compartment. A second entry
+   with the same notes, or a second one with none, is refused (409: change
+   the quantity instead, or give it different notes). This holds for adding,
+   for editing `notes`, and for moving, where a `PATCH` that moves an entry
+   and changes its notes is checked with the place and notes it ends up
+   with.
+3. An entry cannot be put into itself, into anything inside it, or straight
+   into another copy of its own item (400). Moving a container takes its
+   contents along: they refer to its entry.
 
 ```bash
 # Put two pairs of socks (item 24) in the backpack (item 2) on list 3, already packed (status 2)
 curl -s -X POST localhost:8082/api/lists/3/contents -H 'Content-Type: application/json' \
   -d '{"item_id": 24, "container_id": 2, "quantity": 2, "unit": "pairs", "status_id": 2}'
+
+# A second backpack on the list, told from the first by its notes, and a hat (item 30) in it
+curl -s -X POST localhost:8082/api/lists/3/contents -H 'Content-Type: application/json' \
+  -d '{"item_id": 2, "notes": "spare"}'          # → {"id": 97, ...}
+curl -s -X POST localhost:8082/api/lists/3/contents -H 'Content-Type: application/json' \
+  -d '{"item_id": 30, "parent_id": 97}'
 
 # Mark an entry missing (status 3)
 curl -s -X PATCH localhost:8082/api/contents/95 -H 'Content-Type: application/json' -d '{"status_id": 3}'

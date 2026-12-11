@@ -7,6 +7,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -30,9 +31,12 @@ type List struct {
 
 // Content is one List_Contents row.
 type Content struct {
-	ID          int64  `json:"id"`
-	ListID      int64  `json:"list_id"`
-	ContainerID *int64 `json:"container_id"` // the item this row is inside; null = top level
+	ID     int64 `json:"id"`
+	ListID int64 `json:"list_id"`
+	// ParentID is the entry this row is inside (a container's own row on the
+	// same list); null = top level. ContainerID is that entry's item.
+	ParentID    *int64 `json:"parent_id"`
+	ContainerID *int64 `json:"container_id"`
 	// CompartmentID is the compartment of that container the row is in; null
 	// = in the container, in no particular compartment.
 	CompartmentID *int64  `json:"compartment_id"`
@@ -49,11 +53,11 @@ type ListDetail struct {
 	Contents []Content `json:"contents"`
 }
 
-const contentCols = `ID, List_ID, Container_ID, Compartment_ID, Item_ID, Quantity, Unit, Status_ID, Notes`
+const contentCols = `ID, List_ID, Parent_ID, Container_ID, Compartment_ID, Item_ID, Quantity, Unit, Status_ID, Notes`
 
 func scanContent(row pgx.Row) (Content, error) {
 	var c Content
-	err := row.Scan(&c.ID, &c.ListID, &c.ContainerID, &c.CompartmentID, &c.ItemID, &c.Quantity, &c.Unit, &c.StatusID, &c.Notes)
+	err := row.Scan(&c.ID, &c.ListID, &c.ParentID, &c.ContainerID, &c.CompartmentID, &c.ItemID, &c.Quantity, &c.Unit, &c.StatusID, &c.Notes)
 	return c, err
 }
 
@@ -239,6 +243,11 @@ func checkListName(name string) (string, error) {
 	return name, nil
 }
 
+// entryOf is a row as merge.go takes it.
+func entryOf(c Content) Entry {
+	return Entry{ID: c.ID, ParentID: c.ParentID, ContainerID: c.ContainerID, CompartmentID: c.CompartmentID, ItemID: c.ItemID, Quantity: c.Quantity, Unit: c.Unit, StatusID: c.StatusID, Notes: c.Notes}
+}
+
 // loadSources reads the source lists (in the order given, repeats dropped)
 // and which of the items on them are containers.
 func loadSources(ctx context.Context, q querier, ids []int64) ([]Source, map[int64]bool, error) {
@@ -266,7 +275,7 @@ func loadSources(ctx context.Context, q querier, ids []int64) ([]Source, map[int
 			return nil, nil, err
 		}
 		for _, c := range contents {
-			src.Rows = append(src.Rows, Entry{ContainerID: c.ContainerID, CompartmentID: c.CompartmentID, ItemID: c.ItemID, Quantity: c.Quantity, Unit: c.Unit, StatusID: c.StatusID, Notes: c.Notes})
+			src.Rows = append(src.Rows, entryOf(c))
 		}
 		sources = append(sources, src)
 	}
@@ -274,7 +283,7 @@ func loadSources(ctx context.Context, q querier, ids []int64) ([]Source, map[int
 	// Which of the items on the sources are containers. FOR SHARE holds each
 	// flag still until the new list is written (guardContainerFlag takes the
 	// same rows FOR UPDATE), so an item cannot become a container halfway
-	// through and end up on the new list twice.
+	// through and end up on the new list as two copies with the same notes.
 	var itemIDs []int64
 	onSources := map[int64]bool{}
 	for _, src := range sources {
@@ -437,7 +446,7 @@ func (s *Store) importLists(ctx context.Context, id int64, ids []int64, write bo
 		}
 		have := make([]Entry, len(contents))
 		for i, c := range contents {
-			have[i] = Entry{ContainerID: c.ContainerID, CompartmentID: c.CompartmentID, ItemID: c.ItemID, Quantity: c.Quantity, Unit: c.Unit, StatusID: c.StatusID, Notes: c.Notes}
+			have[i] = entryOf(c)
 		}
 		total := 0
 		for _, src := range srcs {
@@ -487,17 +496,50 @@ func lockable(ids []int64) []int64 {
 	return out
 }
 
-// insertEntries writes entries to a list as new rows.
+// insertEntries writes entries to a list as new rows. An entry's ID is the
+// row it was taken from, which only serves to say what is inside what: every
+// entry gets a new row, and one whose ParentID names another of the entries
+// goes inside that one's new row. A ParentID that names none of them is a row
+// the list already has (an import puts new things into the list's own
+// containers).
 func insertEntries(ctx context.Context, tx pgx.Tx, listID int64, entries []Entry) error {
 	if len(entries) == 0 {
 		return nil
 	}
+	// The new rows' ids, taken first so that a row can name its parent
+	// whichever of the two is written first.
+	newID := make(map[int64]int64, len(entries))
+	ids, err := tx.Query(ctx, `SELECT nextval(pg_get_serial_sequence('list_contents', 'id')) FROM generate_series(1, $1)`, len(entries))
+	if err != nil {
+		return err
+	}
+	for i := 0; ids.Next(); i++ {
+		var id int64
+		if err := ids.Scan(&id); err != nil {
+			ids.Close()
+			return err
+		}
+		newID[entries[i].ID] = id
+	}
+	ids.Close()
+	if err := ids.Err(); err != nil {
+		return err
+	}
+	if len(newID) != len(entries) {
+		return fmt.Errorf("insertEntries: %d entries share an id", len(entries)-len(newID)+1)
+	}
 	rows := make([][]any, len(entries))
 	for i, e := range entries {
-		rows[i] = []any{listID, e.ContainerID, e.CompartmentID, e.ItemID, e.Quantity, e.Unit, e.StatusID, e.Notes}
+		parent := e.ParentID
+		if parent != nil {
+			if id, ok := newID[*parent]; ok {
+				parent = &id
+			}
+		}
+		rows[i] = []any{newID[e.ID], listID, parent, e.ContainerID, e.CompartmentID, e.ItemID, e.Quantity, e.Unit, e.StatusID, e.Notes}
 	}
-	_, err := tx.CopyFrom(ctx, pgx.Identifier{"list_contents"},
-		[]string{"list_id", "container_id", "compartment_id", "item_id", "quantity", "unit", "status_id", "notes"}, pgx.CopyFromRows(rows))
+	_, err = tx.CopyFrom(ctx, pgx.Identifier{"list_contents"},
+		[]string{"id", "list_id", "parent_id", "container_id", "compartment_id", "item_id", "quantity", "unit", "status_id", "notes"}, pgx.CopyFromRows(rows))
 	return err
 }
 

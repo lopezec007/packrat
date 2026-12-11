@@ -91,6 +91,7 @@ var constraintMessages = map[string]string{
 	"fk_item_storage_container_id":    "other items are stored in this item: store them somewhere else first",
 	"fk_list_contents_item_id":        "this item is on a list: take it off every list before deleting it",
 	"fk_list_contents_container_id":   "this item holds other items on a list: take it off every list before deleting it",
+	"fk_list_contents_parent_id":      "that container was moved or taken off the list just now: try again",
 	"fk_list_contents_status_id":      "this status is in use on a list: give those entries another status first",
 	"un_compartments":                 "that container already has a compartment with that name",
 	"fk_list_contents_compartment_id": "something was put in this compartment just now: try again",

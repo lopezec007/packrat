@@ -85,7 +85,7 @@
 // while it prints. A reordering made before either starts is kept.)
 
 export function masonry() {
-  // Per parent (data-parent: "top", a container's item id, a compartment's id):
+  // Per parent (data-parent: "top", a container's entry, a compartment of one):
   // {sig: its cards in order, plans: tracks -> {cols: [{keys, span}], tail}}. tail: where the parent's
   // items go, {from, to} (under those columns) or {own} (a column of their own, that many tracks); null without any.
   const memory = new Map();
@@ -360,7 +360,7 @@ export function masonry() {
   function fit(level) {
     const cs = getComputedStyle(level);
     const gap = parseFloat(cs.columnGap) || 0;
-    const min = parseFloat(cs.getPropertyValue('--card-min')) || 400;
+    const min = parseFloat(cs.getPropertyValue('--card-min')) || 500;
     return Math.max(1, Math.floor((level.clientWidth + gap) / (min + gap)));
   }
 

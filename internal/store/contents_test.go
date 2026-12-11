@@ -90,7 +90,7 @@ func TestAddContentFields(t *testing.T) {
 
 	// Everything given; text is trimmed.
 	c, err := add(map[string]any{"item_id": fx.socks, "container_id": fx.bag, "quantity": 3, "unit": " pairs ", "status_id": fx.packed, "notes": "  wool ones\n"})
-	want := &store.Content{ID: 2, ListID: trip, ContainerID: &fx.bag, ItemID: fx.socks, Quantity: 3, Unit: new("pairs"), StatusID: fx.packed, Notes: new("wool ones")}
+	want := &store.Content{ID: 2, ListID: trip, ParentID: fx.parent(trip, fx.bag), ContainerID: &fx.bag, ItemID: fx.socks, Quantity: 3, Unit: new("pairs"), StatusID: fx.packed, Notes: new("wool ones")}
 	if err != nil || !reflect.DeepEqual(c, want) {
 		t.Fatalf("added %+v, %v; want %+v", c, err, want)
 	}
@@ -218,30 +218,154 @@ func TestContentsRule1ContainerIsAContainerOnTheList(t *testing.T) {
 	fx.want(trip, "bag", "socks", "comb in kit", "kit in bag", "lamp in kit")
 }
 
-// Rule 2: a container is on a list at most once (whatever its notes);
-// anything else can be in several containers.
-func TestContentsRule2ContainerOncePerList(t *testing.T) {
+// Rule 2: the copies of a container on a list are told apart by their notes,
+// wherever on the list they are; anything else can be in several containers.
+func TestContentsRule2ContainerCopiesDifferInNotes(t *testing.T) {
 	fx := newFx(t)
-	trip := fx.list("Trip", "car", "bag in car", "socks in bag", "kit")
+	trip := fx.list("Trip", "car", "bag in car", "socks in bag", "kit #spare")
 
-	const once = `is a container and is already on this list: a container can only be in one place, so move it instead`
-	for _, line := range []string{"bag", "bag in car", "bag in kit", "bag x2 @packed", "bag #other", "car", "car in bag", "kit in bag", "kit", "kit #spare"} {
+	const none = `is a container and is already on this list with no notes: give this one notes to tell the two apart`
+	const same = `is a container and is already on this list with the same notes: give this one different notes to tell the two apart`
+	for line, why := range map[string]string{
+		"bag": none, "bag in car": none, "bag in kit": none, "bag x2 @packed": none, "car": none, "car in bag": none,
+		"kit #spare": same, "kit in bag #spare": same, "kit in car x2 #spare": same,
+	} {
 		_, err := fx.addErr(trip, line)
-		wantConflict(t, "add "+line, err, `"`+strings.Fields(line)[0]+`" `+once)
+		wantConflict(t, "add "+line, err, `"`+strings.Fields(line)[0]+`" `+why)
 	}
-	fx.want(trip, "car", "bag in car", "socks in bag", "kit")
+	fx.want(trip, "car", "bag in car", "socks in bag", "kit #spare")
+
+	// With other notes (exactly: "Spare" is not "spare"), or with none where
+	// the one there has some, it is another copy: in the same place or elsewhere.
+	fx.add(trip, "bag in car #red")
+	fx.add(trip, "bag #blue x2")
+	fx.add(trip, "kit")
+	fx.add(trip, "kit in car #Spare")
+	fx.want(trip, "car", "bag in car", "socks in bag~", "kit #spare", "bag in car #red", "bag x2 #blue", "kit", "kit in car #Spare")
 
 	// Socks in the bag, in the car, in the kit and loose.
 	fx.add(trip, "socks in car x2")
-	fx.add(trip, "socks in kit x3")
+	fx.add(trip, "socks in kit~spare x3")
 	fx.add(trip, "socks x4")
-	fx.want(trip, "car", "bag in car", "socks in bag", "kit", "socks in car x2", "socks in kit x3", "socks x4")
+	fx.want(trip, "car", "bag in car", "socks in bag~", "kit #spare", "bag in car #red", "bag x2 #blue", "kit", "kit in car #Spare",
+		"socks in car x2", "socks in kit~spare x3", "socks x4")
 
 	// Another list has its own bag.
 	other := fx.list("Other", "bag", "socks in bag")
 	_, err := fx.addErr(other, "bag")
-	wantConflict(t, "add a second bag to the other list", err, once)
+	wantConflict(t, "add a second bag to the other list", err, none)
 	fx.want(other, "bag", "socks in bag")
+}
+
+// Each copy of a container holds its own things: what goes into one is not
+// in the other, and the same thing can be in both.
+func TestContainerCopiesHoldTheirOwn(t *testing.T) {
+	fx := newFx(t)
+	ctx := context.Background()
+	trip := fx.list("Trip", "car", "bag in car #red", "bag #blue")
+	red, blue := fx.copyOf(trip, fx.bag, "red"), fx.copyOf(trip, fx.bag, "blue")
+
+	// By the copy's row. The row comes back with both: its parent, and the
+	// container's item as ever.
+	c := fx.add(trip, "socks in bag~red/lid x2")
+	if c.ParentID == nil || *c.ParentID != red || c.ContainerID == nil || *c.ContainerID != fx.bag {
+		t.Fatalf("socks in the red bag: %+v", c)
+	}
+	fx.add(trip, "socks in bag~blue x3")
+	fx.add(trip, "comb in bag~blue")
+	fx.add(trip, "kit in bag~blue/pocket")
+	fx.add(trip, "lamp in kit")
+	fx.want(trip, "car", "bag in car #red", "bag #blue", "socks in bag~red/lid x2", "socks in bag~blue x3", "comb in bag~blue", "kit in bag~blue/pocket", "lamp in kit")
+
+	// The item alone does not say which bag: a request has to name the row.
+	_, err := fx.addErr(trip, "towel in bag")
+	wantValidation(t, "by the item, of two copies", err, `"bag" is on this list more than once: say which one with parent_id (the entry's id)`)
+	_, err = fx.move(fx.row(trip, "lamp in kit").ID, fx.bag)
+	wantValidation(t, "a move by the item, of two copies", err, `"bag" is on this list more than once`)
+	// Both may be sent when they agree; not when they name different things.
+	if _, err := fx.st.AddContent(ctx, trip, fields(t, mustJSON(t, map[string]any{"item_id": fx.towel, "parent_id": red, "container_id": fx.bag}))); err != nil {
+		t.Fatalf("parent_id with its own container_id: %v", err)
+	}
+	_, err = fx.st.AddContent(ctx, trip, fields(t, mustJSON(t, map[string]any{"item_id": fx.lamp, "parent_id": red, "container_id": fx.car})))
+	wantValidation(t, "parent_id with another container_id", err, "parent_id and container_id name different containers")
+	_, err = fx.patchErr(c.ID, mustJSON(t, map[string]any{"parent_id": blue, "container_id": nil}))
+	wantValidation(t, "parent_id with a null container_id", err, "parent_id and container_id name different places")
+	// A parent has to be a row of this list, and a container.
+	other := fx.list("Other", "crate")
+	for what, parent := range map[string]int64{"a row of another list": fx.row(other, "crate").ID, "no row": 4242, "no row at all": 1 << 40} {
+		_, err = fx.st.AddContent(ctx, trip, fields(t, mustJSON(t, map[string]any{"item_id": fx.lamp, "parent_id": parent})))
+		wantValidation(t, what, err, "parent_id: there is no entry")
+		_, err = fx.into(c.ID, parent)
+		wantValidation(t, what+" (move)", err, "parent_id: there is no entry")
+	}
+	_, err = fx.st.AddContent(ctx, trip, fields(t, mustJSON(t, map[string]any{"item_id": fx.lamp, "parent_id": c.ID})))
+	wantValidation(t, "inside the socks", err, `"socks" is not a container`)
+
+	// The same thing in both is fine; twice in one is a clash, and the
+	// message says which bag.
+	_, err = fx.addErr(trip, "socks in bag~red x9")
+	wantConflict(t, "socks in the red bag again", err, `"socks" is already in "bag" (red) on this list with no notes`)
+	// A move from one copy to the other: out of the compartment (unless one
+	// is named: they are the same item's), and refused onto the same thing there.
+	_, err = fx.into(c.ID, blue)
+	wantConflict(t, "socks into the blue bag, which has some", err, `"socks" is already in "bag" (blue) on this list with no notes`)
+	comb := fx.row(trip, "comb in bag~blue")
+	if got, err := fx.into(comb.ID, red); err != nil || *got.ParentID != red || got.CompartmentID != nil {
+		t.Fatalf("comb into the red bag: %+v, %v", got, err)
+	}
+	if got, err := fx.patchErr(comb.ID, mustJSON(t, map[string]any{"parent_id": blue, "compartment_id": fx.lid})); err != nil || *got.ParentID != blue || *got.CompartmentID != fx.lid {
+		t.Fatalf("comb into the blue bag's lid: %+v, %v", got, err)
+	}
+	// Naming the copy it is in is not a move.
+	if got, err := fx.into(comb.ID, blue); err != nil || *got.CompartmentID != fx.lid {
+		t.Fatalf("comb into the bag it is in: %+v, %v", got, err)
+	}
+	fx.want(trip, "car", "bag in car #red", "bag #blue", "socks in bag~red/lid x2", "socks in bag~blue x3", "comb in bag~blue/lid", "kit in bag~blue/pocket", "lamp in kit", "towel in bag~red")
+
+	// A copy's notes are what it is known by: they cannot become another
+	// copy's, wherever that is, nor go when another copy has none.
+	_, err = fx.patchErr(red, `{"notes": "blue"}`)
+	wantConflict(t, "the red bag renamed blue", err, `"bag" is a container and is already on this list with the same notes`)
+	fx.add(trip, "bag in car")
+	_, err = fx.patchErr(red, `{"notes": null}`)
+	wantConflict(t, "the red bag without notes", err, `"bag" is a container and is already on this list with no notes`)
+	// Other notes are fine, and what is inside stays inside.
+	fx.patch(red, `{"notes": "green"}`)
+	// A copy moves with what is in it, to anywhere but into itself, into
+	// what it holds, or straight into another copy of its item.
+	_, err = fx.into(blue, blue)
+	wantValidation(t, "into itself", err, `"bag" cannot be put inside itself`)
+	_, err = fx.into(blue, red)
+	wantValidation(t, "into another copy of itself", err, `"bag" cannot be put inside itself`)
+	_, err = fx.into(blue, fx.row(trip, "kit in bag~blue").ID)
+	wantValidation(t, "into the kit inside it", err, `"bag" cannot be moved into "kit", which is inside it`)
+	_, err = fx.addErr(trip, "bag in bag~green #nested")
+	wantValidation(t, "a new copy inside a copy", err, `"bag" cannot be put inside itself`)
+	if _, err := fx.into(blue, fx.row(trip, "car").ID); err != nil {
+		t.Fatalf("the blue bag into the car: %v", err)
+	}
+	// (The kit is in the blue bag, so the red one can go into it.)
+	if _, err := fx.into(red, fx.row(trip, "kit in bag~blue").ID); err != nil {
+		t.Fatalf("the green bag into the kit: %v", err)
+	}
+	fx.want(trip, "car", "bag in kit #green", "bag in car #blue", "socks in bag~green/lid x2", "socks in bag~blue x3", "comb in bag~blue/lid", "kit in bag~blue/pocket", "lamp in kit", "towel in bag~green", "bag in car")
+	_, err = fx.into(blue, red)
+	wantValidation(t, "into a copy of itself that is inside it", err, `"bag" cannot be put inside itself`)
+	_, err = fx.into(fx.row(trip, "kit in bag~blue").ID, red)
+	wantValidation(t, "the kit into the bag inside it", err, `"kit" cannot be moved into "bag" (green), which is inside it`)
+
+	// Removing a copy takes what is in it, and nothing of the others.
+	fx.del(blue, false)
+	fx.want(trip, "car", "bag in car")
+	fx.add(trip, "bag #x")
+	fx.add(trip, "socks in bag~x")
+	fx.add(trip, "socks in bag~ #wool")
+	fx.add(trip, "kit in bag~x")
+	fx.add(trip, "comb in kit")
+	// Keeping the contents: they go where the copy was, a container among
+	// them with what it holds.
+	fx.del(fx.copyOf(trip, fx.bag, "x"), true)
+	fx.want(trip, "car", "bag in car", "socks", "socks in bag #wool", "kit", "comb in kit")
 }
 
 func TestContentsDuplicatePlacement(t *testing.T) {
@@ -330,10 +454,6 @@ func TestContentsNotesTellEntriesApart(t *testing.T) {
 	fx.patch(fx.row(trip, "socks in bag #wool").ID, `{"notes": "wool", "compartment_id": `+fmt.Sprint(fx.compartmentID["pocket"])+`}`)
 	fx.want(trip, "bag", "socks in bag/pocket #wool", "socks #wool", "socks in bag x4 #linen", "socks in bag/pocket", "socks in bag #Wool", "socks x3")
 
-	// A container can have notes, but is still on the list once.
-	fx.patch(fx.row(trip, "bag").ID, `{"notes": "blue"}`)
-	_, err = fx.addErr(trip, "bag #red")
-	wantConflict(t, "a second bag with other notes", err, `"bag" is a container and is already on this list`)
 }
 
 // A move is checked against where the entry ends up, with the notes it ends
@@ -424,7 +544,7 @@ func TestMoveContent(t *testing.T) {
 	// A container takes what is inside it along: only its own row changes.
 	c, err := fx.move(bag.ID, fx.crate)
 	want := bag
-	want.ContainerID = &fx.crate
+	want.ParentID, want.ContainerID = fx.parent(trip, fx.crate), &fx.crate
 	if err != nil || !reflect.DeepEqual(*c, want) {
 		t.Fatalf("moved %+v, %v; want %+v", c, err, want)
 	}
@@ -665,7 +785,9 @@ func TestDeleteContentOfARepeatedItem(t *testing.T) {
 // ---------------------------------------------------------------- at the same time
 
 // Changes to one list do not interleave: of several attempts at once to put
-// the same container on a list, in different places, exactly one succeeds.
+// the same container on a list with the same notes (here none), in different
+// places, exactly one succeeds. (The database alone would let them all in:
+// that copies differ in their notes list-wide is the store's rule.)
 func TestConcurrentAddsKeepAContainerOnce(t *testing.T) {
 	fx := newFx(t)
 	trip := fx.list("Trip", "car", "bag in car", "crate")

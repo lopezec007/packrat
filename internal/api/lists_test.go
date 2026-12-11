@@ -121,13 +121,13 @@ func TestListsAPIShapes(t *testing.T) {
 
 	// A row with nothing optional, and one with everything.
 	bare := a.obj(http.StatusCreated, "POST", "/api/lists/1/contents", jmap{"item_id": a.bag})
-	wantBare := jmap{"id": 1.0, "list_id": 1.0, "container_id": nil, "compartment_id": nil, "item_id": a.bag, "quantity": 1.0, "unit": nil, "status_id": stored, "notes": nil}
+	wantBare := jmap{"id": 1.0, "list_id": 1.0, "parent_id": nil, "container_id": nil, "compartment_id": nil, "item_id": a.bag, "quantity": 1.0, "unit": nil, "status_id": stored, "notes": nil}
 	if !reflect.DeepEqual(bare, wantBare) {
 		t.Fatalf("POST a bare row:\n got  %v\n want %v", bare, wantBare)
 	}
 	full := a.obj(http.StatusCreated, "POST", "/api/lists/1/contents",
 		jmap{"item_id": a.socks, "container_id": a.bag, "compartment_id": a.lid, "quantity": 3, "unit": " pairs ", "status_id": packed, "notes": "wool"})
-	wantFull := jmap{"id": 2.0, "list_id": 1.0, "container_id": a.bag, "compartment_id": a.lid, "item_id": a.socks, "quantity": 3.0, "unit": "pairs", "status_id": packed, "notes": "wool"}
+	wantFull := jmap{"id": 2.0, "list_id": 1.0, "parent_id": 1.0, "container_id": a.bag, "compartment_id": a.lid, "item_id": a.socks, "quantity": 3.0, "unit": "pairs", "status_id": packed, "notes": "wool"}
 	if !reflect.DeepEqual(full, wantFull) {
 		t.Fatalf("POST a full row:\n got  %v\n want %v", full, wantFull)
 	}
@@ -576,15 +576,13 @@ func TestContentsAPIAdd(t *testing.T) {
 		{400, jmap{"item_id": a.comb, "container_id": a.kit}, `"kit" is not on this list`},
 		{400, jmap{"item_id": a.comb, "container_id": 999}, "container_id: there is no item 999"},
 		{400, jmap{"item_id": a.kit, "container_id": a.kit}, `"kit" cannot be put inside itself`},
-		// Rule 2: a container once.
-		{409, jmap{"item_id": a.bag}, `"bag" is a container and is already on this list`},
-		{409, jmap{"item_id": a.car, "container_id": a.bag}, `"car" is a container and is already on this list`},
+		// Rule 2: a second copy of a container needs notes of its own.
+		{409, jmap{"item_id": a.bag}, `"bag" is a container and is already on this list with no notes: give this one notes to tell the two apart`},
+		{409, jmap{"item_id": a.car, "container_id": a.bag}, `"car" is a container and is already on this list with no notes`},
 		// The same placement twice: the same item, container and notes (none).
 		{409, jmap{"item_id": a.socks, "container_id": a.bag, "quantity": 9},
 			`"socks" is already in "bag" on this list with no notes: change its quantity instead, or give this one notes`},
 		{409, jmap{"item_id": a.socks, "container_id": a.bag, "notes": ""}, `"socks" is already in "bag" on this list with no notes`},
-		// A container is on the list once, whatever its notes.
-		{409, jmap{"item_id": a.bag, "notes": "spare"}, `"bag" is a container and is already on this list`},
 	}
 	for _, c := range cases {
 		a.fails(c.status, "POST", path, c.body, c.mention)
@@ -608,6 +606,72 @@ func TestContentsAPIAdd(t *testing.T) {
 	a.wantPlaces(trip, "car", "bag in car", "socks in bag", "socks in car", "socks", "socks in bag", "socks in bag")
 }
 
+// A container can be on a list in several copies, told apart by their notes;
+// an entry inside one names the copy's own row with parent_id.
+func TestContentsAPIContainerCopies(t *testing.T) {
+	a := newListAPI(t)
+	trip := a.list("Trip")
+	path := fmt.Sprintf("/api/lists/%v/contents", trip)
+	car := a.add(trip, a.car, 0, nil)
+	first := a.add(trip, a.bag, a.car, nil)
+	socks := a.add(trip, a.socks, a.bag, nil) // by the item, while there is one bag
+
+	a.fails(http.StatusConflict, "POST", path, jmap{"item_id": a.bag, "container_id": a.car},
+		`"bag" is a container and is already on this list with no notes: give this one notes to tell the two apart`)
+	second := a.add(trip, a.bag, 0, jmap{"notes": "spare"})
+	a.fails(http.StatusConflict, "POST", path, jmap{"item_id": a.bag, "parent_id": car, "notes": "spare"},
+		`"bag" is a container and is already on this list with the same notes: give this one different notes to tell the two apart`)
+
+	// Now the item does not say which bag.
+	const which = `"bag" is on this list more than once: say which one with parent_id (the entry's id)`
+	a.fails(http.StatusBadRequest, "POST", path, jmap{"item_id": a.comb, "container_id": a.bag}, which)
+	a.fails(http.StatusBadRequest, "PATCH", fmt.Sprintf("/api/contents/%v", socks), jmap{"container_id": a.bag, "quantity": 2}, which)
+	got := a.obj(http.StatusCreated, "POST", path, jmap{"item_id": a.socks, "parent_id": second, "compartment_id": a.lid, "quantity": 4})
+	want := jmap{"id": got["id"], "list_id": trip, "parent_id": second, "container_id": a.bag, "compartment_id": a.lid, "item_id": a.socks,
+		"quantity": 4.0, "unit": nil, "status_id": stored, "notes": nil}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("POST into the second bag:\n got  %v\n want %v", got, want)
+	}
+	comb := a.add(trip, a.comb, 0, jmap{"parent_id": first, "container_id": a.bag}) // both, agreeing
+	for _, c := range []struct {
+		status  int
+		method  string
+		path    string
+		body    jmap
+		mention string
+	}{
+		{400, "POST", path, jmap{"item_id": a.towel, "parent_id": first, "container_id": a.car}, "parent_id and container_id name different containers: send one of them"},
+		{400, "POST", path, jmap{"item_id": a.towel, "parent_id": 999}, "parent_id: there is no entry 999 on this list"},
+		{400, "POST", path, jmap{"item_id": a.towel, "parent_id": "first"}, "parent_id must be a whole number"},
+		{400, "POST", path, jmap{"item_id": a.towel, "parent_id": socks}, `"socks" is not a container`},
+		{400, "POST", path, jmap{"item_id": a.bag, "parent_id": second, "notes": "inner"}, `"bag" cannot be put inside itself`},
+		{409, "POST", path, jmap{"item_id": a.socks, "parent_id": second}, `"socks" is already in "bag" (spare) on this list with no notes`},
+		{409, "PATCH", fmt.Sprintf("/api/contents/%v", socks), jmap{"parent_id": second}, `"socks" is already in "bag" (spare) on this list with no notes`},
+		{409, "PATCH", fmt.Sprintf("/api/contents/%v", second), jmap{"notes": nil}, `"bag" is a container and is already on this list with no notes`},
+		{400, "PATCH", fmt.Sprintf("/api/contents/%v", first), jmap{"parent_id": second}, `"bag" cannot be put inside itself`},
+	} {
+		a.fails(c.status, c.method, c.path, c.body, c.mention)
+	}
+
+	// A move from one copy to the other, and to the top level with null.
+	moved := a.obj(http.StatusOK, "PATCH", fmt.Sprintf("/api/contents/%v", comb), jmap{"parent_id": second, "compartment_id": a.pocket})
+	if moved["parent_id"] != second || moved["container_id"] != a.bag || moved["compartment_id"] != a.pocket {
+		t.Fatalf("comb into the second bag's pocket: %v", moved)
+	}
+	moved = a.obj(http.StatusOK, "PATCH", fmt.Sprintf("/api/contents/%v", comb), jmap{"parent_id": nil})
+	if moved["parent_id"] != nil || moved["container_id"] != nil || moved["compartment_id"] != nil {
+		t.Fatalf("comb to the top level: %v", moved)
+	}
+	a.wantPlaces(trip, "car", "bag in car", "socks in bag", "bag", "socks in bag/lid", "comb")
+
+	// Removing one copy takes its own contents and leaves the other's.
+	a.gone("DELETE", fmt.Sprintf("/api/contents/%v", second))
+	a.wantPlaces(trip, "car", "bag in car", "socks in bag", "comb")
+	// With one bag left the item says which again.
+	a.add(trip, a.towel, a.bag, nil)
+	a.wantPlaces(trip, "car", "bag in car", "socks in bag", "comb", "towel in bag")
+}
+
 func TestContentsAPIPatch(t *testing.T) {
 	a := newListAPI(t)
 	trip := a.list("Trip")
@@ -625,7 +689,7 @@ func TestContentsAPIPatch(t *testing.T) {
 	}
 
 	// Partial: a key that is absent is left alone.
-	want := jmap{"id": socks, "list_id": trip, "container_id": a.bag, "compartment_id": nil, "item_id": a.socks, "quantity": 2.0, "unit": "pairs", "status_id": packed, "notes": "wool"}
+	want := jmap{"id": socks, "list_id": trip, "parent_id": bag, "container_id": a.bag, "compartment_id": nil, "item_id": a.socks, "quantity": 2.0, "unit": "pairs", "status_id": packed, "notes": "wool"}
 	patch("nothing", jmap{}, want)
 	want["quantity"] = 7.0
 	patch("quantity", jmap{"quantity": 7}, want)
@@ -647,10 +711,10 @@ func TestContentsAPIPatch(t *testing.T) {
 	patch("to empty strings", jmap{"unit": "", "notes": ""}, want)
 
 	// ...and for container_id means the top level; a number moves the row there.
-	want["container_id"] = nil
+	want["parent_id"], want["container_id"] = nil, nil
 	patch("to the top level", jmap{"container_id": nil}, want)
 	a.wantPlaces(trip, "car", "bag in car", "socks", "kit in bag", "socks in car")
-	want["container_id"] = a.kit
+	want["parent_id"], want["container_id"] = kit, a.kit
 	patch("into the kit", jmap{"container_id": a.kit}, want)
 	a.wantPlaces(trip, "car", "bag in car", "socks in kit", "kit in bag", "socks in car")
 	// A container takes its contents along.
@@ -701,7 +765,7 @@ func TestContentsAPIPatch(t *testing.T) {
 	a.fails(http.StatusConflict, "PATCH", fmt.Sprintf("/api/contents/%v", spare), jmap{"container_id": a.car, "notes": nil},
 		`"socks" is already in "car" on this list with no notes`)
 	patch("after the refused notes", jmap{}, want)
-	want["container_id"], want["notes"] = a.car, "wool"
+	want["parent_id"], want["container_id"], want["notes"] = 1.0, a.car, "wool" // the car's row is the first
 	patch("into the car as wool socks", jmap{"container_id": a.car, "notes": "wool"}, want)
 	a.wantPlaces(trip, "car", "bag in car", "socks in car", "kit", "socks in car", "socks in kit")
 }

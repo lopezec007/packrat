@@ -427,7 +427,9 @@ func TestNotesMigrationLetsNotesTellEntriesApart(t *testing.T) {
 		t.Errorf("the entries changed:\n got  %q\n want %q", got, was)
 	}
 
-	const insert = `INSERT INTO List_Contents (List_ID, Container_ID, Compartment_ID, Item_ID, Quantity, Status_ID, Notes) VALUES (1, $1, $2, $3, 1, 1, $4)`
+	// (Since 0010 an entry is inside its container's own entry: the suitcase is on the list once.)
+	const insert = `INSERT INTO List_Contents (List_ID, Parent_ID, Container_ID, Compartment_ID, Item_ID, Quantity, Status_ID, Notes)
+		VALUES (1, (SELECT min(ID) FROM List_Contents WHERE Item_ID = $1::int), $1, $2, $3, 1, 1, $4)`
 	for _, ok := range []struct {
 		what                   string
 		container, compartment any
@@ -558,4 +560,104 @@ func TestCommentsAndWarningsMigration(t *testing.T) {
 	wantPgError(t, "a warning of 256 characters", exec(`UPDATE Items SET Warnings = repeat('w', 256) WHERE ID = 1`), tooLong, "")
 	wantPgError(t, "an item's comments of 2001 characters", exec(`UPDATE Items SET Comments = repeat('c', 2001) WHERE ID = 1`), tooLong, "")
 	wantPgError(t, "a list's comments of 4001 characters", exec(`UPDATE Lists SET Comments = repeat('c', 4001) WHERE ID = 1`), tooLong, "")
+}
+
+// 0010_container_copies.sql on a database that has been in use: every entry
+// is inside the one entry of its container that its list has, and from then
+// on a container can be on a list in several copies, each with its own
+// contents.
+func TestContainerCopiesMigration(t *testing.T) {
+	const before = 9 // 0010 is the next
+	ctx := context.Background()
+	migs := migrationFiles(t)
+	if len(migs) <= before || migs[before] != "0010_container_copies.sql" {
+		t.Fatalf("migration %d should be 0010_container_copies.sql: %v", before+1, migs)
+	}
+	pool := scratchSchema(t)
+	migrateTo(t, pool, before)
+	exec := func(sql string, args ...any) error { _, err := pool.Exec(ctx, sql, args...); return err }
+	// Items: 1 car, 2 bag, 3 cube (containers), 4 socks, 5 hat. The bag has a
+	// lid (compartment 1). Two lists, each with its own bag; on the second
+	// the hat says it is in a car that the list does not have (which the
+	// store never allowed, and the migration puts right).
+	for _, sql := range []string{
+		`INSERT INTO Item_Categories (Name) VALUES ('Gear')`,
+		`INSERT INTO Items (Item_Category_ID, Name, Is_Container) VALUES (1, 'car', true), (1, 'bag', true), (1, 'cube', true), (1, 'socks', false), (1, 'hat', false)`,
+		`INSERT INTO Compartments (Item_ID, Name) VALUES (2, 'lid')`,
+		`INSERT INTO Lists (Name, Is_Template) VALUES ('Trip', false), ('Camp', true)`,
+		`INSERT INTO List_Contents (List_ID, Container_ID, Compartment_ID, Item_ID, Quantity, Status_ID, Notes) VALUES
+			(1, 2, 1, 4, 2, 1, 'wool'), (1, 1, NULL, 2, 1, 2, NULL), (1, NULL, NULL, 1, 1, 1, NULL), (1, NULL, NULL, 4, 1, 1, NULL),
+			(2, NULL, NULL, 2, 1, 1, 'red'), (2, 2, NULL, 4, 3, 1, NULL), (2, 1, NULL, 5, 1, 3, 'sun')`,
+	} {
+		if err := exec(sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	if applied, err := db.Migrate(ctx, pool); err != nil || !reflect.DeepEqual(applied, migs[before:]) {
+		t.Fatalf("Migrate applied %v, %v; want %v", applied, err, migs[before:])
+	}
+	entries := func() []string {
+		return strings1(t, pool, `SELECT ID || ': list ' || List_ID || ' in ' || coalesce(Parent_ID::text, '-') || '/' || coalesce(Container_ID::text, '-') || '/' || coalesce(Compartment_ID::text, '-')
+			|| ' item ' || Item_ID || ' x' || Quantity || ' @' || Status_ID || ' ' || coalesce(Notes, '-') FROM List_Contents ORDER BY ID`)
+	}
+	want := []string{
+		"1: list 1 in 2/2/1 item 4 x2 @1 wool", "2: list 1 in 3/1/- item 2 x1 @2 -", "3: list 1 in -/-/- item 1 x1 @1 -", "4: list 1 in -/-/- item 4 x1 @1 -",
+		"5: list 2 in -/-/- item 2 x1 @1 red", "6: list 2 in 5/2/- item 4 x3 @1 -", "7: list 2 in -/-/- item 5 x1 @3 sun",
+	}
+	if got := entries(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("the entries after the migration:\n got  %q\n want %q", got, want)
+	}
+
+	// A second bag on the first list, with socks of its own: the same socks
+	// as the first bag's, and no clash.
+	const insert = `INSERT INTO List_Contents (List_ID, Parent_ID, Container_ID, Compartment_ID, Item_ID, Quantity, Status_ID, Notes) VALUES ($1, $2, $3, $4, $5, 1, 1, $6)`
+	for _, ok := range []struct {
+		what                           string
+		list                           int
+		parent, container, compartment any
+		item                           int
+		notes                          any
+	}{
+		{"a second bag, in the car", 1, 3, 1, nil, 2, "blue"},                                 // row 8
+		{"wool socks in the second bag's lid", 1, 8, 2, 1, 4, "wool"},                         // 9
+		{"socks without notes in the second bag", 1, 8, 2, nil, 4, nil},                       // 10
+		{"socks without notes in the first bag", 1, 2, 2, nil, 4, nil},                        // 11
+		{"a cube in the second bag", 1, 8, 2, nil, 3, nil},                                    // 12
+		{"a second cube, in the first (the store would ask for notes)", 1, 2, 2, nil, 3, nil}, // 13
+	} {
+		if err := exec(insert, ok.list, ok.parent, ok.container, ok.compartment, ok.item, ok.notes); err != nil {
+			t.Fatalf("%s: %v", ok.what, err)
+		}
+	}
+	const fk, ck = "fk_list_contents_parent_id", "ck_list_contents_parent"
+	// In one place an item is still there once for each of its notes.
+	wantPgError(t, "wool socks in the second bag again", exec(insert, 1, 8, 2, nil, 4, "wool"), uniqueViolation, "un_list_contents")
+	wantPgError(t, "socks without notes in the second bag again", exec(insert, 1, 8, 2, 1, 4, nil), uniqueViolation, "un_list_contents")
+	wantPgError(t, "socks without notes at the top level again", exec(insert, 1, nil, nil, nil, 4, nil), uniqueViolation, "un_list_contents")
+	// The parent is an entry of the same list, and the container is its item.
+	wantPgError(t, "inside an entry of another list", exec(insert, 1, 5, 2, nil, 5, nil), foreignKeyViolation, fk)
+	wantPgError(t, "inside an entry that is not there", exec(insert, 1, 99, 2, nil, 5, nil), foreignKeyViolation, fk)
+	wantPgError(t, "inside the bag, saying it is the car", exec(insert, 1, 2, 1, nil, 5, nil), foreignKeyViolation, fk)
+	wantPgError(t, "a container without a parent", exec(insert, 1, nil, 2, nil, 5, nil), checkViolation, ck)
+	wantPgError(t, "a parent without a container", exec(insert, 1, 2, nil, nil, 5, nil), checkViolation, ck)
+	wantPgError(t, "moved to another bag by the parent alone, into the car", exec(`UPDATE List_Contents SET Parent_ID = 3 WHERE ID = 9`), foreignKeyViolation, fk)
+	wantPgError(t, "to the top level by the parent alone", exec(`UPDATE List_Contents SET Parent_ID = NULL WHERE ID = 9`), checkViolation, ck)
+	// From one bag to the other, the compartment along: it is the item's.
+	if err := exec(`UPDATE List_Contents SET Parent_ID = 2 WHERE ID = 9`); err == nil {
+		t.Error("wool socks moved into the first bag, which has some")
+	}
+	if err := exec(`UPDATE List_Contents SET Parent_ID = 2, Notes = 'thick' WHERE ID = 9`); err != nil {
+		t.Errorf("thick socks into the first bag's lid: %v", err)
+	}
+	// An entry with things inside it cannot go from under them, nor change
+	// what it is.
+	wantPgError(t, "delete the second bag, which holds things", exec(`DELETE FROM List_Contents WHERE ID = 8`), foreignKeyViolation, fk)
+	wantPgError(t, "the second bag becomes a cube", exec(`UPDATE List_Contents SET Item_ID = 3 WHERE ID = 8`), foreignKeyViolation, fk)
+	// With what is inside it, in one statement, it can.
+	if err := exec(`DELETE FROM List_Contents WHERE ID IN (8, 10, 12)`); err != nil {
+		t.Errorf("delete the second bag and what is in it: %v", err)
+	}
+	if again, err := db.Migrate(ctx, pool); err != nil || len(again) != 0 {
+		t.Errorf("a second Migrate applied %v, %v", again, err)
+	}
 }

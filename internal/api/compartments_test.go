@@ -181,10 +181,11 @@ func TestContentsAPICompartments(t *testing.T) {
 	bag := a.add(trip, a.bag, a.car, jmap{"compartment_id": a.boot})
 	contents := fmt.Sprintf("/api/lists/%v/contents", trip)
 
-	// compartment_id sits between container_id and item_id in the row.
+	// parent_id (the bag's own row) and container_id (the bag) come before
+	// compartment_id, and item_id after it.
 	rec := a.do("POST", contents, jmap{"item_id": a.socks, "container_id": a.bag, "compartment_id": a.lid})
-	wantRaw := fmt.Sprintf(`{"id":3,"list_id":%v,"container_id":%v,"compartment_id":%v,"item_id":%v,"quantity":1,"unit":null,"status_id":1,"notes":null}`,
-		trip, a.bag, a.lid, a.socks)
+	wantRaw := fmt.Sprintf(`{"id":3,"list_id":%v,"parent_id":%v,"container_id":%v,"compartment_id":%v,"item_id":%v,"quantity":1,"unit":null,"status_id":1,"notes":null}`,
+		trip, bag, a.bag, a.lid, a.socks)
 	if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusCreated || got != wantRaw {
 		t.Fatalf("POST a row in a compartment: %d\n got  %s\n want %s", rec.Code, got, wantRaw)
 	}
@@ -213,11 +214,12 @@ func TestContentsAPICompartments(t *testing.T) {
 	}
 	a.wantPlaces(trip, "car", "bag in car/boot", "socks in bag/lid")
 
-	want := jmap{"id": socks, "list_id": trip, "container_id": a.bag, "compartment_id": a.lid, "item_id": a.socks,
+	want := jmap{"id": socks, "list_id": trip, "parent_id": bag, "container_id": a.bag, "compartment_id": a.lid, "item_id": a.socks,
 		"quantity": 1.0, "unit": nil, "status_id": stored, "notes": nil}
+	rowOf := map[any]any{nil: nil, a.car: 1.0, a.bag: bag} // each container's own row
 	patch := func(what string, body jmap, container, compartment any) {
 		t.Helper()
-		want["container_id"], want["compartment_id"] = container, compartment
+		want["parent_id"], want["container_id"], want["compartment_id"] = rowOf[container], container, compartment
 		if got := a.obj(http.StatusOK, "PATCH", path, body); !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s:\n got  %v\n want %v", what, got, want)
 		}

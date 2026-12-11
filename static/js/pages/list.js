@@ -29,7 +29,7 @@ import { el, toast, sentence, plural, fold, typingTarget, prefs, byText } from '
 import { icon } from '../icons.js';
 import { menuButton, multiSelect, modal, popover, overlayOpen, promptText } from '../widgets.js';
 import { statusChip, countByStatus } from '../status.js';
-import { buildTree, applyFilter, visibleNodes, isWithin, clashWith } from '../list/model.js';
+import { buildTree, applyFilter, visibleNodes, isWithin, clashWith, copyName } from '../list/model.js';
 import { normalizeSort, sortButton } from '../list/sort.js';
 import { boxesView } from '../list/boxes.js';
 import { openNewList } from '../newlist.js';
@@ -57,21 +57,23 @@ export async function mount(ctx) {
     tree: null,
     visible: [],          // the nodes that are drawn, in reading order
     selected: null,       // an entry's id
-    collapsed: new Set(prefs.get(`collapsed.${id}`, [])), // item ids of the containers that are closed
+    collapsed: new Set(prefs.get(`closed.${id}`, [])), // the containers that are closed, by their entries' ids
     sort: normalizeSort(prefs.get('list.sort')), // [{key, dir}] in order; empty = by name (list/sort.js)
     words: [],
     statusFilter: new Set(),
     filtering: false,
     matches: 0,
-    adding: null,         // {container: item id | null, compartment: id | null} while the add-entry row is open
+    adding: null,         // {container: its entry's id | null, compartment: id | null} while the add-entry row is open
     showMeta: prefs.get('list.meta', true) !== false, // each entry's category and storage location are shown
   };
   ctx.setTitle(st.list.name);
 
   const rowById = (rowId) => st.rows.find((r) => r.id === rowId);
-  /** Is the same item, with the same notes, already in this container (an item id; null = the top level)? */
-  const taken = (node, container) => clashWith(st.rows, { ...node.row, container_id: container }) != null;
-  const saveCollapsed = () => prefs.set(`collapsed.${id}`, [...st.collapsed]);
+  /** Is the same item, with the same notes, already in this container (its entry's id; null = the top level)? */
+  const taken = (node, container) => clashWith(st.rows, { ...node.row, parent_id: container }) != null;
+  const saveCollapsed = () => prefs.set(`closed.${id}`, [...st.collapsed]);
+  /** A container on the list, by its entry's id (undefined for anything else). */
+  const containerNode = (rowId) => { const n = st.tree.nodes.get(rowId); return n?.item?.is_container ? n : undefined; };
 
   function rebuild() {
     const before = st.visible.map((n) => n.id); // the order the entries were in view, to find the selection a new home
@@ -80,8 +82,10 @@ export async function mount(ctx) {
     st.matches = applyFilter(st.tree, { words: st.words, statuses: st.statusFilter });
     st.visible = visibleNodes(st.tree, st.collapsed, st.filtering);
     // The add-entry row needs its place to still be there.
-    if (st.adding && st.adding.container != null && !st.tree.holder.has(st.adding.container)) st.adding = null;
-    if (st.adding && st.adding.compartment != null && ref.by.compartments.get(st.adding.compartment)?.item_id !== st.adding.container) st.adding.compartment = null;
+    if (st.adding && st.adding.container != null && !containerNode(st.adding.container)) st.adding = null;
+    if (st.adding && st.adding.compartment != null && ref.by.compartments.get(st.adding.compartment)?.item_id !== containerNode(st.adding.container)?.row.item_id) st.adding.compartment = null;
+    // A container that is gone is no longer closed (its entry's id is not used again).
+    for (const rowId of st.collapsed) if (!st.tree.nodes.has(rowId)) st.collapsed.delete(rowId);
     reselect(before);
   }
 
@@ -200,10 +204,10 @@ export async function mount(ctx) {
     /** Open or close a container (open: true/false; omitted = the other state). */
     toggle(node, open) {
       if (!node.children.length) return;
-      const isOpen = !st.collapsed.has(node.row.item_id);
+      const isOpen = !st.collapsed.has(node.id);
       const want = open ?? !isOpen;
       if (want === isOpen) return;
-      if (want) st.collapsed.delete(node.row.item_id); else st.collapsed.add(node.row.item_id);
+      if (want) st.collapsed.delete(node.id); else st.collapsed.add(node.id);
       // Closing a container that holds the selection selects the container.
       const sel = st.selected != null ? st.tree.nodes.get(st.selected) : null;
       if (!want && sel && sel !== node && isWithin(sel, node)) st.selected = node.id;
@@ -214,7 +218,7 @@ export async function mount(ctx) {
     expandAll() { st.collapsed.clear(); saveCollapsed(); render({ rebalance: true }); },
 
     collapseAll() {
-      for (const n of st.tree.containers) if (n.children.length) st.collapsed.add(n.row.item_id);
+      for (const n of st.tree.containers) if (n.children.length) st.collapsed.add(n.id);
       // The selection moves up to its outermost container, which is still in view.
       let sel = st.selected != null ? st.tree.nodes.get(st.selected) : null;
       while (sel && sel.parent) sel = sel.parent;
@@ -276,7 +280,7 @@ export async function mount(ctx) {
       return true;
     },
 
-    /** Open the add-entry row at the top level (no arguments), inside a container (an item id), or in one of its compartments. */
+    /** Open the add-entry row at the top level (no arguments), inside a container (its entry's id), or in one of its compartments. */
     startAdd(container = null, compartment = null) {
       if (!statuses().length) { toast('There are no statuses yet: add one under Settings first.'); return; }
       if (container != null && st.collapsed.delete(container)) saveCollapsed();
@@ -315,15 +319,15 @@ export async function mount(ctx) {
     },
 
     /**
-     * Move an entry into a container (an item id) or to the top level (null),
-     * and into one of that container's compartments (or none); what is inside
-     * the entry follows.
+     * Move an entry into a container (its entry's id) or to the top level
+     * (null), and into one of that container's compartments (or none); what
+     * is inside the entry follows.
      */
     async move(rowId, container, compartment = null) {
       const row = rowById(rowId);
       if (!row) return;
       try {
-        Object.assign(row, await enqueue(() => api.updateContent(rowId, { container_id: container, compartment_id: compartment })));
+        Object.assign(row, await enqueue(() => api.updateContent(rowId, { parent_id: container, compartment_id: compartment })));
       } catch (e) {
         toast(sentence(e.message));
         return;
@@ -335,41 +339,43 @@ export async function mount(ctx) {
     },
 
     /**
-     * Can an entry go to this place: a container (an item id; null = the top
-     * level) and one of its compartments (or none)? Not where it already is,
-     * not into itself or anything inside it, and not where the same item
-     * already is with the same notes (an item is in a container once for each
-     * of its notes, whatever the compartment: see taken).
+     * Can an entry go to this place: a container (its entry's id; null = the
+     * top level) and one of its compartments (or none)? Not where it already
+     * is, not into itself or anything inside it, not straight into another
+     * copy of itself, and not where the same item already is with the same
+     * notes (an item is in a container once for each of its notes, whatever
+     * the compartment: see taken).
      */
     canMove(node, container, compartment = null) {
-      const here = node.row.container_id ?? null;
+      const here = node.row.parent_id ?? null;
       if (container === here && compartment === (node.compartment ?? null)) return false;
       if (container == null) { if (compartment != null) return false; }
       else {
-        const target = st.tree.holder.get(container);
-        if (!target || isWithin(target, node)) return false;
-        if (compartment != null && ref.by.compartments.get(compartment)?.item_id !== container) return false;
+        const target = containerNode(container);
+        if (!target || isWithin(target, node) || target.row.item_id === node.row.item_id) return false;
+        if (compartment != null && ref.by.compartments.get(compartment)?.item_id !== target.row.item_id) return false;
       }
       return container === here || !taken(node, container);
     },
 
     /** Offer the places an entry can move to: the top level, every container it can go into, and their compartments. */
     openMoveMenu(anchor, node) {
-      const here = node.row.container_id ?? null;
+      const here = node.row.parent_id ?? null;
       const inCompartment = node.compartment;
       const items = [];
       if (here != null && !taken(node, null)) items.push({ label: 'Top level', depth: 0, to: null, compartment: null });
       for (const c of st.tree.containers) {
         if (isWithin(c, node)) continue; // not into itself, nor into anything inside it
-        const itemId = c.row.item_id;
-        const isHere = itemId === here;
-        if (!isHere && taken(node, itemId)) continue;
-        const compartments = compartmentsOf(itemId).filter((k) => !(isHere && k.id === inCompartment));
+        if (c.row.item_id === node.row.item_id) continue; // nor straight into another copy of itself
+        const isHere = c.id === here;
+        if (!isHere && taken(node, c.id)) continue;
+        const compartments = compartmentsOf(c.row.item_id).filter((k) => !(isHere && k.id === inCompartment));
         // Where it already is: only its other compartments (and out of the one it is in) are places to go.
         if (isHere && !compartments.length && inCompartment == null) continue;
-        items.push({ label: c.name, depth: c.depth + 1, to: itemId, compartment: null, box: true, disabled: isHere && inCompartment == null,
+        // (A container the list has several of is named with its notes, which is what tells them apart.)
+        items.push({ label: copyName(st.tree, c), depth: c.depth + 1, to: c.id, compartment: null, box: true, disabled: isHere && inCompartment == null,
           title: isHere ? (inCompartment == null ? 'It is in this container (in no compartment)' : 'Out of its compartment: in the container, in no compartment') : null });
-        for (const k of compartments) items.push({ label: k.name, depth: c.depth + 2, to: itemId, compartment: k.id });
+        for (const k of compartments) items.push({ label: k.name, depth: c.depth + 2, to: c.id, compartment: k.id });
       }
       const close = popover(anchor, el('div', { class: 'menu move-menu', role: 'menu', 'aria-label': `Move ${node.name} to` },
         el('div', { class: 'combo-group' }, `Move “${node.name}” to`),
@@ -419,9 +425,9 @@ export async function mount(ctx) {
         });
         return;
       }
-      const { item_id, container_id, compartment_id, quantity, unit, status_id, notes } = node.row;
+      const { item_id, parent_id, compartment_id, quantity, unit, status_id, notes } = node.row;
       if (await drop(false)) {
-        toast(`Removed “${node.name}”.`, { info: true, ms: 7000, action: { label: 'Undo', onClick: () => act.add({ item_id, container_id, compartment_id, quantity, unit, status_id, notes }) } });
+        toast(`Removed “${node.name}”.`, { info: true, ms: 7000, action: { label: 'Undo', onClick: () => act.add({ item_id, parent_id, compartment_id, quantity, unit, status_id, notes }) } });
       }
     },
 

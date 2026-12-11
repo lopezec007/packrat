@@ -1,13 +1,19 @@
 // The shape of a list: its entries (List_Contents rows) arranged as the tree
 // the view draws, with the sort order and the filter applied.
 //
-// An entry sits inside a container, and the container is named by its item
-// (row.container_id is an item id), so an entry's children are the rows whose
-// container_id is its item. A container is on a list once (the server keeps
-// that rule), which is what makes this a tree. An entry can also be in one
-// of its container's compartments (row.compartment_id). Anything else can be
-// in one place (a container, or the top level) once for each of its notes:
-// wool socks and cotton socks both in the suitcase (see clashWith).
+// An entry sits inside a container's own entry (row.parent_id is that row's
+// id; row.container_id says which item the container is), so an entry's
+// children are the rows whose parent_id is its id, and the list is a tree. A
+// container can be on a list several times, each copy with its own contents;
+// the copies are told apart by their notes, which no two of them share
+// anywhere on the list. An entry can also be in one of its container's
+// compartments (row.compartment_id). Anything else can be in one place (a
+// copy of a container, or the top level) once for each of its notes: wool
+// socks and cotton socks both in the suitcase (see clashWith).
+//
+// In this view "a container" is therefore named by its entry: the ids that
+// st.adding, st.collapsed, act.move and the boxes' data-container carry are
+// entry ids.
 //
 // Children are kept in reading order: compartment by compartment (in the
 // container's own order of them, then what is in none), within each the
@@ -20,6 +26,7 @@
 //   applyFilter(tree, pred)    sets node.match / node.show on every node
 //   visibleNodes(tree, collapsed, filtering)   the nodes the view draws, in reading order
 //   clashWith(rows, entry)     the row an entry would clash with where it is (or is to be)
+//   copyName(tree, node)       a container's name, with its notes when the list has several of it
 
 import { ref, nameOf, compartmentsOf, placesText } from '../state.js';
 import { fold } from '../util.js';
@@ -31,13 +38,13 @@ export function buildTree(rows, sort = []) {
     const item = ref.by.items.get(row.item_id);
     nodes.set(row.id, { id: row.id, row, item, name: item?.name ?? `Item ${row.item_id}`, parent: null, compartment: null, children: [], depth: 0, size: 0, match: true, show: true });
   }
-  // The node that holds what is "inside item X" (a container's one place on the list).
-  const holder = new Map();
-  for (const n of nodes.values()) if (n.item?.is_container && !holder.has(n.row.item_id)) holder.set(n.row.item_id, n);
+  // How many entries each container item has on the list (copyName says which, when it is more than one).
+  const copies = new Map();
+  for (const n of nodes.values()) if (n.item?.is_container) copies.set(n.row.item_id, (copies.get(n.row.item_id) || 0) + 1);
 
   const roots = [];
   for (const n of nodes.values()) {
-    const p = n.row.container_id == null ? null : holder.get(n.row.container_id);
+    const p = n.row.parent_id == null ? null : nodes.get(n.row.parent_id);
     if (p && p !== n) { n.parent = p; p.children.push(n); } else roots.push(n);
   }
   const bySort = compareBy(sort);
@@ -62,7 +69,17 @@ export function buildTree(rows, sort = []) {
   }(roots, 0, null));
   // Anything the walk did not reach (a loop of containers) is shown at the top level rather than lost.
   for (const n of nodes.values()) if (!seen.has(n.id)) { n.parent = null; n.children = []; n.depth = 0; roots.push(n); }
-  return { roots, nodes, containers, holder };
+  return { roots, nodes, containers, copies };
+}
+
+/**
+ * What to call a container where its name alone might not say which one is
+ * meant: "Packing Cube", or "Packing Cube (shirts)" when the list has several
+ * packing cubes (the one without notes is "Packing Cube (no notes)").
+ */
+export function copyName(tree, node) {
+  if (!node || (tree.copies.get(node.row.item_id) || 0) < 2) return node?.name ?? '';
+  return `${node.name} (${node.row.notes || 'no notes'})`;
 }
 
 /** Everything searchable about an entry, folded for matching. */
@@ -105,7 +122,7 @@ export function visibleNodes(tree, collapsed, filtering = false) {
     for (const n of list) {
       if (!n.show) continue;
       out.push(n);
-      if (n.children.length && (filtering || !collapsed.has(n.row.item_id))) walk(n.children);
+      if (n.children.length && (filtering || !collapsed.has(n.id))) walk(n.children);
     }
   }(tree.roots));
   return out;
@@ -118,13 +135,16 @@ export function isWithin(node, ancestor) {
 }
 
 /**
- * The row that an entry ({id, item_id, container_id, notes}; id null for one
- * not yet added) would clash with: another entry of the same item in the same
- * place (container, whatever the compartment) with the same notes, or null.
- * The server's rule (UN_List_Contents): an item is in one place once for each
- * of its notes. Notes are compared as they are stored (exactly; "" is none).
+ * The row that an entry ({id, item_id, parent_id, notes}; id null for one not
+ * yet added) would clash with, or null. The server's rules: an item is in one
+ * place (a container's entry, whatever the compartment; null = the top level)
+ * once for each of its notes (UN_List_Contents); and the copies of a
+ * container are told apart by their notes wherever on the list they are, so
+ * for a container the place does not come into it. Notes are compared as they
+ * are stored (exactly; "" is none).
  */
-export function clashWith(rows, { id = null, item_id, container_id, notes }) {
-  const place = container_id ?? null, text = notes || null;
-  return rows.find((r) => r.id !== id && r.item_id === item_id && (r.container_id ?? null) === place && (r.notes || null) === text) ?? null;
+export function clashWith(rows, { id = null, item_id, parent_id, notes }) {
+  const place = parent_id ?? null, text = notes || null;
+  const anywhere = !!ref.by.items.get(item_id)?.is_container;
+  return rows.find((r) => r.id !== id && r.item_id === item_id && (anywhere || (r.parent_id ?? null) === place) && (r.notes || null) === text) ?? null;
 }

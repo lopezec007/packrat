@@ -131,6 +131,21 @@ export async function listMenu(page, label) {
   await page.locator('.menu button', { hasText: label }).click();
 }
 export const toast = (page) => page.locator('#toast');
+
+/**
+ * Open an entry's Move menu. Its button is only there in the phone layout (anywhere else an entry is moved by
+ * dragging it), so the page is made that narrow to press it, and put back once the menu is open (which it
+ * stays).
+ */
+export async function moveMenu(page, entry) {
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 700, height: size.height });
+  await entry.locator('.item-name').click(); // selected: on a phone that is what shows an entry's buttons
+  await entry.locator('button.move').click();
+  await expect(page.locator('.move-menu')).toBeVisible();
+  await page.setViewportSize(size);
+  await expect(page.locator('.move-menu')).toBeVisible();
+}
 /**
  * How far anything runs off the side, in pixels (0 or less: nothing does). The page scrolls inside <main>
  * (Burrow's frame), so that is measured as well as the window.

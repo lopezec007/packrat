@@ -40,11 +40,13 @@ async function fiveCompartments(request, pack) {
     [pack.itemId('Phone Charger'), duffel.id, comps['Charger Pocket']], [pack.itemId('Power Bank'), duffel.id, comps['Charger Pocket']],
     [pack.itemId('Passport'), duffel.id, comps['Document Sleeve']],
   ]);
+  // (row: the duffel's own entry on the list, which is what the page knows the box by.)
+  duffel.row = (await (await request.get(`/api/lists/${list.id}`)).json()).contents.find((c) => c.item_id === duffel.id).id;
   return { list, duffel, comps, cleanup: () => request.delete(`/api/lists/${list.id}`) };
 }
 
 /** The duffel's columns: [{x, w, cards: [name], rows: number of row columns of each card}]. */
-const columnsOf = (page, duffelId) => page.locator(`.pk-boxes[data-parent="c${duffelId}"]`).evaluate((level) => [...level.children].map((col) => {
+const columnsOf = (page, duffelRow) => page.locator(`.pk-boxes[data-parent="c${duffelRow}"]`).evaluate((level) => [...level.children].map((col) => {
   const b = col.getBoundingClientRect();
   return {
     x: b.x, w: b.width,
@@ -58,10 +60,10 @@ test('a card much taller than the others spans several tracks, its rows in as ma
   try {
     const shorts = ['Shoe Pocket', 'Toiletries Pocket', 'Charger Pocket', 'Document Sleeve'];
     // Five tracks across: the four short ones stacked in one, the long one across the other four with its rows in four columns.
-    await page.setViewportSize({ width: 2200, height: 1200 });
+    await page.setViewportSize({ width: 2750, height: 1200 });
     await openList(page, list);
     await settled(page);
-    let cols = await columnsOf(page, duffel.id);
+    let cols = await columnsOf(page, duffel.row);
     expect(cols.map((c) => c.cards)).toEqual([shorts, ['Main Compartment']]);
     expect(cols[1].w / cols[0].w).toBeGreaterThan(3.8);
     expect(cols[1].w / cols[0].w).toBeLessThan(4.2);
@@ -73,7 +75,7 @@ test('a card much taller than the others spans several tracks, its rows in as ma
       const b = c.getBoundingClientRect(), st = getComputedStyle(c);
       return { left: b.left, right: b.right, top: b.top, border: [st.borderLeftWidth, st.borderRightWidth, st.borderTopWidth, st.borderBottomWidth].join(' ') };
     }));
-    const cardGap = await page.locator(`.pk-boxes[data-parent="c${duffel.id}"]`).evaluate((l) => parseFloat(getComputedStyle(l).columnGap));
+    const cardGap = await page.locator(`.pk-boxes[data-parent="c${duffel.row}"]`).evaluate((l) => parseFloat(getComputedStyle(l).columnGap));
     expect(cardGap).toBe(8);
     for (let i = 1; i < frames.length; i++) {
       expect(Math.abs(frames[i].left - frames[i - 1].right - cardGap), `the gap before column ${i + 1} of rows`).toBeLessThan(0.5);
@@ -81,7 +83,7 @@ test('a card much taller than the others spans several tracks, its rows in as ma
     }
     expect(frames.map((f) => f.border)).toEqual(Array(4).fill('1px 1px 1px 1px'));
     // Rows read down one column of rows and on to the next, which is also their order in the document (and Tab's).
-    const order = await page.locator(`.pk-boxes[data-parent="c${duffel.id}"] .row.entry`).evaluateAll((rs) => rs.map((r) => { const b = r.getBoundingClientRect(); return [Math.round(b.x), Math.round(b.y)]; }));
+    const order = await page.locator(`.pk-boxes[data-parent="c${duffel.row}"] .row.entry`).evaluateAll((rs) => rs.map((r) => { const b = r.getBoundingClientRect(); return [Math.round(b.x), Math.round(b.y)]; }));
     for (let i = 1; i < order.length; i++) {
       const [x0, y0] = order[i - 1], [x1, y1] = order[i];
       expect(x1 > x0 || (x1 === x0 && y1 > y0), `row ${i} comes after row ${i - 1} on the screen`).toBe(true);
@@ -91,7 +93,7 @@ test('a card much taller than the others spans several tracks, its rows in as ma
     expect(lines).toContain('meta');
 
     // Ticking and typing do not move anything.
-    const before = await columnsOf(page, duffel.id);
+    const before = await columnsOf(page, duffel.row);
     const packed = pack.ref.statuses.find((s) => s.name === 'Packed');
     await page.locator('.pk-comp[data-name="Main Compartment"] .row.entry .item-name').nth(3).click();
     let done = saved(page);
@@ -102,19 +104,19 @@ test('a card much taller than the others spans several tracks, its rows in as ma
     done = saved(page);
     await qty.press('Enter');
     await done;
-    expect((await columnsOf(page, duffel.id)).map((c) => c.cards)).toEqual(before.map((c) => c.cards));
+    expect((await columnsOf(page, duffel.row)).map((c) => c.cards)).toEqual(before.map((c) => c.cards));
 
     // Two tracks: the long one in one, the short ones stacked in the other.
-    await page.setViewportSize({ width: 1100, height: 1200 });
+    await page.setViewportSize({ width: 1350, height: 1200 });
     await settled(page);
-    cols = await columnsOf(page, duffel.id);
+    cols = await columnsOf(page, duffel.row);
     expect(cols.map((c) => c.cards)).toEqual([shorts, ['Main Compartment']]);
     expect(Math.abs(cols[1].w - cols[0].w)).toBeLessThan(2);
     expect(cols[1].rowCols).toEqual([1]);
     // A phone: one column, in the document's order.
     await page.setViewportSize({ width: 600, height: 1000 });
     await settled(page);
-    cols = await columnsOf(page, duffel.id);
+    cols = await columnsOf(page, duffel.row);
     expect(cols.map((c) => c.cards)).toEqual([['Shoe Pocket', 'Toiletries Pocket', 'Main Compartment', 'Charger Pocket', 'Document Sleeve']]);
     expect(await sideways(page)).toBeLessThanOrEqual(0);
   } finally {
@@ -125,10 +127,10 @@ test('a card much taller than the others spans several tracks, its rows in as ma
 test('on paper the screen\'s columns of rows give way to the print layout, the cards in reading order', async ({ page, request, pack, browserName }) => {
   const { list, duffel, cleanup } = await fiveCompartments(request, pack);
   try {
-    await page.setViewportSize({ width: 2200, height: 1200 });
+    await page.setViewportSize({ width: 2750, height: 1200 });
     await openList(page, list);
     await settled(page);
-    const cardsInDocument = () => page.locator(`.pk-boxes[data-parent="c${duffel.id}"] > .pk-col > .pk-comp`).evaluateAll((cs) => cs.map((c) => c.dataset.name));
+    const cardsInDocument = () => page.locator(`.pk-boxes[data-parent="c${duffel.row}"] > .pk-col > .pk-comp`).evaluateAll((cs) => cs.map((c) => c.dataset.name));
     const screen = await cardsInDocument();
     expect(screen).toEqual(['Shoe Pocket', 'Toiletries Pocket', 'Charger Pocket', 'Document Sleeve', 'Main Compartment']);
     // Just before printing the cards go back to reading order (so a wide column leaves no hole on paper), and after it back to the screen's columns.
@@ -142,7 +144,7 @@ test('on paper the screen\'s columns of rows give way to the print layout, the c
     await page.emulateMedia({ media: 'screen' });
     await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
     expect(await cardsInDocument()).toEqual(screen);
-    expect((await columnsOf(page, duffel.id)).map((c) => c.cards)).toEqual([screen.slice(0, 4), ['Main Compartment']]);
+    expect((await columnsOf(page, duffel.row)).map((c) => c.cards)).toEqual([screen.slice(0, 4), ['Main Compartment']]);
     if (browserName === 'chromium') {
       const pdf = await page.pdf({ format: 'A4' });
       expect(pdf.length).toBeGreaterThan(1000);
@@ -155,7 +157,7 @@ test('on paper the screen\'s columns of rows give way to the print layout, the c
 test('drag and drop works from a column of rows in a spanning card', async ({ page, request, pack }) => {
   const { list, duffel, comps, cleanup } = await fiveCompartments(request, pack);
   try {
-    await page.setViewportSize({ width: 2200, height: 1400 });
+    await page.setViewportSize({ width: 2750, height: 1400 });
     await openList(page, list);
     await settled(page);
     // The last row of the long compartment (in its fourth column of rows) onto the shoe pocket.

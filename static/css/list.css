@@ -59,7 +59,7 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
 }
 /* Cards are each as tall as what is in them (not as tall as their neighbours). */
 .pk-boxes {
-  --card-min: 400px; --card-gap: 8px;
+  --card-min: 500px; --card-gap: 8px;
   display: grid; grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr)); gap: var(--card-gap); align-items: start;
 }
 .pk-col { display: flex; flex-direction: column; gap: var(--card-gap); min-width: 0; }
@@ -147,26 +147,29 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
 
    The name gets every pixel the other fields of its line do not need, and
    those are held to what they hold: the quantity to three digits (--qty-w,
-   the text box), the status to a chip with a name of about ten characters
+   the text box), the status to a chip with a name of about seven characters
    (--status-w, the cell; a longer name is cut short, and the chip's tooltip
    says it in full). The unit's box is what is left of the quantity's column:
    each layout's column is the two boxes and their spacing, so the unit keeps
    the width it has always had (44px here, 56px on one line, 40px on a phone).
 
-   Here the status is the last two columns, --status-w together: the actions
-   under it have a width of their own (--actions-w: three buttons, or a
-   container's four; not "auto", which the chip above would stretch). The
+   Here the status is the last two columns, --status-w together (or the
+   actions' width, where that is more): the actions under it have a width of
+   their own (--actions-w: two buttons, or a container's three; not "auto",
+   which the chip above would stretch). The
    name's room is two columns so that the second line can be shared out
    under it: the category and storage location under the first (up to 260px
    all of the name's room but a sliver, then three quarters of it), the
    notes under the rest of the line. */
-.pack { --qty-w: 34px; --status-w: 102px; }
-.pack .row.entry.container { --actions-w: 114px; }
+/* (--name-more: what the name's column has on top of its share of a one-line row: the width the status and
+   the actions gave up in 0.8.0, 26px each, all of which is the name's. See the one-line layouts below.) */
+.pack { --qty-w: 34px; --status-w: 76px; --name-more: 52px; }
+.pack .row.entry.container { --actions-w: 88px; }
 .pack .row.entry {
-  --c: var(--fg-muted); --actions-w: 88px;
+  --c: var(--fg-muted); --actions-w: 62px;
   grid-template-columns:
     minmax(clamp(120px, 100% - var(--qty-w) - var(--status-w) - 54px, 260px), 3fr) minmax(0, 1fr)
-    calc(var(--qty-w) + 50px) calc(var(--status-w) - var(--actions-w)) var(--actions-w);
+    calc(var(--qty-w) + 50px) max(0px, var(--status-w) - var(--actions-w)) var(--actions-w);
   grid-template-areas: "name name qty status status" "meta notes notes notes actions";
   min-height: 0; padding: 2px 0 2px 3px; cursor: default;
   background: color-mix(in srgb, var(--c) 12%, var(--bg)); box-shadow: inset 3px 0 0 0 var(--c);
@@ -212,6 +215,9 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
    (hidden, not just transparent: a tap must not land on a button that is not
    showing). */
 .pack .row.entry:not(.new):not(:hover):not(.selected):not(:focus-within) .actions > button:not(.add-here) { visibility: hidden; }
+/* An entry is moved by dragging it (js/list/boxes.js, "drag and drop"). The button that opens the Move menu is
+   only for the phone layout, where nothing can be dragged and the actions have a line of their own (below). */
+@media not screen and (max-width: 760px) { .pack .row.entry > .actions > button.move { display: none; } }
 /* An entry kept in view only because something inside it matches the filter. */
 .pack .row.dim .item-name, .pack .row.dim .qty, .pack .row.dim .meta, .pack .row.dim .notes { opacity: 0.55; }
 
@@ -262,15 +268,17 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
 @media (prefers-reduced-motion: reduce) { .pack .row > .saved { animation: none; } }
 
 /* A box with room for it: the fields in columns on one line, which line up
-   down the box (the actions column is as wide as a heading's four buttons).
+   down the box (the actions column is as wide as a heading's three buttons).
+   The name is two columns: its share of the row, and --name-more beside it.
    (These layouts by width are the screen's; paper has its own, at the end.) */
 @media screen { @container (min-width: 780px) {
   .pack .row.entry {
-    grid-template-columns: minmax(150px, 3fr) calc(var(--qty-w) + 62px) minmax(70px, 0.8fr) minmax(90px, 1fr) var(--status-w) minmax(80px, 1.2fr) 114px;
+    grid-template-columns: minmax(98px, 3fr) var(--name-more) calc(var(--qty-w) + 62px) minmax(70px, 0.8fr) minmax(90px, 1fr) var(--status-w) minmax(80px, 1.2fr) 88px;
     grid-template-areas: none; padding-top: 0; padding-bottom: 0; min-height: 32px;
   }
   .pack .row.entry > .name, .pack .row.entry > .qty, .pack .row.entry > .status,
   .pack .row.entry > .notes, .pack .row.entry > .actions { grid-area: auto; }
+  .pack .row.entry > .name { grid-column: span 2; }
   .pack .row.entry > .meta { display: contents; }
   .pack .meta > span { padding: 2px 6px; font-size: 13px; color: var(--fg-muted); align-self: center; }
   .pack .meta > .location:not(:empty)::before { content: none; }
@@ -286,7 +294,7 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
    status is over the actions and the end of the notes, --status-w in all.) */
 @media screen and (min-width: 761px) { @container (max-width: 779.98px) {
   .pack:not(.no-meta) .pk-box > .row.entry.container {
-    grid-template-columns: minmax(0, 1.3fr) calc(var(--qty-w) + 50px) minmax(24px, 1fr) calc(var(--status-w) - var(--actions-w)) var(--actions-w);
+    grid-template-columns: minmax(0, 1.3fr) calc(var(--qty-w) + 50px) minmax(24px, 1fr) max(0px, var(--status-w) - var(--actions-w)) var(--actions-w);
     grid-template-areas: "name name name status status" "meta qty notes notes actions";
   }
 } }
@@ -304,11 +312,12 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
 }
 @container (min-width: 560px) {
   .pack.no-meta .row.entry {
-    grid-template-columns: minmax(150px, 3fr) calc(var(--qty-w) + 62px) var(--status-w) minmax(80px, 1.5fr) 114px;
+    grid-template-columns: minmax(98px, 3fr) var(--name-more) calc(var(--qty-w) + 62px) var(--status-w) minmax(80px, 1.5fr) 88px;
     grid-template-areas: none; padding-top: 0; padding-bottom: 0; min-height: 32px;
   }
   .pack.no-meta .row.entry > .name, .pack.no-meta .row.entry > .qty, .pack.no-meta .row.entry > .status,
   .pack.no-meta .row.entry > .notes, .pack.no-meta .row.entry > .actions { grid-area: auto; }
+  .pack.no-meta .row.entry > .name { grid-column: span 2; }
   .pack.no-meta .notes-input { font-size: inherit; }
   .pack.no-meta .row.entry > .actions { justify-content: flex-end; }
 } }

@@ -53,7 +53,7 @@ import { statusChip, statusById } from '../status.js';
 import { newItemDialog } from './additem.js';
 import { itemMarks, hasWarning } from '../itemmarks.js';
 import { masonry } from './masonry.js';
-import { clashWith } from './model.js';
+import { clashWith, copyName } from './model.js';
 
 export function boxesView(st, act) {
   const root = el('div', { class: 'pack', role: 'tree' });
@@ -64,7 +64,7 @@ export function boxesView(st, act) {
 
   const isContainer = (n) => !!n.item?.is_container;
   /** Is this container drawn open (its contents showing)? */
-  const isOpen = (n) => n.children.some((c) => c.show) && (st.filtering || !st.collapsed.has(n.row.item_id));
+  const isOpen = (n) => n.children.some((c) => c.show) && (st.filtering || !st.collapsed.has(n.id));
 
   // ---------------------------------------------------------------- rows
 
@@ -178,17 +178,18 @@ export function boxesView(st, act) {
     onPaper();
 
     const status = statusById(row.status_id);
-    // (The tooltip names the status: the chip has room for about ten characters of a name, and cuts a longer one short.)
+    // (The tooltip names the status: the chip has room for about seven characters of a name, and cuts a longer one short.)
     const chip = statusChip(status, { title: `${n.name} is ${status?.name ?? 'Unknown'}: click to change it, or select the row and press a status’s key`, onClick: (e) => { e.stopPropagation(); act.select(n.id, { reveal: false }); act.openStatusMenu(chip, n); } });
 
     const category = nameOf('item_categories', n.item?.item_category_id);
     const location = placesText(n.item);
     const actions = el('div', { class: 'actions' },
       el('button', { type: 'button', class: 'edit-item', title: 'Edit the item itself (its name, category, where it is stored, warning, comments…)', 'aria-label': `Edit the item ${n.name}`, onClick: (e) => { e.stopPropagation(); act.select(n.id, { reveal: false }); act.editItem(row.item_id); } }, icon('edit', { size: 14 })),
+      // (Only shown in the phone layout, css/list.css: anywhere else an entry is moved by dragging it.)
       el('button', { type: 'button', class: 'move', title: 'Move into another container…', 'aria-label': `Move ${n.name}`, 'aria-haspopup': 'menu', onClick: (e) => { e.stopPropagation(); act.select(n.id, { reveal: false }); act.openMoveMenu(e.currentTarget, n); } }, icon('move', { size: 14 })),
       el('button', { type: 'button', class: 'danger delete', title: 'Remove from the list', 'aria-label': `Remove ${n.name}`, onClick: (e) => { e.stopPropagation(); act.remove(n.id); } }, icon('trash', { size: 14 })),
       // (The same + as a compartment's, and as plain to see, at the end of the heading as that one is: both add an item to the place they are the heading of.)
-      container ? el('button', { type: 'button', class: 'add-here add-inside', title: `Add an item to ${n.name}`, 'aria-label': `Add an item to ${n.name}`, onClick: (e) => { e.stopPropagation(); act.select(n.id, { reveal: false }); act.startAdd(row.item_id); } }, icon('plus', { size: 14 })) : null);
+      container ? el('button', { type: 'button', class: 'add-here add-inside', title: `Add an item to ${n.name}`, 'aria-label': `Add an item to ${n.name}`, onClick: (e) => { e.stopPropagation(); act.select(n.id, { reveal: false }); act.startAdd(n.id); } }, icon('plus', { size: 14 })) : null);
 
     const rowEl = el('div', {
       class: `row entry${container ? ' container' : ''}${n.match ? '' : ' dim'}${n.id === st.selected ? ' selected' : ''}${row.notes ? ' has-notes' : ''}${hasWarning(n.item) ? ' has-warning' : ''}`,
@@ -216,54 +217,87 @@ export function boxesView(st, act) {
   // ---------------------------------------------------------------- the add-entry row
 
   /**
-   * The library items that can go into `container` (an item id, or null for the top level): all but the
-   * containers that are on the list (a container has one place: move it instead). An item that is already in
-   * this place can go in again with other notes (wool socks beside cotton ones); it says so, and save() checks
-   * the notes.
+   * The library items that can go into `container` (a container's entry id, or null for the top level): all
+   * of them, but for the container's own item (nothing goes straight into another of itself). An item that is
+   * already in this place can go in again with other notes (wool socks beside cotton ones), and a container
+   * that is already on the list, anywhere, can go on again as another copy with notes of its own (a second
+   * packing cube); the choice says so, and save() checks the notes.
    */
   function addable(container) {
-    const here = new Set(st.rows.filter((r) => (r.container_id ?? null) === container).map((r) => r.item_id));
+    const here = new Set(st.rows.filter((r) => (r.parent_id ?? null) === container).map((r) => r.item_id));
     const onList = new Set(st.rows.map((r) => r.item_id));
+    const self = container == null ? null : st.tree.nodes.get(container)?.row.item_id;
+    const already = (it) => (it.is_container && onList.has(it.id) ? ' · already on this list' : here.has(it.id) ? ' · already here' : '');
     return ref.items
-      .filter((it) => !(it.is_container && onList.has(it.id)))
+      .filter((it) => it.id !== self)
       .sort((a, b) => byText(a.name, b.name))
       .map((it) => ({
         value: it.id, label: it.name,
-        hint: `${nameOf('item_categories', it.item_category_id)}${it.is_container ? ' · container' : ''}${here.has(it.id) ? ' · already here' : ''}`,
+        hint: `${nameOf('item_categories', it.item_category_id)}${it.is_container ? ' · container' : ''}${already(it)}`,
       }));
   }
 
   function draftRow(container, compartment = null) {
-    const parent = container == null ? null : st.tree.holder.get(container);
+    const parent = container == null ? null : st.tree.nodes.get(container);
     let busy = false;
+    // What has been typed into the item box without an item being picked. The search box empties itself when
+    // the focus leaves it with nothing picked (and after a Cancel in the New item dialog); what was typed is
+    // put back, so that a name is not lost to a click on another field or on the tick: see keepTyped.
+    let typed = '';
+
+    /**
+     * Make the library item of a new name (the search box's "Create", and save() for a name that was typed
+     * and left). Resolves to the choice to pick, {value, label}, or null: nothing was made, or the dialog
+     * put the item on the list itself.
+     */
+    async function createItem(text) {
+      // A name the library already has is only missing from the choices when it is this container's own.
+      const existing = ref.items.find((it) => fold(it.name) === fold(text));
+      if (existing) {
+        if (existing.id !== parent?.row.item_id) return { value: existing.id, label: existing.name };
+        toast(`“${existing.name}” cannot go inside another “${existing.name}”.`, { info: true });
+        return null;
+      }
+      // The dialog takes the entry's own fields too (starting with what this row has), makes the item and puts it on the list.
+      let asked = null; // the entry's fields as the dialog had them when it made the item
+      const made = await newItemDialog(text, {
+        entry: {
+          where: parent ? `in ${where}` : 'at the top level',
+          quantity: qty.value.trim(), unit: unit.value, notes: notes.value, status_id: Number(status.value),
+          add: (item, fields) => { asked = fields; lastStatus = fields.status_id; return act.add({ item_id: item.id, parent_id: container, compartment_id: compartment, ...fields }); },
+        },
+      });
+      // Cancelled: the name is still in the box (once the search box has emptied it), to pick or change.
+      if (!made) { setTimeout(keepTyped, 0); return null; }
+      // On the list: the row is drawn again in its place, emptied for the next item.
+      if (made.row) { reset(); queueMicrotask(() => focusDraft()); return null; }
+      // Not on it after all, which the list has said why: the item is in the library, and picked here to try
+      // again, with what the dialog was given for the entry.
+      if (asked) {
+        qty.value = String(asked.quantity);
+        unit.value = asked.unit ?? '';
+        notes.value = asked.notes ?? '';
+        status.value = String(asked.status_id);
+      }
+      return { value: made.item.id, label: made.item.name };
+    }
 
     const picker = combo({
       options: () => addable(container), inputClass: 'cell-input',
       placeholder: container == null ? 'Item to add at the top level: type to search the library' : 'Item: type to search the library',
-      onChange: () => { picker.input.classList.remove('invalid'); notes.classList.remove('invalid'); describe(); },
-      onCreate: async (text) => {
-        // A name the library already has is only missing from the choices because it is a container on the list.
-        const existing = ref.items.find((it) => fold(it.name) === fold(text));
-        if (existing) {
-          toast(`“${existing.name}” is a container and is already on this list: a container has one place, so move it instead.`, { info: true });
-          return null;
-        }
-        // The dialog takes the entry's own fields too (starting with what this row has), makes the item and puts it on the list.
-        const made = await newItemDialog(text, {
-          entry: {
-            where: parent ? `in ${where}` : 'at the top level',
-            quantity: qty.value.trim(), unit: unit.value, notes: notes.value, status_id: Number(status.value),
-            add: (item, fields) => { lastStatus = fields.status_id; return act.add({ item_id: item.id, container_id: container, compartment_id: compartment, ...fields }); },
-          },
-        });
-        if (!made) return null;
-        // On the list: the row is drawn again in its place, emptied for the next item. (Not on it after all,
-        // which the list has said why: the item is in the library, and picked here to try again.)
-        if (made.row) { queueMicrotask(() => focusDraft()); return null; }
-        return { value: made.item.id, label: made.item.name };
-      },
+      onChange: () => { typed = ''; picker.input.classList.remove('invalid'); notes.classList.remove('invalid'); describe(); },
+      onCreate: createItem,
     });
-    const where = parent ? `${parent.name}${compartment != null ? `, ${nameOf('compartments', compartment)}` : ''}` : '';
+    /** Put what was typed back into the item box, when the box has been emptied with no item picked. */
+    function keepTyped() {
+      if (picker.value == null && typed.trim() && picker.input.value === '') picker.input.value = typed;
+    }
+    // (After the search box's own listeners, which is the order they run in.)
+    picker.input.addEventListener('input', () => { typed = picker.input.value; });
+    picker.input.addEventListener('blur', keepTyped);
+    // Escape in the box is the one way to throw what was typed away on purpose.
+    picker.input.addEventListener('keydown', (e) => { if (e.key === 'Escape') typed = ''; });
+    const where = parent ? `${copyName(st.tree, parent)}${compartment != null ? `, ${nameOf('compartments', compartment)}` : ''}` : '';
     picker.input.setAttribute('aria-label', parent ? `Item to add inside ${where}` : 'Item to add to the list');
     const qty = el('input', { type: 'text', class: 'cell-input num qty-input', value: '1', inputmode: 'numeric', 'aria-label': 'Quantity' });
     const unit = el('input', { type: 'text', class: 'cell-input unit-input', maxlength: 127, placeholder: 'unit', 'aria-label': 'Unit' });
@@ -275,6 +309,8 @@ export function boxesView(st, act) {
     const location = el('span', { class: 'location' });
     function describe() {
       const it = ref.by.items.get(picker.value);
+      // A container the list already has goes on again as another copy, which its notes tell from the others.
+      notes.placeholder = it?.is_container && st.rows.some((r) => r.item_id === it.id) ? 'Notes to tell this one apart' : 'Notes';
       category.textContent = it ? nameOf('item_categories', it.item_category_id) : '';
       location.textContent = it ? placesText(it) : '';
     }
@@ -286,17 +322,45 @@ export function boxesView(st, act) {
       const badQty = !/^\d+$/.test(qty.value.replace(/[,\s]/g, '')) || n < 1;
       picker.input.classList.toggle('invalid', itemId == null);
       qty.classList.toggle('invalid', badQty);
-      if (itemId == null) { toast('Pick the item to add (type a new name to create it).'); picker.focus(); return; }
+      if (itemId == null) {
+        // A name was typed and no item picked (it was left for another field, or for the tick). It is still
+        // here. A name the library has nothing like is a new item's: the New item dialog, as "Create" in the
+        // list of choices would open. Anything else is for the list of choices to settle.
+        keepTyped();
+        const text = picker.input.value.trim();
+        if (!text) { toast('Pick the item to add (type a new name to create it).'); picker.focus(); return; }
+        const words = fold(text).split(/\s+/).filter(Boolean);
+        if (ref.items.some((it) => words.every((w) => fold(it.name).includes(w)))) {
+          toast(`“${text}” is not one item yet: pick the item from the list, or choose Create to make a new one.`);
+          picker.focus();
+          return;
+        }
+        if (busy) return;
+        busy = true;
+        let made = null;
+        try { made = await createItem(text); } finally { busy = false; }
+        // (An item made but not put on the list is picked, for the tick to try again.)
+        if (made) { typed = ''; picker.setValue(made.value); picker.input.classList.remove('invalid'); describe(); }
+        return;
+      }
       if (badQty) { toast('Quantity must be a whole number from 1 up.'); qty.focus(); return; }
-      // The item may be here already: then only with other notes (the server says the same, should the list have changed meanwhile).
+      // The item may be here already (a container: on the list already, anywhere): then only with other notes
+      // (the server says the same, should the list have changed meanwhile).
       const text = notes.value.trim();
-      const clash = clashWith(st.rows, { item_id: itemId, container_id: container, notes: text });
+      const clash = clashWith(st.rows, { item_id: itemId, parent_id: container, notes: text });
       if (clash) {
-        const name = ref.by.items.get(itemId)?.name ?? 'This item';
+        const it = ref.by.items.get(itemId);
+        const name = it?.name ?? 'This item';
         notes.classList.add('invalid');
-        toast(text
-          ? `“${name}” is already in this place with the same notes: change its quantity instead, or give this one different notes.`
-          : `“${name}” is already in this place with no notes: change its quantity instead, or give this one notes.`);
+        if (it?.is_container) {
+          toast(text
+            ? `“${name}” is a container and is already on this list with the same notes: give this one different notes to tell the two apart.`
+            : `“${name}” is a container and is already on this list with no notes: give this one notes to tell the two apart.`);
+        } else {
+          toast(text
+            ? `“${name}” is already in this place with the same notes: change its quantity instead, or give this one different notes.`
+            : `“${name}” is already in this place with no notes: change its quantity instead, or give this one notes.`);
+        }
         notes.focus();
         return;
       }
@@ -304,7 +368,7 @@ export function boxesView(st, act) {
       lastStatus = Number(status.value);
       // On success the list is drawn again with this row still in its place, emptied for the next item.
       const row = await act.add({
-        item_id: itemId, container_id: container, compartment_id: compartment, quantity: n, unit: unit.value.trim() || null,
+        item_id: itemId, parent_id: container, compartment_id: compartment, quantity: n, unit: unit.value.trim() || null,
         status_id: lastStatus, notes: text || null,
       });
       busy = false;
@@ -313,6 +377,7 @@ export function boxesView(st, act) {
 
     /** Empty the row for the next entry (the status stays: a run of entries usually shares one). */
     function reset() {
+      typed = '';
       picker.setValue(null);
       qty.value = '1';
       unit.value = '';
@@ -348,12 +413,12 @@ export function boxesView(st, act) {
 
   /** The compartments of a container that are drawn: all of them, or while a filter is on only those with a match in them. */
   const sectionsOf = (n, kids) => compartmentsOf(n.row.item_id)
-    .filter((c) => !st.filtering || kids.some((k) => k.compartment === c.id) || isAdding(n.row.item_id, c.id));
+    .filter((c) => !st.filtering || kids.some((k) => k.compartment === c.id) || isAdding(n.id, c.id));
 
-  /** Is the add-entry row open in this place? */
+  /** Is the add-entry row open in this place (a container's entry id, or null for the top level; and a compartment)? */
   const isAdding = (container, compartment = null) => !!st.adding && st.adding.container === container && (st.adding.compartment ?? null) === compartment;
   /** An empty container still shows its compartments (somewhere to add to), unless it was closed. */
-  const sectionsOpen = (n) => !n.children.length && !st.filtering && !st.collapsed.has(n.row.item_id) && compartmentsOf(n.row.item_id).length > 0;
+  const sectionsOpen = (n) => !n.children.length && !st.filtering && !st.collapsed.has(n.id) && compartmentsOf(n.row.item_id).length > 0;
 
   /**
    * A list of rows, with the add-entry row first when it belongs here. {tail}: the items of a place
@@ -367,18 +432,20 @@ export function boxesView(st, act) {
    */
   function section(n, c, kids, draftFor) {
     const boxes = kids.filter(isContainer), items = kids.filter((k) => !isContainer(k));
-    const adding = isAdding(n.row.item_id, c.id);
-    if (adding) draft = draftFor(n.row.item_id, c.id);
-    return el('section', { class: 'pk-comp', 'aria-label': `${c.name} of ${n.name}`, dataset: { compartment: c.id, name: c.name, container: n.row.item_id, key: `k${c.id}` } },
+    const adding = isAdding(n.id, c.id);
+    if (adding) draft = draftFor(n.id, c.id);
+    // (container: the entry of the container this is a compartment of. Two copies of a container have the
+    // same compartments, so what the layout remembers a compartment's cards by names the copy too.)
+    return el('section', { class: 'pk-comp', 'aria-label': `${c.name} of ${n.name}`, dataset: { compartment: c.id, name: c.name, container: n.id, key: `k${c.id}` } },
       el('div', { class: 'pk-comp-head' },
         el('span', { class: 'pk-comp-name', title: `A compartment of ${n.name}` }, c.name),
         kids.length ? null : el('span', { class: 'pk-comp-empty' }, 'empty'),
         el('button', {
           type: 'button', class: 'add-here add-to-compartment', title: `Add an item to ${c.name}`, 'aria-label': `Add an item to ${c.name} of ${n.name}`,
-          onClick: (e) => { e.stopPropagation(); act.startAdd(n.row.item_id, c.id); },
+          onClick: (e) => { e.stopPropagation(); act.startAdd(n.id, c.id); },
         }, icon('plus', { size: 14 }))),
       adding ? list([], draft.el) : null,
-      boxes.length ? el('div', { class: 'pk-boxes', dataset: { parent: `k${c.id}` } }, boxes.map((b) => box(b, draftFor))) : null,
+      boxes.length ? el('div', { class: 'pk-boxes', dataset: { parent: `c${n.id}k${c.id}` } }, boxes.map((b) => box(b, draftFor))) : null,
       items.length ? list(items, null, { tail: boxes.length > 0 }) : null);
   }
 
@@ -393,19 +460,19 @@ export function boxesView(st, act) {
     const sections = open ? sectionsOf(n, kids) : [];
     const loose = kids.filter((k) => k.compartment == null);
     const boxes = loose.filter(isContainer), items = loose.filter((c) => !isContainer(c));
-    const adding = isAdding(n.row.item_id);
-    if (adding) draft = draftFor(n.row.item_id, null);
+    const adding = isAdding(n.id);
+    if (adding) draft = draftFor(n.id, null);
     const head = entryRow(n);
     const body = el('div', { class: 'pk-body' },
       adding ? list([], draft.el) : null,
-      sections.length || boxes.length ? el('div', { class: 'pk-boxes', dataset: { parent: `c${n.row.item_id}` } },
+      sections.length || boxes.length ? el('div', { class: 'pk-boxes', dataset: { parent: `c${n.id}` } },
         sections.map((c) => section(n, c, kids.filter((k) => k.compartment === c.id), draftFor)),
         boxes.map((b) => box(b, draftFor))) : null,
       items.length ? list(items, null, { tail: sections.length > 0 || boxes.length > 0 }) : null);
     return el('section', {
       class: `pk-box${body.childElementCount ? '' : ' closed'}`, style: `--c: ${statusColor(n.row.status_id)}`,
       // level: how deep the container is, for the framing (0 = the outermost; 3 stands for anything deeper).
-      'aria-label': n.name, dataset: { box: n.id, container: n.row.item_id, level: Math.min(n.depth, 3), key: `b${n.id}` },
+      'aria-label': n.name, dataset: { box: n.id, container: n.id, level: Math.min(n.depth, 3), key: `b${n.id}` },
     }, head, body.childElementCount ? body : null);
   }
 
@@ -487,7 +554,7 @@ export function boxesView(st, act) {
   let dragging = null;   // the node being dragged
   let dropEl = null;     // the place under the pointer that would take it
 
-  /** The place a point of the page stands for: {el, container, compartment}. */
+  /** The place a point of the page stands for: {el, container (its entry's id; null = the top level), compartment}. */
   function placeAt(target) {
     const zone = target.closest ? target.closest('.pk-comp, .pk-box, .pack') : null;
     if (!zone) return null;

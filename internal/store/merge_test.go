@@ -47,12 +47,22 @@ const (
 
 // Rows are written as one line each:
 //
-//	item [in container[/compartment]] [xQUANTITY] [unit] [@status] [#notes]
+//	item [in container[~notes][/compartment]] [xQUANTITY] [unit] [@status] [#notes]
 //
 // e.g. "socks in bag/lid x2 pairs @packed #wool". The quantity is 1 and the
 // status "stored" unless the line says otherwise; show leaves both out again
-// when they are just that.
-func parseRow(line string) Entry {
+// when they are just that. "in bag~red" is inside the bag whose notes are
+// "red" (show says so when the rows hold more than one bag); "in bag" inside
+// the bag that has no notes, or failing that the first bag among the lines. A container that has no row among
+// the lines ("in ghost") makes the row an orphan: it names a parent that is
+// not there.
+type parsedRow struct {
+	Entry
+	in      int64 // the container's item, or 0
+	inNotes *string
+}
+
+func parseRow(line string) parsedRow {
 	find := func(names map[int64]string, what, name string) int64 {
 		for id, n := range names {
 			if n == name {
@@ -63,11 +73,14 @@ func parseRow(line string) Entry {
 	}
 	id := func(name string) int64 { return find(mergeNames, "item", name) }
 	tok := strings.Fields(line)
-	e := Entry{ItemID: id(tok[0]), Quantity: 1, StatusID: stored}
+	e := parsedRow{Entry: Entry{ItemID: id(tok[0]), Quantity: 1, StatusID: stored}}
 	tok = tok[1:]
 	if len(tok) >= 2 && tok[0] == "in" {
 		container, compartment, has := strings.Cut(tok[1], "/")
-		e.ContainerID = new(id(container))
+		if name, notes, copy := strings.Cut(container, "~"); copy {
+			container, e.inNotes = name, &notes
+		}
+		e.in = id(container)
 		if has {
 			e.CompartmentID = new(find(mergeCompartments, "compartment", compartment))
 		}
@@ -96,10 +109,39 @@ func parseRow(line string) Entry {
 	return e
 }
 
+// Every row the tests make has an ID of its own, as every row in the
+// database does, whichever list it is on.
+var lastRowID int64
+
+func nextRowID() int64 { lastRowID++; return lastRowID }
+
+// noRow is the ID of a row that is on no list: an orphan's parent.
+const noRow int64 = -1
+
 func rows(lines ...string) []Entry {
-	out := make([]Entry, len(lines))
+	parsed := make([]parsedRow, len(lines))
 	for i, l := range lines {
-		out[i] = parseRow(l)
+		parsed[i] = parseRow(l)
+		parsed[i].ID = nextRowID()
+	}
+	out := make([]Entry, len(lines))
+	for i, p := range parsed {
+		if p.in != 0 {
+			p.ParentID, p.ContainerID = new(noRow), new(p.in)
+			for _, q := range parsed {
+				if q.ItemID != p.in {
+					continue
+				}
+				if p.inNotes != nil && sameText(q.Notes, p.inNotes) || p.inNotes == nil && q.Notes == nil {
+					p.ParentID = new(q.ID)
+					break
+				}
+				if p.inNotes == nil && *p.ParentID == noRow {
+					p.ParentID = new(q.ID)
+				}
+			}
+		}
+		out[i] = p.Entry
 	}
 	return out
 }
@@ -108,12 +150,29 @@ func rows(lines ...string) []Entry {
 func list(lines ...string) Source     { return Source{Rows: rows(lines...)} }
 func template(lines ...string) Source { return Source{IsTemplate: true, Rows: rows(lines...)} }
 
+// containerOf is the item a row is inside, or 0 at the top level.
+func containerOf(e Entry) int64 {
+	if e.ContainerID == nil {
+		return 0
+	}
+	return *e.ContainerID
+}
+
 func show(rows []Entry) []string {
+	byID := map[int64]Entry{}
+	times := map[int64]int{}
+	for _, e := range rows {
+		byID[e.ID] = e
+		times[e.ItemID]++
+	}
 	out := []string{}
 	for _, e := range rows {
 		s := mergeNames[e.ItemID]
 		if c := containerOf(e); c != 0 {
 			s += " in " + mergeNames[c]
+			if p, ok := byID[*e.ParentID]; ok && times[p.ItemID] > 1 && p.Notes != nil {
+				s += "~" + *p.Notes
+			}
 		}
 		if e.CompartmentID != nil {
 			s += "/" + mergeCompartments[*e.CompartmentID]
@@ -184,9 +243,33 @@ func TestMergeNotesTellPlacementsApart(t *testing.T) {
 	wantRows(t, "compartments", merge(list("bag", "socks in bag/lid #wool", "socks in bag/pocket"), list("bag", "socks in bag/pocket x2 #wool", "socks in bag/lid #cotton")),
 		"bag", "socks in bag/lid x2 #wool", "socks in bag/pocket", "socks in bag/lid #cotton")
 
-	// A container is in one place whatever its notes: the first list's row.
-	wantRows(t, "containers", merge(list("bag #red", "socks in bag"), list("bag #blue", "comb in bag")),
-		"bag #red", "socks in bag", "comb in bag")
+}
+
+// The copies of a container are told apart by their notes, on one list and
+// across several: the bag with the notes "red" is one bag wherever it is, and
+// the "blue" bag another, each with what is packed into it.
+func TestMergeContainerCopies(t *testing.T) {
+	// Two lists with a bag each, under other notes: two bags.
+	wantRows(t, "other notes", merge(list("bag #red", "socks in bag"), list("bag #blue", "comb in bag")),
+		"bag #red", "socks in bag~red", "bag #blue", "comb in bag~blue")
+	// A list with two bags is copied bag for bag, the same socks in each.
+	two := []string{"car", "bag in car #red", "bag #blue", "socks in bag~red x2", "socks in bag~blue x3", "kit in bag~blue", "comb in kit"}
+	wantRows(t, "a copy", merge(template(two...)), two...)
+	// The same copy on two lists is one container: where the first list has
+	// it, with what both pack into it; a placement inside it on both is one
+	// row. The other list's copies stay their own.
+	a := list("car", "bag in car x2 #red", "socks in bag x2", "bag #blue", "comb in bag~blue")
+	b := list("bag x3 #red", "socks in bag~red x5", "comb in bag~red", "bag", "socks in bag", "bag @packed #blue", "lamp in bag~blue", "comb in bag~blue x4")
+	wantRows(t, "a+b", merge(a, b),
+		"car", "bag in car x3 #red", "socks in bag~red x5", "bag #blue", "comb in bag~blue x4", "comb in bag~red", "bag", "socks in bag", "lamp in bag~blue")
+	wantRows(t, "b+a", merge(b, a),
+		"bag x3 #red", "socks in bag~red x5", "comb in bag~red", "bag", "socks in bag", "bag #blue", "lamp in bag~blue", "comb in bag~blue x4", "car")
+	// Notes are compared exactly: "Red" is not "red".
+	wantRows(t, "case", merge(list("bag #red", "socks in bag"), list("bag #Red", "socks in bag")),
+		"bag #red", "socks in bag~red", "bag #Red", "socks in bag~Red")
+	// A copy inside another container's copy: each level is matched by its own notes.
+	wantRows(t, "nested", merge(list("car", "bag in car #red", "kit in bag #a", "comb in kit"), list("bag #red", "kit in bag #b", "comb in kit", "kit #a", "lamp in kit~a")),
+		"car", "bag in car #red", "kit in bag #a", "comb in kit~a", "kit in bag #b", "comb in kit~b", "lamp in kit~a")
 }
 
 func TestMergeEverythingOnAnyList(t *testing.T) {
@@ -206,9 +289,10 @@ func TestMergeContainerStaysWhereTheFirstListPutsIt(t *testing.T) {
 	a := list("car", "bag in car", "socks in bag")
 	b := list("bag x2", "comb in bag", "kit in bag", "lamp in kit", "towel")
 	// The bag is in the car (a had it first); what b packs into the bag
-	// follows it there, and b's own row for the bag is dropped whole.
+	// follows it there. Of b's own row for the bag only the quantity counts,
+	// as for anything both lists have.
 	wantRows(t, "a+b", merge(a, b),
-		"car", "bag in car", "socks in bag", "comb in bag", "kit in bag", "lamp in kit", "towel")
+		"car", "bag in car x2", "socks in bag", "comb in bag", "kit in bag", "lamp in kit", "towel")
 	// The other way round the bag stays at the top level.
 	wantRows(t, "b+a", merge(b, a),
 		"bag x2", "comb in bag", "kit in bag", "lamp in kit", "towel", "car", "socks in bag")
@@ -386,9 +470,26 @@ func TestSound(t *testing.T) {
 		{"repair lands on a taken placement",
 			[]string{"socks x2", "socks in ghost/lid x5"},
 			[]string{"socks x2"}},
+		// Copies of a container with other notes are each their own; two with
+		// the same notes are one, the first, which takes in what the other held
+		// (and of what both held, the first's).
+		{"copies of a container",
+			[]string{"bag #red", "bag #blue", "socks in bag~red", "socks in bag~blue", "kit in bag~blue", "comb in kit"},
+			[]string{"bag #red", "bag #blue", "socks in bag~red", "socks in bag~blue", "kit in bag~blue", "comb in kit"}},
+		{"two copies with the same notes",
+			[]string{"bag", "socks in bag x2", "car", "bag in car x3", "comb in bag"},
+			[]string{"bag", "socks in bag x2", "car", "comb in bag"}},
+		// A container does not go inside a copy of itself.
+		{"inside a copy of itself",
+			[]string{"bag #red", "bag in bag~red #blue", "socks in bag~blue"},
+			[]string{"bag #red", "bag #blue", "socks in bag~blue"}},
+		// Nothing is inside what is not a container.
+		{"inside something that is not a container",
+			[]string{"socks", "comb in socks", "bag in socks"},
+			[]string{"socks", "comb", "bag"}},
 	}
 	for _, c := range cases {
-		got := sound(rows(c.in...))
+		got := sound(rows(c.in...), mergeContainers)
 		wantRows(t, c.name, got, c.want...)
 		if err := checkTree(got); err != nil {
 			t.Errorf("%s: %v", c.name, err)
@@ -417,52 +518,51 @@ func TestMergeOfUnsoundLists(t *testing.T) {
 
 // ---------------------------------------------------------------- properties
 
-// checkTree reports the first way in which rows fail to be a tree: a
-// container that is not among the rows, a placement (container, item and
-// notes) that is there twice, or containers that hold one another in a
-// circle.
+// checkTree reports the first way in which rows fail to be a tree: a row
+// inside a row that is not among them (or with a ContainerID that is not that
+// row's item), a placement (parent, item and notes) that is there twice, or
+// rows that hold one another in a circle.
 func checkTree(rows []Entry) error {
-	items := map[int64]bool{}
+	byID := map[int64]Entry{}
 	for _, r := range rows {
-		items[r.ItemID] = true
+		if _, dup := byID[r.ID]; dup {
+			return fmt.Errorf("two rows have the id %d", r.ID)
+		}
+		byID[r.ID] = r
 	}
-	seen := map[place]bool{}
-	containers := map[int64][]int64{} // item -> every container it is in
+	type spot struct {
+		parent int64
+		what   copyKey
+	}
+	seen := map[spot]bool{}
 	for _, r := range rows {
-		c := containerOf(r)
-		if c != 0 && !items[c] {
-			return fmt.Errorf("item %d is in container %d, which is not among the rows", r.ItemID, c)
+		if (r.ParentID == nil) != (r.ContainerID == nil) {
+			return fmt.Errorf("item %d has a parent or a container, but not both", r.ItemID)
 		}
-		if p := placeOf(r); seen[p] {
-			return fmt.Errorf("item %d is in container %d twice with the same notes", r.ItemID, c)
-		} else {
-			seen[p] = true
-		}
-		containers[r.ItemID] = append(containers[r.ItemID], c)
-	}
-	// Walking up from any row, by every route, must end at the top level.
-	const onPath, done = 1, 2
-	state := map[int64]int{}
-	var up func(item int64) bool
-	up = func(item int64) bool {
-		if item == 0 || state[item] == done {
-			return true
-		}
-		if state[item] == onPath {
-			return false
-		}
-		state[item] = onPath
-		for _, c := range containers[item] {
-			if !up(c) {
-				return false
+		s := spot{what: keyOf(r)}
+		if r.ParentID != nil {
+			p, ok := byID[*r.ParentID]
+			if !ok {
+				return fmt.Errorf("item %d is inside row %d, which is not among the rows", r.ItemID, *r.ParentID)
 			}
+			if p.ItemID != *r.ContainerID {
+				return fmt.Errorf("item %d is inside a row of item %d, but says its container is %d", r.ItemID, p.ItemID, *r.ContainerID)
+			}
+			s.parent = p.ID
 		}
-		state[item] = done
-		return true
+		if seen[s] {
+			return fmt.Errorf("item %d is in container %d twice with the same notes", r.ItemID, containerOf(r))
+		}
+		seen[s] = true
 	}
+	// Walking up from any row must end at the top level.
 	for _, r := range rows {
-		if !up(r.ItemID) {
-			return fmt.Errorf("item %d is in a circle of containers", r.ItemID)
+		at := r
+		for steps := 0; at.ParentID != nil; steps++ {
+			if steps > len(rows) {
+				return fmt.Errorf("item %d is in a circle of containers", r.ItemID)
+			}
+			at = byID[*at.ParentID]
 		}
 	}
 	return nil
@@ -480,9 +580,9 @@ func checkCompartments(rows []Entry) error {
 	return nil
 }
 
-// checkRules is checkTree and checkCompartments plus rules 1 and 2 of
-// contents.go: only containers hold things, and a container is on the list
-// once.
+// checkRules is checkTree and checkCompartments plus the rules of
+// contents.go: only containers hold things, never a copy of themselves, and
+// no two copies of a container on the list have the same notes.
 func checkRules(rows []Entry, isContainer map[int64]bool) error {
 	if err := checkTree(rows); err != nil {
 		return err
@@ -490,19 +590,21 @@ func checkRules(rows []Entry, isContainer map[int64]bool) error {
 	if err := checkCompartments(rows); err != nil {
 		return err
 	}
-	times := map[int64]int{}
+	copies := map[copyKey]bool{}
 	for _, r := range rows {
-		times[r.ItemID]++
 		if c := containerOf(r); c != 0 && !isContainer[c] {
 			return fmt.Errorf("item %d is inside %d, which is not a container", r.ItemID, c)
+		} else if c == r.ItemID {
+			return fmt.Errorf("item %d is inside a copy of itself", r.ItemID)
 		}
 		if r.Quantity < 1 {
 			return fmt.Errorf("item %d has quantity %d", r.ItemID, r.Quantity)
 		}
-	}
-	for item, n := range times {
-		if isContainer[item] && n > 1 {
-			return fmt.Errorf("container %d is on the list %d times", item, n)
+		if isContainer[r.ItemID] {
+			if copies[keyOf(r)] {
+				return fmt.Errorf("container %d is on the list twice with the same notes", r.ItemID)
+			}
+			copies[keyOf(r)] = true
 		}
 	}
 	return nil
@@ -523,19 +625,20 @@ var randIsContainer = func() map[int64]bool {
 	return m
 }()
 
-func randomRow(r *rand.Rand, container, item int64) Entry {
-	e := Entry{ItemID: item, Quantity: 1 + r.Int64N(5), StatusID: 1 + r.Int64N(3)}
-	if container != 0 {
-		e.ContainerID = &container
+// randomRow makes a row of item inside the row in (nil = at the top level).
+func randomRow(r *rand.Rand, in *Entry, item int64) Entry {
+	e := Entry{ID: nextRowID(), ItemID: item, Quantity: 1 + r.Int64N(5), StatusID: 1 + r.Int64N(3)}
+	if in != nil {
+		e.ParentID, e.ContainerID = new(in.ID), new(in.ItemID)
 		if n := r.Int64N(4); n < 2 { // half the rows in a container are in one of its compartments
-			e.CompartmentID = new(container*10 + 1 + n)
+			e.CompartmentID = new(in.ItemID*10 + 1 + n)
 		}
 	}
 	if u := []string{"", "", "kg", "pairs"}[r.IntN(4)]; u != "" {
 		e.Unit = &u
 	}
-	// Few notes, so that lists share some and an item can be in one place
-	// with each.
+	// Few notes, so that lists share some, an item can be in one place with
+	// each, and a container can be on a list in several copies.
 	if n := []string{"", "", "", "", "wool", "cotton", "Wool"}[r.IntN(7)]; n != "" {
 		e.Notes = &n
 	}
@@ -543,33 +646,88 @@ func randomRow(r *rand.Rand, container, item int64) Entry {
 }
 
 // randomList makes a list that keeps the rules of contents.go, as every list
-// in the database does: some of the containers, each once, nested in one
-// another without a circle, and the other items scattered over them (some
-// of them in several places, some in one place more than once with other
-// notes, never twice with the same). The rows are in no particular order.
+// in the database does: some of the containers, some of them in several
+// copies with different notes, nested in one another without a circle and
+// never directly inside a copy of themselves, and the other items scattered
+// over them (some of them in several places, some in one place more than once
+// with other notes, never twice with the same). The rows are in no particular
+// order.
 func randomList(r *rand.Rand) Source {
 	var rows []Entry
-	places := []int64{0} // the top level and the containers placed so far
-	for _, c := range r.Perm(randContainers) {
-		if r.IntN(3) == 0 {
-			continue
+	var places []*Entry // the containers placed so far (nil stands for the top level)
+	anywhere := func(not int64) *Entry {
+		for {
+			i := r.IntN(len(places) + 1)
+			if i == len(places) {
+				return nil
+			}
+			if places[i].ItemID != not {
+				return places[i]
+			}
 		}
+	}
+	for _, c := range r.Perm(randContainers) {
 		id := int64(c + 1)
-		rows = append(rows, randomRow(r, places[r.IntN(len(places))], id))
-		places = append(places, id)
+		copies := map[copyKey]bool{}
+		for range []int{0, 1, 1, 1, 2, 3}[r.IntN(6)] {
+			e := randomRow(r, anywhere(id), id)
+			if copies[keyOf(e)] {
+				continue
+			}
+			copies[keyOf(e)] = true
+			rows = append(rows, e)
+			places = append(places, &e)
+		}
 	}
 	for item := int64(randContainers + 1); item <= randItems; item++ {
-		taken := map[place]bool{}
+		type spot struct {
+			parent int64
+			what   copyKey
+		}
+		taken := map[spot]bool{}
 		for range r.IntN(5) {
-			e := randomRow(r, places[r.IntN(len(places))], item)
-			if p := placeOf(e); !taken[p] {
-				taken[p] = true
+			e := randomRow(r, anywhere(0), item)
+			s := spot{what: keyOf(e)}
+			if e.ParentID != nil {
+				s.parent = *e.ParentID
+			}
+			if !taken[s] {
+				taken[s] = true
 				rows = append(rows, e)
 			}
 		}
 	}
 	r.Shuffle(len(rows), func(i, j int) { rows[i], rows[j] = rows[j], rows[i] })
 	return Source{IsTemplate: r.IntN(2) == 0, Rows: rows}
+}
+
+// where says what a row is on its list whichever list that is: a copy of a
+// container (its item and notes), or an item with its notes inside a copy of
+// a container (or at the top level). Two lists that have a row with the same
+// "where" have the same thing in the same place.
+type where struct {
+	in   copyKey // of what is not a container: the copy it is inside (item 0 = top level)
+	what copyKey
+}
+
+// wheres gives the where of every row, and of every container also the copy
+// it is inside (item 0 = top level).
+func wheres(rows []Entry, isContainer map[int64]bool) (at []where, inside []copyKey) {
+	byID := map[int64]Entry{}
+	for _, r := range rows {
+		byID[r.ID] = r
+	}
+	at, inside = make([]where, len(rows)), make([]copyKey, len(rows))
+	for i, r := range rows {
+		if r.ParentID != nil {
+			inside[i] = keyOf(byID[*r.ParentID])
+		}
+		at[i] = where{what: keyOf(r)}
+		if !isContainer[r.ItemID] {
+			at[i].in = inside[i]
+		}
+	}
+	return at, inside
 }
 
 func itemSet(rows []Entry) map[int64]bool {
@@ -629,47 +787,57 @@ func TestMergeOfRandomListsIsATree(t *testing.T) {
 			fail("items %v, want %v", items, want)
 		}
 
-		// The placements: every row that came out is a placement on some
-		// source; every placement on the first list is there, and so is
-		// every placement of something that is not a container, wherever it
-		// was; each holds at least as many as any source counting in its unit.
-		at := map[place]Entry{}
-		for _, e := range got {
-			at[placeOf(e)] = e
+		// What is there: every row that came out is on some source, and
+		// everything on any source came out (a copy of a container once,
+		// inside what the first list with it has it inside; anything else
+		// once for each place and notes); each holds at least as many as any
+		// source counting in its unit.
+		gotAt, gotInside := wheres(got, randIsContainer)
+		at := map[where]int{}
+		for i, w := range gotAt {
+			at[w] = i
 		}
-		onSources := map[place]bool{}
-		firstCompartment := map[place]*int64{}       // the compartment a placement has on the first list that has it
+		onSources := map[where]bool{}
+		firstCompartment := map[where]*int64{}       // the compartment a row has on the first list that has it
+		firstInside := map[where]copyKey{}           // and what it is inside there
 		templateStatus := map[int64]map[int64]bool{} // item -> the statuses it has on templates
 		for i, src := range sources {
-			for _, r := range src.Rows {
-				p := placeOf(r)
-				if !onSources[p] {
-					firstCompartment[p] = r.CompartmentID
+			srcAt, srcInside := wheres(src.Rows, randIsContainer)
+			for k, r := range src.Rows {
+				w := srcAt[k]
+				if !onSources[w] {
+					firstCompartment[w], firstInside[w] = r.CompartmentID, srcInside[k]
 				}
-				onSources[p] = true
+				onSources[w] = true
 				if src.IsTemplate {
 					if templateStatus[r.ItemID] == nil {
 						templateStatus[r.ItemID] = map[int64]bool{}
 					}
 					templateStatus[r.ItemID][r.StatusID] = true
 				}
-				e, ok := at[p]
+				j, ok := at[w]
 				switch {
-				case !ok && (i == 0 || !randIsContainer[r.ItemID]):
-					fail("list %d's item %d in %d is missing", i, p.item, p.container)
-				case ok && i == 0 && !sameText(e.Unit, r.Unit):
-					fail("the first list's item %d in %d changed its unit", p.item, p.container)
-				case ok && sameText(e.Unit, r.Unit) && e.Quantity < r.Quantity:
-					fail("list %d's item %d in %d (x%d) came out as x%d", i, p.item, p.container, r.Quantity, e.Quantity)
+				case !ok:
+					fail("list %d's item %d in %d is missing", i, r.ItemID, containerOf(r))
+				case i == 0 && !sameText(got[j].Unit, r.Unit):
+					fail("the first list's item %d in %d changed its unit", r.ItemID, containerOf(r))
+				case sameText(got[j].Unit, r.Unit) && got[j].Quantity < r.Quantity:
+					fail("list %d's item %d in %d (x%d) came out as x%d", i, r.ItemID, containerOf(r), r.Quantity, got[j].Quantity)
 				}
 			}
 		}
-		for _, e := range got {
-			p := placeOf(e)
-			if !onSources[p] {
+		if len(at) != len(got) {
+			fail("%d rows for %d different things", len(got), len(at))
+		}
+		for i, e := range got {
+			w := gotAt[i]
+			if !onSources[w] {
 				fail("item %d in %d is on no source", e.ItemID, containerOf(e))
 			}
-			if !sameID(e.CompartmentID, firstCompartment[p]) {
+			if gotInside[i] != firstInside[w] {
+				fail("item %d is inside %v, and the first list with it has it inside %v", e.ItemID, gotInside[i], firstInside[w])
+			}
+			if !sameID(e.CompartmentID, firstCompartment[w]) {
 				fail("item %d in %d is not in the compartment the first list with it has it in", e.ItemID, containerOf(e))
 			}
 			if e.StatusID != defaultStatus && !templateStatus[e.ItemID][e.StatusID] {
@@ -692,23 +860,35 @@ func TestMergeOfRandomListsIsATree(t *testing.T) {
 	}
 }
 
-// randomMess makes rows that break the rules every way a list of rows can
-// while each container is still on the list at most once (as the unique
-// placement of a container guarantees for anything Merge builds from sound
-// lists): containers that are missing, inside themselves or in circles, and
-// placements repeated (with the same notes, or other ones).
+// randomMess makes rows that break the rules every way a list of rows can:
+// rows inside rows that are missing, that are not containers, that are
+// themselves or copies of themselves, or in circles; copies of a container
+// with the same notes; and placements repeated (with the same notes, or
+// other ones).
 func randomMess(r *rand.Rand) []Entry {
-	inside := func() int64 { // anywhere: the top level, a container, a container that is not there
-		return []int64{0, 0, 1, 2, 3, 4, 5, 6, 99}[r.IntN(9)]
-	}
 	var rows []Entry
 	for id := int64(1); id <= randContainers; id++ {
-		if r.IntN(3) != 0 {
-			rows = append(rows, randomRow(r, inside(), id))
+		for range []int{0, 1, 1, 2}[r.IntN(4)] {
+			rows = append(rows, randomRow(r, nil, id))
 		}
 	}
 	for range r.IntN(8) {
-		rows = append(rows, randomRow(r, inside(), int64(randContainers+1+r.IntN(4))))
+		rows = append(rows, randomRow(r, nil, int64(randContainers+1+r.IntN(4))))
+	}
+	// Then each row goes anywhere: the top level, inside any of the rows
+	// (itself included), or inside a row that is not there.
+	ghost := Entry{ID: noRow, ItemID: 99}
+	for i := range rows {
+		var in *Entry
+		switch n := r.IntN(len(rows) + 4); {
+		case n < len(rows):
+			in = &rows[n]
+		case n == len(rows):
+			in = &ghost
+		}
+		e := randomRow(r, in, rows[i].ItemID)
+		e.ID = rows[i].ID
+		rows[i] = e
 	}
 	r.Shuffle(len(rows), func(i, j int) { rows[i], rows[j] = rows[j], rows[i] })
 	return rows
@@ -719,23 +899,20 @@ func TestSoundOfRandomRowsIsATree(t *testing.T) {
 		r := rand.New(rand.NewPCG(seed, 2))
 		in := randomMess(r)
 		before := append([]Entry(nil), in...)
-		wasSound := checkTree(before) == nil
+		wasSound := checkRules(before, randIsContainer) == nil
 
-		got := sound(append([]Entry(nil), in...))
-		if err := checkTree(got); err != nil {
+		got := sound(append([]Entry(nil), in...), randIsContainer)
+		if err := checkRules(got, randIsContainer); err != nil {
 			t.Errorf("seed %d: %v\n in  %v\n got %v", seed, err, before, got)
 			continue
-		}
-		if err := checkCompartments(got); err != nil {
-			t.Errorf("seed %d: %v\n in  %v\n got %v", seed, err, before, got)
 		}
 		if !reflect.DeepEqual(itemSet(got), itemSet(before)) {
 			t.Errorf("seed %d: sound lost an item\n in  %v\n got %v", seed, before, got)
 		}
 		if wasSound && !reflect.DeepEqual(got, before) {
-			t.Errorf("seed %d: sound changed rows that were a tree already\n in  %v\n got %v", seed, before, got)
+			t.Errorf("seed %d: sound changed rows that were sound already\n in  %v\n got %v", seed, before, got)
 		}
-		if again := sound(append([]Entry(nil), got...)); !reflect.DeepEqual(again, got) {
+		if again := sound(append([]Entry(nil), got...), randIsContainer); !reflect.DeepEqual(again, got) {
 			t.Errorf("seed %d: sound of its own output changed it\n first  %v\n second %v", seed, got, again)
 		}
 
@@ -746,9 +923,7 @@ func TestSoundOfRandomRowsIsATree(t *testing.T) {
 			{randomList(r), {Rows: append([]Entry(nil), in...)}},
 		} {
 			got := Merge(sources, randIsContainer, 1)
-			if err := checkTree(got); err != nil {
-				t.Errorf("seed %d: merge of %d lists: %v\n sources %v", seed, len(sources), err, sources)
-			} else if err := checkCompartments(got); err != nil {
+			if err := checkRules(got, randIsContainer); err != nil {
 				t.Errorf("seed %d: merge of %d lists: %v\n sources %v", seed, len(sources), err, sources)
 			}
 		}
@@ -765,7 +940,7 @@ func TestImportAddsWhatTheListLacks(t *testing.T) {
 		template("bag @missing", "socks in bag/lid x5 pairs @packed", "comb in bag", "kit in bag/pocket @packed", "towel in kit"),
 		// An ordinary list: the same socks again (fewer than the template's),
 		// other socks (with notes, and loose), a comb counted another way.
-		list("lamp @packed", "socks in bag x4 pairs", "socks in bag #wool", "socks x9 pairs @missing", "comb in bag x7 pcs", "towel x2"),
+		list("lamp @packed", "bag", "socks in bag x4 pairs", "socks in bag #wool", "socks x9 pairs @missing", "comb in bag x7 pcs", "towel x2"),
 	}
 	before := rows(have...)
 	add, raise := Import(before, sources, mergeContainers, stored)

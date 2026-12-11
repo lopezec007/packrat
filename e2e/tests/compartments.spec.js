@@ -1,7 +1,7 @@
 // Compartments (static/js/compartments.js, list/boxes.js): a container's
 // compartments are made in the Library, and on a list what is inside the
 // container can be put in one of them.
-import { test, expect, uid, openList, row, box, compartment, rowNames, saved, toast } from './helpers.js';
+import { test, expect, uid, openList, row, box, compartment, rowNames, moveMenu, saved, toast } from './helpers.js';
 
 const refRow = (page, name) => page.locator(`.ref-table .row[data-name="${name}"]`);
 const draft = (page) => page.locator('.pack .row.new');
@@ -140,7 +140,7 @@ test('entries are added to a compartment and moved between compartments', async 
   await page.keyboard.press('Escape');
 
   // Moving: the menu offers the entry's other compartments, and the container itself to take it out of its compartment.
-  const menu = async (name) => { await row(page, name).hover(); await row(page, name).locator('button.move').click(); };
+  const menu = (name) => moveMenu(page, row(page, name));
   await menu('Passport');
   await expect(page.locator('.move-menu button')).toHaveText(['Top level', 'Daypack', 'Main', 'Side Pocket']);
   done = saved(page);

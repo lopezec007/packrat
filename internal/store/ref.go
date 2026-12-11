@@ -669,8 +669,9 @@ func (s *Store) UpdateRef(ctx context.Context, t *RefTable, id int64, f Fields) 
 
 // guardContainerFlag refuses a change to Items.Is_Container that would leave
 // a list's tree unsound: an item holding things cannot stop being a
-// container, and an item that is on one list several times cannot become
-// one (a container has a single place on a list; see contents.go).
+// container, and an item that some list has twice with the same notes cannot
+// become one (the copies of a container on a list are told apart by their
+// notes; see contents.go).
 func guardContainerFlag(ctx context.Context, tx pgx.Tx, id int64, as []assignment) error {
 	var want, sent bool
 	for _, a := range as {
@@ -709,9 +710,9 @@ func guardContainerFlag(ctx context.Context, tx pgx.Tx, id int64, as []assignmen
 	} else {
 		err = tx.QueryRow(ctx, `
 			SELECT l.Name FROM List_Contents lc JOIN Lists l ON l.ID = lc.List_ID
-			WHERE lc.Item_ID = $1 GROUP BY l.ID, l.Name HAVING count(*) > 1 ORDER BY lower(l.Name) LIMIT 1`, id).Scan(&list)
+			WHERE lc.Item_ID = $1 GROUP BY l.ID, l.Name, lc.Notes HAVING count(*) > 1 ORDER BY lower(l.Name) LIMIT 1`, id).Scan(&list)
 		if err == nil {
-			return Conflict("this item is on the list %q more than once, and a container can only be in one place on a list: leave it there once before making it a container", list)
+			return Conflict("this item is on the list %q more than once with the same notes, and the copies of a container on a list are told apart by their notes: give them different notes there before making it a container", list)
 		}
 	}
 	if errors.Is(err, pgx.ErrNoRows) {

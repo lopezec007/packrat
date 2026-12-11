@@ -128,7 +128,8 @@ FROM (VALUES ('Camping Weekend', 'Camping'), ('Park Day', 'Outings'), ('Paris 20
 JOIN List_Categories c ON c.Name = v.category
 WHERE l.Name = v.list;
 
-CREATE TEMP TABLE demo_contents (list text, container text, item text, qty int, unit text, status text, notes text, compartment text);
+-- (n numbers the entries in the order written here; id is the entry's own, given below.)
+CREATE TEMP TABLE demo_contents (list text, container text, item text, qty int, unit text, status text, notes text, compartment text, n serial, id int);
 INSERT INTO demo_contents VALUES
     -- Camping Weekend (template): everything rides in the car.
     ('Camping Weekend', NULL,            'Car',                1, NULL,    'In Storage Location', NULL),
@@ -206,14 +207,24 @@ INSERT INTO demo_placed VALUES
 UPDATE demo_contents d SET compartment = p.compartment
 FROM demo_placed p WHERE p.list = d.list AND p.container = d.container AND p.item = d.item;
 
-INSERT INTO List_Contents (List_ID, Container_ID, Compartment_ID, Item_ID, Quantity, Unit, Status_ID, Notes)
-SELECT l.ID, c.ID, k.ID, i.ID, d.qty, d.unit, s.ID, d.notes
+-- An entry inside a container is inside that container's own entry on the
+-- list (Parent_ID), so each entry gets its id first. (Every container here is
+-- on a list once, which is what lets its name say which entry.)
+UPDATE demo_contents d SET id = v.id
+FROM (SELECT o.n, nextval(pg_get_serial_sequence('list_contents', 'id')) AS id
+      FROM (SELECT n FROM demo_contents ORDER BY n) o) v
+WHERE v.n = d.n;
+
+INSERT INTO List_Contents (ID, List_ID, Parent_ID, Container_ID, Compartment_ID, Item_ID, Quantity, Unit, Status_ID, Notes)
+SELECT d.id, l.ID, p.id, c.ID, k.ID, i.ID, d.qty, d.unit, s.ID, d.notes
 FROM demo_contents d
 JOIN Lists l ON l.Name = d.list
 JOIN Items i ON i.Name = d.item
 JOIN Statuses s ON s.Name = d.status
 LEFT JOIN Items c ON c.Name = d.container
-LEFT JOIN Compartments k ON k.Item_ID = c.ID AND k.Name = d.compartment;
+LEFT JOIN demo_contents p ON p.list = d.list AND p.item = d.container
+LEFT JOIN Compartments k ON k.Item_ID = c.ID AND k.Name = d.compartment
+ORDER BY d.n;
 
 DO $$
 BEGIN

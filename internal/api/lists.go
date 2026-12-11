@@ -12,8 +12,8 @@ package api
 //	POST   /api/lists/{id}/import        {sources: [list ids]}: add what those lists have and this one does not; returns {added, raised, list}
 //	POST   /api/lists/{id}/import/preview  the same, without doing it: {added, raised}
 //	GET    /api/items/{id}/lists         the lists an item is on: [{id, name, is_template, entries}]
-//	POST   /api/lists/{id}/contents      add an item: {item_id, container_id, compartment_id, quantity, unit, status_id, notes}; returns the row (201)
-//	PATCH  /api/contents/{id}            {container_id, compartment_id, quantity, unit, status_id, notes}; returns the row
+//	POST   /api/lists/{id}/contents      add an item: {item_id, parent_id (or container_id), compartment_id, quantity, unit, status_id, notes}; returns the row (201)
+//	PATCH  /api/contents/{id}            {parent_id (or container_id), compartment_id, quantity, unit, status_id, notes}; returns the row
 //	DELETE /api/contents/{id}            remove a row; ?contents=keep moves what is inside it up instead of removing it too
 
 import (

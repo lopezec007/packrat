@@ -1,7 +1,7 @@
 // Changing what is on a list (static/js/pages/list.js, list/boxes.js,
 // list/additem.js): adding entries, creating library items on the way,
 // moving entries between containers and removing them.
-import { test, expect, uid, openList, row, rowNames, selectedName, listMenu, saved, toast } from './helpers.js';
+import { test, expect, uid, openList, row, rowNames, selectedName, listMenu, moveMenu, saved, toast } from './helpers.js';
 
 const draft = (page) => page.locator('.pack .row.new');
 const option = (page, name) => page.locator('.combo-opt', { hasText: name }).first();
@@ -57,7 +57,7 @@ test('items are added inside a container, and a container is only offered while 
   expect((await pack.fetch(list.id)).entry('Comb').container).toBe('Blue Backpack');
   await expect(row(page, 'Comb')).toHaveAttribute('aria-level', '3');
 
-  // The backpack is on the list already (a container has one place); the hat is at the top level, so it can go in here too.
+  // The backpack is not offered inside itself; the hat is at the top level, so it can go in here too.
   await draft(page).locator('.combo-input').fill('b');
   await expect(option(page, 'Camp Bin')).toBeVisible();
   await expect(page.locator('.combo-opt:not(.create)', { hasText: 'Blue Backpack' })).toHaveCount(0);
@@ -67,10 +67,10 @@ test('items are added inside a container, and a container is only offered while 
   await draft(page).locator('.combo-input').fill('comb');
   await expect(page.locator('.combo-opt:not(.create)', { hasText: 'Comb' })).toContainText('already here');
   await expect(page.locator('.combo-opt.create')).toHaveCount(0);
-  // The name of a container on the list does not create a second item.
+  // Its name does not create a second item either.
   await draft(page).locator('.combo-input').fill('blue backpack');
   await page.locator('.combo-opt.create').click();
-  await expect(toast(page)).toContainText('already on this list');
+  await expect(toast(page)).toContainText('“Blue Backpack” cannot go inside another “Blue Backpack”.');
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
 
@@ -138,25 +138,28 @@ test('an entry moves into another container and takes its contents along', async
   ]);
   await openList(page, list);
   const moveTo = async (name, target) => {
-    await row(page, name).hover();
-    await row(page, name).locator('button.move').click();
+    await moveMenu(page, row(page, name));
     const done = saved(page);
     await page.locator('.move-menu button', { hasText: target }).click();
     await done;
   };
-  // The kit's menu offers every container but the one it is in and itself.
+  // On a page wide enough to drag on, a row has no Move button: an item's are Edit and Remove, a container's
+  // those and its +. (The phone layout keeps it: moveMenu goes there for it.)
+  await row(page, 'Comb').hover();
+  await expect(row(page, 'Comb').locator('.actions > button:visible')).toHaveClass([/edit-item/, /delete/]);
   await row(page, 'Hygiene Kit').hover();
-  await row(page, 'Hygiene Kit').locator('button.move').click();
+  await expect(row(page, 'Hygiene Kit').locator('.actions > button:visible')).toHaveClass([/edit-item/, /delete/, /add-inside/]);
+  await expect(page.locator('.pack button.move:visible')).toHaveCount(0);
+  // The kit's menu offers every container but the one it is in and itself.
+  await moveMenu(page, row(page, 'Hygiene Kit'));
   await expect(page.locator('.move-menu button')).toHaveText(['Top level', 'Car', 'Camp Bin']);
   await page.keyboard.press('Escape');
   // A container is not offered a place inside itself or its own contents.
-  await row(page, 'Blue Backpack').hover();
-  await row(page, 'Blue Backpack').locator('button.move').click();
+  await moveMenu(page, row(page, 'Blue Backpack'));
   await expect(page.locator('.move-menu button')).toHaveText(['Top level', 'Camp Bin']);
   await page.keyboard.press('Escape');
   // The socks in the backpack cannot go where there are socks already, with the same notes (none): the camp bin.
-  await row(page, 'Socks').hover();
-  await row(page, 'Socks').locator('button.move').click();
+  await moveMenu(page, row(page, 'Socks'));
   await expect(page.locator('.move-menu button')).toHaveText(['Top level', 'Car', 'Hygiene Kit']);
   await page.keyboard.press('Escape');
 

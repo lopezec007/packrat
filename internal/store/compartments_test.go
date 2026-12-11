@@ -339,7 +339,7 @@ func TestAddContentInCompartment(t *testing.T) {
 	}
 
 	c, err := add(map[string]any{"item_id": fx.socks, "container_id": fx.bag, "compartment_id": fx.lid, "quantity": 2})
-	want := &store.Content{ID: 3, ListID: trip, ContainerID: &fx.bag, CompartmentID: &fx.lid, ItemID: fx.socks, Quantity: 2, StatusID: fx.stored}
+	want := &store.Content{ID: 3, ListID: trip, ParentID: fx.parent(trip, fx.bag), ContainerID: &fx.bag, CompartmentID: &fx.lid, ItemID: fx.socks, Quantity: 2, StatusID: fx.stored}
 	if err != nil || !reflect.DeepEqual(c, want) {
 		t.Fatalf("added %+v, %v; want %+v", c, err, want)
 	}
@@ -412,7 +412,10 @@ func TestUpdateContentCompartment(t *testing.T) {
 	want := row
 	step := func(what string, body map[string]any, container, compartment *int64) {
 		t.Helper()
-		want.ContainerID, want.CompartmentID = container, compartment
+		want.ParentID, want.ContainerID, want.CompartmentID = nil, container, compartment
+		if container != nil {
+			want.ParentID = fx.parent(trip, *container)
+		}
 		got, err := fx.patchErr(id, mustJSON(t, body))
 		if err != nil || !reflect.DeepEqual(*got, want) {
 			t.Fatalf("%s:\n got  %s (%+v), %v\n want %s", what, fx.line(*got), got, err, fx.line(want))

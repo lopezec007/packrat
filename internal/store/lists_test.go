@@ -63,12 +63,18 @@ func newFx(t *testing.T) *fx {
 
 // Rows are written as one line each, as in merge_test.go:
 //
-//	item [in container[/compartment]] [xQUANTITY] [unit] [@status] [#notes]
+//	item [in container[~notes][/compartment]] [xQUANTITY] [unit] [@status] [#notes]
 //
 // e.g. "socks in bag/lid x2 pairs @packed #wool". entry turns a line into the
-// body AddContent takes, sending only what the line says; show writes a row
+// body AddContent takes, sending only what the line says; lines writes rows
 // back the same way, leaving out a quantity of 1 and the status "stored".
-func (f *fx) entry(line string) map[string]any {
+//
+// "in bag" names the container by its item (container_id), which is enough
+// while the list has one bag. "in bag~red" is the bag whose notes are "red"
+// and "in bag~" the one without notes: entry then needs the list, to send
+// that copy's row (parent_id); lines says "~red" when the list has several
+// bags.
+func (f *fx) entry(line string, list ...int64) map[string]any {
 	f.t.Helper()
 	id := func(name string) int64 {
 		id, ok := f.itemID[name]
@@ -82,7 +88,14 @@ func (f *fx) entry(line string) map[string]any {
 	tok = tok[1:]
 	if len(tok) >= 2 && tok[0] == "in" {
 		container, compartment, has := strings.Cut(tok[1], "/")
-		body["container_id"] = id(container)
+		if name, notes, copy := strings.Cut(container, "~"); copy {
+			if len(list) == 0 {
+				f.t.Fatalf("row %q: which list's %s?", line, name)
+			}
+			body["parent_id"] = f.copyOf(list[0], id(name), notes)
+		} else {
+			body["container_id"] = id(container)
+		}
 		if has {
 			c, ok := f.compartmentID[compartment]
 			if !ok {
@@ -111,10 +124,64 @@ func (f *fx) entry(line string) map[string]any {
 	return body
 }
 
-func (f *fx) line(c store.Content) string {
+// copyOf is the row of a container on a list that has the given notes ("" =
+// none).
+func (f *fx) copyOf(list, item int64, notes string) int64 {
+	f.t.Helper()
+	for _, c := range f.get(list).Contents {
+		if c.ItemID == item && (c.Notes == nil && notes == "" || c.Notes != nil && *c.Notes == notes) {
+			return c.ID
+		}
+	}
+	f.t.Fatalf("list %d has no %s with the notes %q", list, f.itemName[item], notes)
+	return 0
+}
+
+// parent is the row of an item's only copy on a list, as a row inside it has
+// it (Content.ParentID).
+func (f *fx) parent(list, item int64) *int64 {
+	f.t.Helper()
+	var id *int64
+	for _, c := range f.get(list).Contents {
+		if c.ItemID == item {
+			if id != nil {
+				f.t.Fatalf("list %d has more than one %s", list, f.itemName[item])
+			}
+			id = &c.ID
+		}
+	}
+	if id == nil {
+		f.t.Fatalf("list %d has no %s", list, f.itemName[item])
+	}
+	return id
+}
+
+// line writes a row without saying which copy of its container it is in.
+func (f *fx) line(c store.Content) string { return f.lineAmong(c, nil) }
+
+// lineAmong writes a row of a list as one line; rows is the list's rows, from
+// which it says which copy of its container the row is in when there are
+// several.
+func (f *fx) lineAmong(c store.Content, rows []store.Content) string {
 	s := f.itemName[c.ItemID]
 	if c.ContainerID != nil {
 		s += " in " + f.itemName[*c.ContainerID]
+		copies := 0
+		var in *store.Content
+		for i, r := range rows {
+			if r.ItemID == *c.ContainerID {
+				copies++
+			}
+			if c.ParentID != nil && r.ID == *c.ParentID {
+				in = &rows[i]
+			}
+		}
+		if copies > 1 && in != nil {
+			s += "~"
+			if in.Notes != nil {
+				s += *in.Notes
+			}
+		}
 	}
 	if c.CompartmentID != nil {
 		name, ok := f.compartmentName[*c.CompartmentID]
@@ -145,7 +212,7 @@ func (f *fx) line(c store.Content) string {
 func (f *fx) lines(rows []store.Content) []string {
 	out := []string{}
 	for _, c := range rows {
-		out = append(out, f.line(c))
+		out = append(out, f.lineAmong(c, rows))
 	}
 	return out
 }
@@ -153,7 +220,7 @@ func (f *fx) lines(rows []store.Content) []string {
 // addErr puts a row (a line of the notation) on a list.
 func (f *fx) addErr(list int64, line string) (*store.Content, error) {
 	f.t.Helper()
-	return f.st.AddContent(context.Background(), list, fields(f.t, mustJSON(f.t, f.entry(line))))
+	return f.st.AddContent(context.Background(), list, fields(f.t, mustJSON(f.t, f.entry(line, list))))
 }
 
 // add is addErr for a row that has to go on.
@@ -213,16 +280,15 @@ func (f *fx) want(list int64, lines ...string) {
 }
 
 // row finds a row of a list by its place: "socks in bag" (whatever the
-// compartment), or "bag" for the top level; the first such row, unless the
-// place ends in notes ("socks in bag #wool") or in "#" for none.
+// compartment; "socks in bag~red" when the list has several bags), or "bag"
+// for the top level; the first such row, unless the place ends in notes
+// ("socks in bag #wool") or in "#" for none.
 func (f *fx) row(list int64, place string) store.Content {
 	f.t.Helper()
 	place, notes, byNotes := strings.Cut(place, " #")
-	for _, c := range f.get(list).Contents {
-		at := f.itemName[c.ItemID]
-		if c.ContainerID != nil {
-			at += " in " + f.itemName[*c.ContainerID]
-		}
+	rows := f.get(list).Contents
+	for _, c := range rows {
+		at, _, _ := strings.Cut(f.lineAmong(store.Content{ItemID: c.ItemID, ParentID: c.ParentID, ContainerID: c.ContainerID, Quantity: 1, StatusID: f.stored}, rows), "/")
 		if at == place && (!byNotes || (c.Notes == nil && notes == "") || (c.Notes != nil && *c.Notes == notes)) {
 			return c
 		}
@@ -244,6 +310,12 @@ func (f *fx) patch(id int64, js string) *store.Content {
 		f.t.Fatalf("patch %d %s: %v", id, js, err)
 	}
 	return c
+}
+
+// into puts a row inside another row (a container's copy).
+func (f *fx) into(id, parent int64) (*store.Content, error) {
+	f.t.Helper()
+	return f.patchErr(id, mustJSON(f.t, map[string]any{"parent_id": parent}))
 }
 
 // move puts a row into a container (0 = the top level).
@@ -761,6 +833,66 @@ func TestImportLists(t *testing.T) {
 	}
 }
 
+// Copies of a container are the same copy across lists when their notes are
+// the same: a new list from several, and an import, pack each copy with what
+// every list packs into the copy with those notes, and keep the others apart.
+func TestListsWithContainerCopiesCombineAndImport(t *testing.T) {
+	fx := newFx(t)
+	ctx := context.Background()
+	camp := fx.template("Camping", "car", "bag in car @packed #red", "socks in bag x2", "bag #blue", "comb in bag~blue")
+	city := fx.list("City Break", "bag #red", "socks in bag x5", "towel in bag", "bag", "lamp in bag~", "kit in bag~red", "comb in kit")
+	trip := fx.list("Trip", "crate", "bag in crate #red", "socks in bag")
+
+	both, err := fx.st.CreateList(ctx, store.NewList{Name: "Both", Sources: []int64{camp, city}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The red bag is one (in the car, where the first list has it) with the
+	// most socks either has and the second list's towel and kit; the blue
+	// one and the one without notes are their own.
+	want := []string{"car", "bag in car @packed #red", "socks in bag~red x5", "bag #blue", "comb in bag~blue",
+		"towel in bag~red", "bag", "lamp in bag~", "kit in bag~red", "comb in kit"}
+	if got := fx.lines(both.Contents); !reflect.DeepEqual(got, want) {
+		t.Errorf("both:\n got  %q\n want %q", got, want)
+	}
+	fx.want(both.ID, want...)
+	// Every row inside something is inside a row of the new list, of the item it names.
+	rows := map[int64]store.Content{}
+	for _, c := range both.Contents {
+		rows[c.ID] = c
+	}
+	for _, c := range both.Contents {
+		if (c.ParentID == nil) != (c.ContainerID == nil) {
+			t.Errorf("row %+v has a parent or a container, not both", c)
+		} else if c.ParentID != nil {
+			if p, ok := rows[*c.ParentID]; !ok || p.ItemID != *c.ContainerID {
+				t.Errorf("row %+v is inside %+v", c, p)
+			}
+		}
+	}
+
+	p, err := fx.st.PreviewImport(ctx, trip, []int64{city})
+	if err != nil || p.Added != 5 || p.Raised != 1 {
+		t.Fatalf("preview: %+v, %v", p, err)
+	}
+	got, err := fx.st.ImportLists(ctx, trip, []int64{city})
+	if err != nil || got.Added != 5 || got.Raised != 1 {
+		t.Fatalf("import: %+v, %v", got, err)
+	}
+	// The trip's red bag stays in the crate and takes what the city list
+	// packs into its red bag; the bag without notes comes along as another.
+	fx.want(trip, "crate", "bag in crate #red", "socks in bag~red x5", "towel in bag~red", "bag", "lamp in bag~", "kit in bag~red", "comb in kit")
+	// Again adds nothing; the sources are as they were.
+	if again, err := fx.st.ImportLists(ctx, trip, []int64{city, camp}); err != nil || again.Raised != 0 {
+		t.Fatalf("a second import: %+v, %v", again, err)
+	}
+	fx.want(trip, "crate", "bag in crate #red", "socks in bag~red x5", "towel in bag~red", "bag", "lamp in bag~", "kit in bag~red", "comb in kit",
+		"car", "bag #blue", "comb in bag~blue")
+	fx.want(city, "bag #red", "socks in bag~red x5", "towel in bag~red", "bag", "lamp in bag~", "kit in bag~red", "comb in kit")
+	// And what is added afterwards gets an id of its own.
+	fx.add(trip, "lamp in bag~blue")
+}
+
 func TestImportListsRefused(t *testing.T) {
 	fx := newFx(t)
 	ctx := context.Background()
@@ -857,8 +989,8 @@ func TestListListsAndGetList(t *testing.T) {
 	}
 	wantRows := []store.Content{
 		{ID: 1, ListID: paris, ItemID: fx.bag, Quantity: 1, StatusID: fx.packed},
-		{ID: 2, ListID: paris, ContainerID: &fx.bag, ItemID: fx.socks, Quantity: 1, StatusID: fx.packed},
-		{ID: 3, ListID: paris, ContainerID: &fx.bag, ItemID: fx.comb, Quantity: 1, StatusID: fx.stored},
+		{ID: 2, ListID: paris, ParentID: new(int64(1)), ContainerID: &fx.bag, ItemID: fx.socks, Quantity: 1, StatusID: fx.packed},
+		{ID: 3, ListID: paris, ParentID: new(int64(1)), ContainerID: &fx.bag, ItemID: fx.comb, Quantity: 1, StatusID: fx.stored},
 		{ID: 4, ListID: paris, ItemID: fx.towel, Quantity: 1, StatusID: fx.missing},
 	}
 	if !reflect.DeepEqual(d.Contents, wantRows) {

@@ -124,7 +124,7 @@ test('within each parent the cards fill the width in columns, a column of severa
   const id = (name) => `b${list.rows.find((r) => r.item === name && r.container === null).id}`;
   // The top level: the containers by name, then what is in no container.
   const tops = ['Bedroom Dresser', 'Blue Backpack', 'Car', 'Daypack', 'Hall Closet', 'Kitchen Pantry', 'Middle TV Cabinet', 'Suitcase, Large'];
-  for (const [width, columns] of [[1900, 4], [1500, 3], [1100, 2], [600, 1]]) {
+  for (const [width, columns] of [[2300, 4], [1750, 3], [1200, 2], [600, 1]]) { // (a card is 500px wide at least)
     await page.setViewportSize({ width, height: 900 });
     await openList(page, list);
     const all = await parents(page);
@@ -226,11 +226,11 @@ const HOLE = [
 test('the items of a container fill the room under the shorter of its boxes, rather than going under them all', async ({ page, pack }) => {
   const list = await pack.list('Hole', HOLE);
   // Two tracks inside the car: the bin (ten rows) in one, the cooler (one row) in the other.
-  await page.setViewportSize({ width: 1000, height: 900 });
+  await page.setViewportSize({ width: 1250, height: 900 });
   await openList(page, list);
-  const car = async () => (await parents(page)).find((p) => p.parent === `c${pack.itemId('Car')}`);
+  const car = async () => (await parents(page)).find((p) => p.parent === `c${list.rows.find((r) => r.item === 'Car').id}`); // (a level is known by its container's entry)
   let p = await car();
-  checkParents(await parents(page), 1000);
+  checkParents(await parents(page), 1250);
   expect(p.cols.map((col) => col.length)).toEqual([1, 1]);
   const [bin, cooler] = p.cols.map((col) => col[0]);
   expect(bin.h).toBeGreaterThan(cooler.h + 100);
@@ -253,7 +253,7 @@ test('the items of a container fill the room under the shorter of its boxes, rat
   expect(p.tail.y).toBeGreaterThan(p.cols[0][1].y + p.cols[0][1].h);
 
   // Paper has the items after the container's boxes, as they are drawn; the screen takes them back in afterwards.
-  await page.setViewportSize({ width: 1000, height: 900 });
+  await page.setViewportSize({ width: 1250, height: 900 });
   await settled(page);
   const after = () => box(page, 'Car').locator(':scope > .pk-body > .pk-boxes + .pk-tail').count();
   expect(await after()).toBe(0);
@@ -275,7 +275,7 @@ test('a container\'s first item of its own leaves its boxes and compartments in 
   const list = await pack.list('First', STAY);
   await page.setViewportSize({ width: 1300, height: 900 });
   await openList(page, list);
-  const pack0 = async () => (await parents(page)).find((p) => p.parent === `c${pack.itemId('Daypack')}`);
+  const pack0 = async () => (await parents(page)).find((p) => p.parent === `c${list.rows.find((r) => r.item === 'Daypack').id}`);
   let p = await pack0();
   const before = p.cols.map((col) => col.map((c) => c.key));
   expect(before.length).toBeGreaterThan(1);
