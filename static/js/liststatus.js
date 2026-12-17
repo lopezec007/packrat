@@ -75,14 +75,15 @@ export function openListStatusMenu(anchor, { value = null, onPick, onEdited, ali
  *   p.value      the status's id, or null for none
  *   p.set(id)    show another (onChange is not called)
  *
- * none: what it shows while the list has no status (default: "No status", faint).
+ * none: what it shows while the list has no status (default: "No status", faint): text, or a function
+ * that gives what to draw (nodes), called each time it is drawn.
  */
 export function listStatusPick({ value = null, label = 'Status', cls = '', none = 'No status', align = 'left', onChange, onEdited } = {}) {
   let current = statusOf(value) ? value : null;
   const btn = el('button', { type: 'button', class: `ls-pick${cls ? ` ${cls}` : ''}`, 'aria-haspopup': 'menu', 'aria-label': label });
   function paint() {
     if (!statusOf(current)) current = null;
-    btn.replaceChildren(listStatusChip(current) ?? el('span', { class: 'ls-none' }, none));
+    btn.replaceChildren(listStatusChip(current) ?? el('span', { class: 'ls-none' }, typeof none === 'function' ? none() : none));
     btn.dataset.value = current ?? '';
     btn.title = current == null ? `${label}: none. Click to give it one.` : `${label}: ${listStatusName(current)}. Click to change it.`;
   }

@@ -54,11 +54,19 @@
 .ls-pick:hover .ls-none, .ls-pick:focus-visible .ls-none { border-color: var(--border-strong); color: var(--fg); }
 .lists-table .ls-cell { overflow: visible; }
 .ls-menu .menu-icon .cat-icon { width: 17px; height: 17px; }
-/* In a list's title bar, beside its name: narrower windows show the icon alone (its name is in the tooltip). */
+/* In a list's title bar, beside its name: narrower windows show the icon alone (its name is in the tooltip).
+   A list without a status has the button too, as a tag still to be written (dashed, with a plus): it is how
+   the list is given one. */
 .toolbar .ls-pick.toolbar-ls { flex: 0 1 auto; min-width: 28px; }
 .toolbar .ls-pick.toolbar-ls .ls-chip { font-size: 13px; padding-top: 2px; padding-bottom: 2px; }
+.toolbar .ls-pick.toolbar-ls .ls-none {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 2px 8px 2px 5px;
+  border-color: var(--border-strong); font-size: 13px; line-height: 1.5; white-space: nowrap;
+}
+.toolbar .ls-pick.toolbar-ls .ls-none .cat-icon { width: 16px; height: 16px; }
+.toolbar .ls-pick.toolbar-ls:hover .ls-none, .toolbar .ls-pick.toolbar-ls[aria-expanded="true"] .ls-none { border-color: var(--accent); color: var(--fg); }
 @media (max-width: 1699px) {
-  .toolbar .ls-pick.toolbar-ls .ls-chip { padding: 3px; }
+  .toolbar .ls-pick.toolbar-ls .ls-chip, .toolbar .ls-pick.toolbar-ls .ls-none { padding: 3px; }
   .toolbar .ls-pick.toolbar-ls .ls-name { display: none; }
 }
 /* The dialog that manages them: wider than the categories', for the icon and the colour. */

@@ -137,6 +137,44 @@ test('containers close and open in the hierarchy, and the state survives a reloa
   await expect(hrows(page, n('Date'))).toBeVisible();
 });
 
+test('a compartment closes and opens in the hierarchy, and the state survives a reload', async ({ page, pack }) => {
+  const { n } = await fixture(pack);
+  await page.goto('/#/library');
+  await page.locator('#btn-view-hierarchy').click();
+  const bin = hbox(page, n('Bin'));
+  const main = bin.locator('.pk-comp[data-name="Main"]'), lid = bin.locator('.pk-comp[data-name="Lid"]');
+  const banana = main.locator(`.row.entry[data-name="${n('Banana')}"]`);
+  await expect(banana).toBeVisible();
+  // Only a compartment with something in it has a caret.
+  await expect(lid.locator('.caret')).toHaveCount(0);
+  await expect(main.locator('.pk-comp-head .caret')).toHaveAttribute('aria-expanded', 'true');
+  await main.locator('.pk-comp-head .caret').click();
+  await expect(banana).toHaveCount(0);
+  await expect(main).toHaveClass(/closed/);
+  // Closed, its heading counts what is stored directly in it.
+  await expect(main.locator('.pk-comp-head .inside-count')).toHaveText('1');
+  await expect(main.locator('.pk-comp-head .inside')).toHaveAttribute('title', new RegExp(`^1 item stored directly in Main of ${n('Bin')}\\.$`));
+  await expect(hrows(page, n('Apple'))).toBeVisible(); // the rest of the bin is as it was
+  await page.reload();
+  await expect(hrows(page, n('Apple'))).toBeVisible();
+  await expect(banana).toHaveCount(0);
+  // From the keyboard, the caret keeps the focus.
+  await main.locator('.pk-comp-head .caret').focus();
+  await page.keyboard.press('Enter');
+  await expect(banana).toBeVisible();
+  await expect(main.locator('.pk-comp-head .caret')).toBeFocused();
+  // Expand all opens the compartments too; a filter shows every match whatever is closed.
+  await main.locator('.pk-comp-name').dblclick();
+  await expect(banana).toHaveCount(0);
+  await page.locator('.filter-box').fill(n('Banana'));
+  await expect(banana).toBeVisible();
+  await expect(main.locator('.pk-comp-head .caret')).toBeDisabled();
+  await page.locator('.filter-box').fill('');
+  await expect(banana).toHaveCount(0);
+  await page.locator('#btn-expand-all').click();
+  await expect(banana).toBeVisible();
+});
+
 test('the hierarchy follows the Library\'s filter and sort, and leads back to the table', async ({ page, pack }) => {
   const { p, n } = await fixture(pack);
   await page.goto('/#/library');

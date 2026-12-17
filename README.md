@@ -274,7 +274,9 @@ box and a row take the colour of the item's category (grey without one). The
 filter box and the sort are the Library's own: the filter keeps what matches
 and the containers it is in, and what shares a place is sorted among itself,
 the containers first. Containers open and close, one at a time or all at
-once, and which are closed is remembered. The view only shows: the button at
+once, and which are closed is remembered; so do compartments that hold
+something (a closed one says how many items are stored directly in it). The
+view only shows: the button at
 the end of a row leads to the item's row in the table, where it is changed.
 
 **Where things are stored** is other items: the places are containers in
@@ -284,7 +286,8 @@ drawer and has a spare in the camp bin is stored in both. A place can be
 stored in another (the shelf in the garage), but nothing in itself or in a
 circle. A place can also be one compartment of a container ("Suitcase ›
 Mesh Pocket"; one compartment per container). A list shows each entry's
-places on its line. A place cannot be
+places on its line, and all of them, one to a line, when the pointer rests
+on the entry (below). A place cannot be
 deleted, nor stop being a container, while things are stored in it: store
 them somewhere else first. (Up to 0.3 the places were a table of their own,
 and every item had exactly one: see Database for the upgrade.) This is the
@@ -319,6 +322,16 @@ left in none; the container's box shows its contents compartment by
 compartment. The rule above still counts the container as one place: socks
 cannot be in two compartments of the same backpack. (Two backpacks on a list
 each have the compartments to themselves.)
+
+A compartment that holds something **opens and closes** like a container: by
+the caret before its name, or a double click on its heading. Closed, it is
+its heading alone, which then carries a chip for each status found among the
+entries directly in it, as a container's heading does. Which compartments
+are closed is remembered in the browser for each list (and for each copy of
+a container separately). *Expand all* opens the compartments with the
+containers; *Collapse all* closes the containers, which hides them. Adding
+to a closed compartment, or moving something into it, opens it, and while a
+filter is on every match is in view whatever is closed.
 
 A container's status is its own. Packing everything inside the backpack does
 not mark the backpack packed, and marking the backpack does not touch what is
@@ -355,7 +368,9 @@ for you. A list's status is shown in its row on the Lists page as a tag, the
 icon in its colour and the name, and the tag is the button that changes it
 (a dash while the list has none). On the list's own page the tag is beside
 the list's name in the title bar (its icon alone unless the window is wide;
-the name is in the tooltip), and the ⋯ menu has *Status…*. The filter box of
+the name is in the tooltip); a list without a status has an empty tag there
+instead, dashed, with a plus ("No status"), which is the button that gives
+it one. The ⋯ menu has *Status…* too. The filter box of
 the Lists page finds a list by its status's name too, and a printed list has
 it under the heading. They are listed in the order they were made in.
 Deleting a status deletes no list: its lists go back to having none. A new
@@ -528,7 +543,13 @@ are drawn as boxes ahead of the items).
 
 **The boxes** of one container (and the top level of the list) are laid
 out in columns of one width, as many as fit, each box directly under the
-one above it in its column. They run in reading order: down the first
+one above it in its column. **How wide a column is to be** is yours to say:
+⋯ › *Column width…* opens a slider and a box for the number (300 pixels and
+up; 500 until you change it), and the list follows as it is changed. The
+page has as many columns as fit at that width, and they share the page's
+own: so a column is the width asked for or wider, and a page narrower than
+two of them has one. The width is remembered in the browser, for every
+list. They run in reading order: down the first
 column, then the next, so the first boxes are at the top left; the
 arrangement that makes the container shortest is chosen. The items packed
 straight into a container that has boxes too come after the boxes, where
@@ -553,6 +574,14 @@ name, and what is typed there goes to its line when it is saved.
 location, which makes an entry a single line (its notes take a second one
 only when there are some).
 
+**Where an item is stored**, in full: rest the pointer on an entry and its
+places are listed under it, one to a line, whether the row has room for
+them, cuts them short, or does not show them at all. A name the row cuts
+short is given in full there too, and so is the item's warning. It goes when
+the pointer moves on, and at a click or a key; it keeps away from the row's
+own controls and from what has a tooltip of its own (the category, the
+chips, the signs after a name).
+
 **Printing** (the ⋯ menu, or the browser's own Print) prints the list as it
 is on screen: the same boxes, with closed containers closed and the filter
 applied. Each status chip is replaced by an empty box to tick; the status
@@ -563,8 +592,9 @@ at the top level), in the same order as on screen, and a list of entries in
 a wide box runs in columns. A top-level container is kept whole on one page
 unless it is too big for one, and so is each container inside it.
 
-Which containers are closed is remembered per list in the browser, as are the
-sort and whether the category and storage location are shown.
+Which containers and compartments are closed is remembered per list in the
+browser; the sort, whether the category and storage location are shown, and
+the width of the columns are remembered there for every list.
 
 ## Assumptions
 
@@ -675,7 +705,8 @@ the place to change it is named.
     there is no status that means "done", and paper is for ticking off.
 21. **Boxes are as tall as their contents**, in columns (a masonry, 0.4.0):
     the next box in a column starts right under the one above it. Boxes
-    need about 400 pixels (a track; 250 on paper). Since 0.5.0 a box much
+    need about 400 pixels (a track; 250 on paper; 500 on screen since
+    0.8.0, and since 1.0.0 whatever the reader sets: point 39). Since 0.5.0 a box much
     taller than the others beside it can have a column several tracks wide
     to itself, with what is in it in that many columns (its boxes and
     compartments, and its items flowing down one column of rows into the
@@ -930,6 +961,59 @@ the place to change it is named.
     (`internal/db/migrations/0014_link_places_and_list_container.sql`,
     `internal/store/links.go`, `static/js/list/model.js`,
     `static/js/list/boxes.js` linkBox.)
+
+39. **Column width, where things are stored under the pointer, closing
+    compartments, and a status button for a list without one** (1.0.0, at
+    the owner's request: "Let the user specify column widths. They should
+    still be adaptive, but with user-configurable 'target'. When the user
+    mouses over an item in a list, display that item's storage location(s).
+    Fix bug: there's no way to set a list's status from within the list if
+    it doesn't already have one. Make compartments collapsible"). What was
+    decided here and not asked:
+    - **The columns are the columns of boxes**, the masonry's tracks (point
+      21), not the fields of a row: those are sized by what they hold.
+    - **The target is the narrowest a column gets beside another.** The
+      page has as many columns as fit at the width asked for, and they
+      share its own, as they always did at 500 pixels: a column is the
+      target or up to twice as wide, never narrower. (Rounding to the
+      nearest number of columns would come closer to the target on
+      average, and give columns narrower than what was asked for, which a
+      row's fields do not survive at the low end.) From 300 pixels, under
+      which a row has no room for its fields, to 4000, which is one column
+      on any screen; in tens.
+    - **One width, per browser, for every list**: like the sort and
+      whether the category and storage location are shown, and unlike what
+      is closed, which is each list's. It goes by the window, not by the
+      list. The Library's hierarchy keeps its 500 pixels: its rows are a
+      line of two fields.
+    - **Under ⋯, in a panel that leaves the list in view**, so that the
+      width is chosen by looking at it; the title bar has no room for
+      another control.
+    - **What the pointer shows is a panel of the page's own**, not the
+      browser's tooltip: every place on a line of its own, after a third
+      of a second, for a mouse only. It is on the whole row but for its
+      controls and what has a tooltip of its own; the row's name and
+      storage location no longer carry one (the panel says both, the name
+      only where the row cuts it short). An item stored nowhere says so.
+      The Library's hierarchy has none: where a thing is drawn there is
+      where it is stored.
+    - **A list without a status has an empty tag**, where the tag would
+      be. There always was a way (⋯ › *Status…*), which was not where
+      anyone looked for it: on the Lists page the same list has a dash to
+      click.
+    - **A compartment is closed per copy of its container, per list**, as
+      containers are (point 33), and only one that holds something has a
+      caret. Closed compartments are remembered apart from closed
+      containers, so *Collapse all* followed by opening one container
+      shows its compartments as they were left; *Expand all* opens both.
+      The selection leaves a compartment that closes for its container.
+      There is no key for it: a compartment is not an entry, so the
+      selection is never on one (the caret takes the focus and Enter). In
+      the Library's hierarchy a compartment is closed wherever its
+      container is drawn.
+    (`static/js/list/boxes.js` COL_WIDTH, showTip, section;
+    `static/js/list/model.js` compKey; `static/js/pages/list.js`
+    openColWidth; `static/js/library/hierarchy.js`.)
 
 Not done, deliberately: reordering compartments, selecting several entries at
 once, and importing from or exporting to files.

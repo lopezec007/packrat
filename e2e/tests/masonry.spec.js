@@ -150,6 +150,81 @@ test('within each parent the cards fill the width in columns, a column of severa
   expect(daypack).toEqual(['Main', 'Front Pocket', 'Side Pocket', 'Hygiene Kit']); // the compartments (in the order they were made), then the boxes
 });
 
+test('how wide the columns are to be is set from the list\'s menu, followed as it is changed, and remembered', async ({ page, pack }) => {
+  const list = await pack.list('Width', BIG);
+  await page.setViewportSize({ width: 1750, height: 900 });
+  await openList(page, list);
+  const top = async () => (await parents(page)).find((p) => p.parent === 'top');
+  const widthItem = page.locator('.menu button', { hasText: 'Column width…' });
+  expect(tracksOf(await top())).toEqual({ fit: 3, used: 3 }); // 500px, until it is said otherwise
+
+  // The ⋯ menu says the width in effect, and opens the panel that sets it: a slider and the number.
+  await page.locator('#btn-list-menu').click();
+  await expect(widthItem.locator('.menu-hint')).toHaveText('500px');
+  await widthItem.click();
+  const panel = page.locator('.col-width-panel'), number = panel.locator('#col-width'), range = panel.locator('#col-width-range');
+  await expect(number).toHaveValue('500');
+  await expect(number).toBeFocused();
+  await expect(range).toHaveValue('500');
+  await expect(panel.locator('#col-width-reset')).toBeDisabled();
+  // A width typed is taken as it stands, with the panel still open: fewer, wider columns, which still fill the page.
+  await number.fill('800');
+  let t = await top();
+  expect(t.min).toBe(800);
+  expect(tracksOf(t)).toEqual({ fit: 2, used: 2 });
+  for (const col of t.cols) expect(col[0].w).toBeGreaterThanOrEqual(800);
+  checkParents(await parents(page), 1750);
+  await expect(range).toHaveValue('800');
+  await expect(panel).toBeVisible();
+  // The slider: narrower columns, and more of them.
+  await range.evaluate((e) => { e.value = '340'; e.dispatchEvent(new Event('input', { bubbles: true })); });
+  await expect(number).toHaveValue('340');
+  t = await top();
+  expect(t.min).toBe(340);
+  expect(tracksOf(t).fit).toBeGreaterThan(3);
+  expect(tracksOf(t).used).toBe(tracksOf(t).fit);
+  for (const col of t.cols) expect(col[0].w).toBeGreaterThanOrEqual(340);
+  checkParents(await parents(page), 1750);
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+  // What is no width is not taken (the number is marked, the list stays), and is put right when the box is left.
+  await number.fill('50');
+  await expect(number).toHaveClass(/invalid/);
+  expect((await top()).min).toBe(340);
+  await number.blur();
+  await expect(number).toHaveValue('300');
+  expect((await top()).min).toBe(300);
+  // Wider than the page: one column.
+  await number.fill('2400');
+  t = await top();
+  expect(tracksOf(t)).toEqual({ fit: 1, used: 1 });
+  expect(t.cols.length).toBe(1);
+  // Back to the default.
+  await panel.locator('#col-width-reset').click();
+  await expect(number).toHaveValue('500');
+  await expect(panel.locator('#col-width-reset')).toBeDisabled();
+  expect(tracksOf(await top())).toEqual({ fit: 3, used: 3 });
+
+  // Enter closes the panel; the width is this browser's, for every list, and outlasts the page.
+  await number.fill('760');
+  await number.press('Enter');
+  await expect(panel).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('.pack .pk-boxes').first()).toBeVisible();
+  t = await top();
+  expect(t.min).toBe(760);
+  expect(tracksOf(t)).toEqual({ fit: 2, used: 2 });
+  await page.locator('#btn-list-menu').click();
+  await expect(widthItem.locator('.menu-hint')).toHaveText('760px');
+  await page.keyboard.press('Escape');
+  const other = await pack.list('Width', BIG.slice(0, 20));
+  await openList(page, other);
+  expect((await top()).min).toBe(760);
+  // A phone has one column whatever was asked for.
+  await page.setViewportSize({ width: 400, height: 800 });
+  for (const p of await parents(page)) expect(p.cols.length, `${p.parent} on a phone`).toBeLessThanOrEqual(1);
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+});
+
 test('the columns stay put while a card grows, and change when the cards do', async ({ page, pack }) => {
   const list = await pack.list('Steady', BIG);
   await page.setViewportSize({ width: 1500, height: 900 });

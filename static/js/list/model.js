@@ -39,7 +39,8 @@
 //   tree.links                 the links at the top level: {id, l, roots, links, parent, compartment, root, depth, size, show}
 //   tree.linkById.get(listId)  a link, wherever it is
 //   applyFilter(tree, pred)    sets node.match / node.show on every node
-//   visibleNodes(tree, collapsed, filtering)   the nodes the view draws, in reading order
+//   visibleNodes(tree, collapsed, filtering, closedComps)   the nodes the view draws, in reading order
+//   compKey(rowId, compartmentId)   what a compartment of one container on the list is known by (closedComps)
 //   clashWith(rows, entry)     the row an entry would clash with where it is (or is to be)
 //   copyName(tree, node)       a container's name, with its notes when the list has several of it
 //   above(node)                what a node is drawn inside (through links too); isWithin(node, ancestor)
@@ -180,16 +181,27 @@ export function applyFilter(tree, { words = [], statuses = new Set() } = {}) {
 }
 
 /**
- * The nodes to draw, in order. A collapsed container's contents are left
- * out, except while a filter is on (then every match is in view).
+ * What one compartment of one container on a list is known by: the container's entry and the compartment
+ * (two copies of a container have the same compartments, and each copy's open and close on their own).
  */
-export function visibleNodes(tree, collapsed, filtering = false) {
+export const compKey = (rowId, compartmentId) => `${rowId}:${compartmentId}`;
+
+/**
+ * The nodes to draw, in order. A collapsed container's contents are left
+ * out, and so is what is in a closed compartment of an open one (closedComps:
+ * a set of compKey), except while a filter is on (then every match is in view).
+ */
+export function visibleNodes(tree, collapsed, filtering = false, closedComps = new Set()) {
   const out = [];
+  const shut = (holder, compartment) => !filtering && compartment != null && closedComps.has(compKey(holder.id, compartment));
   function walk(list) {
     for (const n of list) {
       if (!n.show) continue;
       out.push(n);
-      if (filtering || !collapsed.has(n.id)) { walk(n.children); walkLinks(n.links); }
+      if (filtering || !collapsed.has(n.id)) {
+        walk(n.children.filter((c) => !shut(n, c.compartment)));
+        walkLinks(n.links.filter((k) => !shut(n, k.compartment)));
+      }
     }
   }
   function walkLinks(links) {

@@ -3,22 +3,23 @@
 // (list/boxes.js draws it).
 //
 // This module is the controller. It owns the state (the entries, the
-// selection, which containers are closed, the sort order and filter), every
+// selection, which containers and compartments are closed, the sort order
+// and filter, how wide the columns of boxes are to be), every
 // change to the list (which it sends to the server and applies to the
 // state), and the keyboard: the view says where an arrow key leads, and a
 // status's shortcut key gives the selected entry that status. A container's
 // status is its own: nothing here derives it from what is inside.
 //
-// The view is {el, render({rebalance}), showSelection(reveal), key(event) -> handled,
+// The view is {el, render({rebalance}), reflow(), showSelection(reveal), key(event) -> handled,
 // updateRow(id), focusDraft(), destroy()}.
 //
 // Beside the list is its comments panel: notes about the list as a whole, in
 // a sidebar that opens and closes (a strip down the right edge while closed;
 // across the top on a phone). What is typed is saved as it is typed.
 //
-// URL parameter: id (the list). The sort (list/sort.js) and whether the category
-// and storage location are shown are remembered per browser; the closed
-// containers per browser and list.
+// URL parameter: id (the list). The sort (list/sort.js), whether the category
+// and storage location are shown, and the width of the columns are remembered
+// per browser; the closed containers and compartments per browser and list.
 //
 // Printing (the ⋯ menu, or the browser's own Print) prints what is on screen:
 // see @media print in css/list.css.
@@ -29,14 +30,18 @@ import { el, toast, sentence, plural, fold, typingTarget, prefs } from '../util.
 import { icon } from '../icons.js';
 import { menuButton, multiSelect, modal, popover, overlayOpen, promptText, menu as widgetMenu } from '../widgets.js';
 import { statusChip, countByStatus } from '../status.js';
-import { buildTree, applyFilter, visibleNodes, isWithin, above, clashWith, copyName } from '../list/model.js';
+import { buildTree, applyFilter, visibleNodes, isWithin, above, clashWith, copyName, compKey } from '../list/model.js';
 import { normalizeSort, sortButton } from '../list/sort.js';
-import { boxesView } from '../list/boxes.js';
+import { boxesView, COL_WIDTH, normalizeColWidth } from '../list/boxes.js';
 import { openNewList } from '../newlist.js';
 import { openImport } from '../importlists.js';
 import { listCategorySelect, listCategoryName, listSections } from '../listcats.js';
 import { listStatusPick, listStatusName, openListStatusMenu } from '../liststatus.js';
 import { editItemDialog } from '../list/additem.js';
+import { iconSvg } from '../caticons.js';
+
+// What stands for a list's status while it has none: a tag with a plus (Material Design Icons, "tag-plus-outline").
+const NO_STATUS_ICON = 'M6.5 5A1.5 1.5 0 1 0 8 6.5A1.5 1.5 0 0 0 6.5 5M21.41 11.58L12.41 2.58A2 2 0 0 0 11 2H4A2 2 0 0 0 2 4V11A2 2 0 0 0 2.59 12.42L3 12.82A5.62 5.62 0 0 1 5.08 12.08L4 11V4H11L20 13L13 20L11.92 18.92A5.57 5.57 0 0 1 11.18 21L11.59 21.41A2 2 0 0 0 13 22A2 2 0 0 0 14.41 21.41L21.41 14.41A2 2 0 0 0 22 13A2 2 0 0 0 21.41 11.58M10 19H7V22H5V19H2V17H5V14H7V17H10Z';
 
 export async function mount(ctx) {
   const id = Number(ctx.params.get('id'));
@@ -65,6 +70,8 @@ export async function mount(ctx) {
     visible: [],          // the nodes that are drawn, in reading order
     selected: null,       // an entry's id
     collapsed: new Set(prefs.get(`closed.${id}`, [])), // the containers that are closed, by their entries' ids
+    // The compartments that are closed: of one container on the list each (list/model.js compKey).
+    closedComps: new Set(prefs.get(`closed.comps.${id}`, [])),
     sort: normalizeSort(prefs.get('list.sort')), // [{key, dir}] in order; empty = by name (list/sort.js)
     words: [],
     statusFilter: new Set(),
@@ -72,6 +79,8 @@ export async function mount(ctx) {
     matches: 0,
     adding: null,         // {container: its entry's id | null, compartment: id | null} while the add-entry row is open
     showMeta: prefs.get('list.meta', true) !== false, // each entry's category and storage location are shown
+    // How wide a column of boxes is to be, in pixels: as many columns as fit at that width share the page's (list/boxes.js).
+    colWidth: normalizeColWidth(prefs.get('list.colwidth')),
   };
   ctx.setTitle(st.list.name);
 
@@ -92,6 +101,9 @@ export async function mount(ctx) {
   /** Is the same item, with the same notes, already in this container (its entry's id; null = the top level)? */
   const taken = (node, container) => clashWith(st.rows, { ...node.row, parent_id: container }) != null;
   const saveCollapsed = () => prefs.set(`closed.${id}`, [...st.collapsed]);
+  const saveClosedComps = () => prefs.set(`closed.comps.${id}`, [...st.closedComps]);
+  /** Have a compartment open (something was put in it, or is about to be). */
+  const openCompartment = (container, compartment) => { if (container != null && compartment != null && st.closedComps.delete(compKey(container, compartment))) saveClosedComps(); };
   /** A container on the list, by its entry's id (undefined for anything else). */
   // (A linked list's container is not one: nothing is put into it from here.)
   const containerNode = (rowId) => { const n = st.tree.nodes.get(rowId); return n?.item?.is_container && n.row.linked == null ? n : undefined; };
@@ -101,20 +113,26 @@ export async function mount(ctx) {
     st.tree = buildTree([...st.rows, ...st.linkedRows], st.sort, st.linked);
     st.filtering = st.words.length > 0 || st.statusFilter.size > 0;
     st.matches = applyFilter(st.tree, { words: st.words, statuses: st.statusFilter });
-    st.visible = visibleNodes(st.tree, st.collapsed, st.filtering);
+    st.visible = visibleNodes(st.tree, st.collapsed, st.filtering, st.closedComps);
     // The add-entry row needs its place to still be there.
     if (st.adding && st.adding.container != null && !containerNode(st.adding.container)) st.adding = null;
     if (st.adding && st.adding.compartment != null && ref.by.compartments.get(st.adding.compartment)?.item_id !== containerNode(st.adding.container)?.row.item_id) st.adding.compartment = null;
     // A container that is gone is no longer closed (its entry's id is not used again).
     for (const rowId of st.collapsed) if (!st.tree.nodes.has(rowId)) st.collapsed.delete(rowId);
+    // Nor is a compartment closed whose container is gone, or is no longer its container's.
+    for (const key of st.closedComps) {
+      const [rowId, compartment] = key.split(':').map(Number);
+      if (ref.by.compartments.get(compartment)?.item_id !== st.tree.nodes.get(rowId)?.row.item_id) st.closedComps.delete(key);
+    }
     reselect(before);
   }
 
   /**
    * Keep the selection on an entry that is drawn, so a status key never
    * changes something out of sight: an entry inside a container that is now
-   * closed hands the selection to that container; one that is gone, or no
-   * longer passes the filter, to the entry that came after it (or before).
+   * closed, or in a compartment that is, hands the selection to that container
+   * (the nearest one around it that is drawn); one that is gone, or no longer
+   * passes the filter, to the entry that came after it (or before).
    */
   function reselect(before) {
     if (st.selected == null) return;
@@ -122,7 +140,7 @@ export async function mount(ctx) {
     if (!inView.has(st.selected)) {
       const node = st.tree.nodes.get(st.selected);
       let home = null;
-      if (node && node.show) for (let p = node.parent; p && home == null; p = p.parent) if (inView.has(p.id)) home = p.id;
+      if (node && node.show) for (let p = above(node); p && home == null; p = above(p)) if (inView.has(p.id)) home = p.id;
       if (home == null) {
         const i = before.indexOf(st.selected);
         if (i >= 0) home = before.slice(i + 1).find((x) => inView.has(x)) ?? before.slice(0, i).reverse().find((x) => inView.has(x)) ?? null;
@@ -236,7 +254,22 @@ export async function mount(ctx) {
       render();
     },
 
-    expandAll() { st.collapsed.clear(); saveCollapsed(); render({ rebalance: true }); },
+    /**
+     * Open or close a compartment of a container on the list (open: true/false; omitted = the other state).
+     * What is selected inside one that closes hands the selection to the container (reselect).
+     */
+    toggleCompartment(node, compartment, open) {
+      const key = compKey(node.id, compartment);
+      const isOpen = !st.closedComps.has(key);
+      const want = open ?? !isOpen;
+      if (want === isOpen) return;
+      if (want) st.closedComps.delete(key); else st.closedComps.add(key);
+      saveClosedComps();
+      render();
+    },
+
+    /** Everything open: the containers, and their compartments. */
+    expandAll() { st.collapsed.clear(); st.closedComps.clear(); saveCollapsed(); saveClosedComps(); render({ rebalance: true }); },
 
     collapseAll() {
       for (const n of st.tree.containers) if (n.children.length || n.links.length) st.collapsed.add(n.id);
@@ -305,6 +338,7 @@ export async function mount(ctx) {
     startAdd(container = null, compartment = null) {
       if (!statuses().length) { toast('There are no statuses yet: add one under Settings first.'); return; }
       if (container != null && st.collapsed.delete(container)) saveCollapsed();
+      openCompartment(container, compartment);
       st.adding = { container, compartment: container == null ? null : compartment };
       render();
       view().focusDraft();
@@ -354,6 +388,7 @@ export async function mount(ctx) {
         return;
       }
       if (container != null && st.collapsed.delete(container)) saveCollapsed();
+      openCompartment(container, compartment);
       st.selected = rowId;
       render();
       view().showSelection(true);
@@ -407,6 +442,7 @@ export async function mount(ctx) {
       }
       if (container != null) st.collapsed.delete(container);
       saveCollapsed();
+      openCompartment(container, compartment);
       render();
     },
 
@@ -567,8 +603,11 @@ export async function mount(ctx) {
     label: 'Status…', hint: '', title: 'How far along the list is: “In-Progress”, “Final”…',
     onClick: () => openListStatusMenu(menu, { value: st.list.list_status_id, align: 'right', onPick: setListStatus, onEdited: afterStatusesEdited }),
   };
+  // (Its hint is the width in effect: syncToolbar.)
+  const widthItem = { label: 'Column width…', hint: '', title: 'How wide the columns of boxes are to be: as many as fit at that width share the page', onClick: openColWidth };
   const menu = menuButton(icon('more'), [
     metaItem,
+    widthItem,
     { label: 'Print…', onClick: () => window.print() },
     { label: 'Rename…', onClick: renameList },
     { label: 'Category…', onClick: setCategory },
@@ -579,13 +618,16 @@ export async function mount(ctx) {
     { label: 'Import other lists…', onClick: importLists },
     { label: 'New list from this one…', onClick: () => openNewList({ lists, sources: [st.list.id], name: `Copy of ${st.list.name}`, category: st.list.list_category_id, onCreated: (l) => ctx.navigate(`#/list?id=${l.id}`) }) },
     { label: 'Delete this list…', onClick: deleteList },
-  ], { id: 'btn-list-menu', 'aria-label': 'List actions', title: 'Show or hide details, print, rename, category, import, copy, delete…' });
+  ], { id: 'btn-list-menu', 'aria-label': 'List actions', title: 'Show or hide details, column width, print, rename, category, import, copy, delete…' });
 
-  // The list's own status (liststatus.js), beside its name: shown while it has one, and the button that
-  // changes it. (Without one there is nothing here: the ⋯ menu's "Status…" gives it one.)
-  const listStatus = listStatusPick({ value: st.list.list_status_id, label: 'Status of this list', cls: 'toolbar-ls', onChange: setListStatus, onEdited: afterStatusesEdited });
+  // The list's own status (liststatus.js), beside its name, and the button that changes it. A list without
+  // one has the button all the same, as a tag still to be written: it is how the list is given its first.
+  // (The ⋯ menu's "Status…" opens the same choices.)
+  const listStatus = listStatusPick({
+    value: st.list.list_status_id, label: 'Status of this list', cls: 'toolbar-ls', onChange: setListStatus, onEdited: afterStatusesEdited,
+    none: () => [el('span', { class: 'cat-icon' }, iconSvg(NO_STATUS_ICON)), el('span', { class: 'ls-name' }, 'No status')],
+  });
   listStatus.el.id = 'list-status';
-  listStatus.el.hidden = st.list.list_status_id == null;
 
   ctx.toolbar.append(
     switcher, listStatus.el,
@@ -595,9 +637,9 @@ export async function mount(ctx) {
 
   function syncToolbar() {
     metaItem.label = st.showMeta ? 'Hide category and storage location' : 'Show category and storage location';
+    widthItem.hint = `${st.colWidth}px`;
     statusItem.hint = listStatusName(st.list.list_status_id) || 'none';
     listStatus.set(st.list.list_status_id);
-    listStatus.el.hidden = listStatus.value == null;
     printTitle.replaceChildren(
       el('h1', {}, st.list.name),
       el('p', { class: 'print-sub' }, [
@@ -735,6 +777,51 @@ export async function mount(ctx) {
       st.list = { ...st.list, list_status_id: d.list_status_id ?? null };
     } catch (e) { toast(sentence(e.message)); }
     syncToolbar();
+  }
+
+  // How wide the columns of boxes are to be (list/boxes.js COL_WIDTH): a slider and a box for the number, in a
+  // panel under the ⋯ button that leaves the list in view. The list follows as the width is changed; the
+  // choice is this browser's, for every list.
+  function openColWidth() {
+    const { min, max, most, step, initial } = COL_WIDTH;
+    const range = el('input', { type: 'range', id: 'col-width-range', min, max, step, 'aria-label': 'Column width' });
+    const number = el('input', { type: 'number', id: 'col-width', min, max: most, step, inputmode: 'numeric', 'aria-label': 'Column width, in pixels' });
+    const reset = el('button', { type: 'button', id: 'col-width-reset', title: `Back to ${initial} pixels`, onClick: () => apply(initial) }, `Default (${initial}px)`);
+    let frame = 0;
+    /** Take a width: `from` is the control it was set with, which is left as it is while it is being used. */
+    function apply(px, from = null) {
+      const w = normalizeColWidth(px);
+      if (from !== range) range.value = String(Math.min(w, max));
+      if (from !== number) number.value = String(w);
+      number.classList.remove('invalid');
+      reset.disabled = w === initial;
+      if (w === st.colWidth) return;
+      st.colWidth = w;
+      if (w === initial) prefs.remove('list.colwidth'); else prefs.set('list.colwidth', w);
+      widthItem.hint = `${w}px`;
+      // (A slider says where it is many times a second: the columns are worked out once a frame.)
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => view().reflow());
+    }
+    range.addEventListener('input', () => apply(range.value, range));
+    // A number still being typed ("6", on the way to "640") is not a width yet: taken as it stands once it is
+    // one, and put right when the box is left.
+    number.addEventListener('input', () => {
+      const v = Number(number.value);
+      const ok = number.value.trim() !== '' && Number.isFinite(v) && v >= min && v <= most;
+      number.classList.toggle('invalid', !ok);
+      if (ok) apply(v, number);
+    });
+    number.addEventListener('change', () => apply(number.value.trim() === '' ? st.colWidth : number.value));
+    number.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(number.value.trim() === '' ? st.colWidth : number.value); close(); } });
+    const close = popover(menu, el('div', { class: 'col-width-panel' },
+      el('label', { class: 'col-width-title', for: 'col-width' }, 'Column width'),
+      el('div', { class: 'col-width-row' }, range, number, el('span', { class: 'muted' }, 'px')),
+      el('p', { class: 'col-width-note muted' }, 'The boxes of a list are set in as many columns as fit at this width. The columns then share the width of the page, so each is this wide or wider; a page narrower than two of them has one.'),
+      reset), { align: 'right' });
+    apply(st.colWidth);
+    number.focus();
+    number.select();
   }
 
   // The category the list is shown under on the Lists page (listcats.js): picked, or made, in a small dialog.

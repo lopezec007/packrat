@@ -5,6 +5,19 @@ shows these entries when a release is installed, so every release adds its
 own: a `## X.Y.Z (date)` line, then `### Changed` and `### Fixed` with one
 plain line per bullet.
 
+## 1.0.0 (2026-12-16)
+
+### Changed
+- How wide the columns of boxes on a list are to be is yours to set: ⋯ › Column width… has a slider and a box for the number, and the list follows as it is changed. The page still has as many columns as fit at that width, sharing the page's own, so a column is that wide or wider. It starts at 500px, as before, and is remembered in the browser for every list.
+- Resting the pointer on an entry of a list shows where its item is stored, each place on a line of its own: also when the row cuts the places short, or the category and storage location are turned off. An item with a warning has it there too, and a name the row cuts short is given in full.
+- A compartment that holds something opens and closes, by the caret in its heading or a double click on the heading. Closed, it is its heading alone, with a chip for each status among the entries directly in it.
+- Which compartments are closed is remembered in the browser, for each list and for each copy of a container. Expand all opens them with the containers; adding or moving something into a closed compartment opens it.
+- In the Library's hierarchy compartments open and close the same way; a closed one says how many items are stored directly in it.
+- The names of a container's compartments line up, whether a compartment has a caret or is empty.
+
+### Fixed
+- A list without a status had no button for it on its own page: the tag beside the list's name was only there once the list had a status, which left the ⋯ menu's Status… as the one way to give it its first. The tag is now always there, an empty one ("No status") while the list has none, and it opens the same choices.
+
 ## 0.10.0 (2026-12-11)
 
 ### Changed

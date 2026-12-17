@@ -1,7 +1,7 @@
 // Compartments (static/js/compartments.js, list/boxes.js): a container's
 // compartments are made in the Library, and on a list what is inside the
 // container can be put in one of them.
-import { test, expect, uid, openList, row, box, compartment, rowNames, moveMenu, saved, toast } from './helpers.js';
+import { test, expect, uid, openList, row, box, compartment, rowNames, selectedName, moveMenu, saved, toast } from './helpers.js';
 
 const refRow = (page, name) => page.locator(`.ref-table .row[data-name="${name}"]`);
 const draft = (page) => page.locator('.pack .row.new');
@@ -185,5 +185,100 @@ test('deleting a compartment leaves what was in it in the container', async ({ p
   await dialog.locator('.modal-foot button').click();
   await openList(page, list);
   await expect(box(page, name).locator('.pk-comp')).toHaveCount(0);
+  await expect(row(page, 'Comb')).toBeVisible();
+});
+
+test('a compartment closes and opens, by itself and with the rest, and the state survives a reload', async ({ page, pack }) => {
+  const list = await pack.list('Comp', [...DAY, ['Hygiene Kit', 'Daypack', { compartment: 'Main' }], ['Comb', 'Hygiene Kit'], ['Power Bank', 'Daypack', { compartment: 'Main', status: 'Packed' }]]);
+  await openList(page, list);
+  const main = compartment(page, 'Daypack', 'Main'), front = compartment(page, 'Daypack', 'Front Pocket'), side = compartment(page, 'Daypack', 'Side Pocket');
+  // One that holds something has a caret; an empty one has nothing to close.
+  await expect(main.locator('.pk-comp-head .caret')).toHaveAttribute('aria-expanded', 'true');
+  await expect(front.locator('.pk-comp-head .caret')).toHaveAttribute('aria-label', 'Close Front Pocket of Daypack');
+  await expect(side.locator('.pk-comp-head .caret')).toHaveCount(0);
+  await expect(main.locator('.pk-comp-head .inside')).toHaveCount(0);
+
+  // Closed: its heading alone, which says what is directly in it, by status. The other compartments stay as they are.
+  await row(page, 'Comb').locator('.item-name').click();
+  expect(await selectedName(page)).toBe('Comb');
+  const tall = (await main.boundingBox()).height;
+  await main.locator('.pk-comp-head .caret').click();
+  await expect(main).toHaveClass(/closed/);
+  await expect(main.locator('.pk-comp-head .caret')).toHaveAttribute('aria-expanded', 'false');
+  await expect(main.locator('.row.entry')).toHaveCount(0);
+  expect((await main.boundingBox()).height).toBeLessThan(tall / 2);
+  expect(await rowNames(page)).toEqual(['Daypack', 'Passport', 'Socks']);
+  await expect(main.locator('.inside')).toHaveAttribute('title', /^Directly inside Main of Daypack: 2 In Storage Location, 1 Packed\. \(And 1 entry inside the containers in it\.\)$/);
+  expect(await main.locator('.inside-chip .inside-count').allTextContents()).toEqual(['2', '1']);
+  await expect(row(page, 'Passport')).toBeVisible();
+  // What was selected in it is out of sight: the selection is the container's, and the arrow keys pass the closed compartment by.
+  expect(await selectedName(page)).toBe('Daypack');
+  await page.keyboard.press('ArrowDown');
+  expect(['Passport', 'Socks']).toContain(await selectedName(page));
+
+  // Remembered, for this list.
+  await page.reload();
+  await expect(row(page, 'Passport')).toBeVisible();
+  await expect(main).toHaveClass(/closed/);
+  await expect(row(page, 'Camera')).toHaveCount(0);
+  // A double click on the heading opens it again (and closes it); the keyboard presses the caret, which keeps the focus.
+  await main.locator('.pk-comp-name').dblclick();
+  await expect(row(page, 'Camera')).toBeVisible();
+  await expect(main).not.toHaveClass(/closed/);
+  await main.locator('.pk-comp-head .caret').focus();
+  await page.keyboard.press('Enter');
+  await expect(row(page, 'Camera')).toHaveCount(0);
+  await expect(main.locator('.pk-comp-head .caret')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(row(page, 'Camera')).toBeVisible();
+  await main.locator('.pk-comp-head .caret').click();
+  await expect(row(page, 'Camera')).toHaveCount(0);
+
+  // While a filter is on every match is in view, and nothing closes; afterwards it is closed as it was.
+  await page.locator('.filter-box').fill('camera');
+  await expect(row(page, 'Camera')).toBeVisible();
+  await expect(main.locator('.pk-comp-head .caret')).toBeDisabled();
+  await page.locator('.filter-box').fill('');
+  await expect(row(page, 'Camera')).toHaveCount(0);
+
+  // Adding to a closed compartment opens it; so does moving something into it.
+  await front.locator('.pk-comp-head .caret').click();
+  await expect(row(page, 'Passport')).toHaveCount(0);
+  await front.locator('.add-to-compartment').click();
+  await expect(front.locator('.row.new')).toBeVisible();
+  await expect(row(page, 'Passport')).toBeVisible();
+  await page.keyboard.press('Escape');
+  const done = saved(page);
+  await row(page, 'Socks').locator('.item-name').dragTo(main.locator('.pk-comp-name'));
+  await done;
+  expect((await pack.fetch(list.id)).entry('Socks')).toMatchObject({ container: 'Daypack', compartment: 'Main' });
+  await expect(main).not.toHaveClass(/closed/);
+  await expect(main.locator('.row.entry[data-name="Socks"]')).toBeVisible();
+
+  // Expand all opens the compartments with the containers; Collapse all closes the containers around them.
+  await main.locator('.pk-comp-head .caret').click();
+  await front.locator('.pk-comp-head .caret').click();
+  expect(await rowNames(page)).toEqual(['Daypack']);
+  await page.locator('#btn-expand-all').click();
+  expect(await rowNames(page)).toEqual(['Daypack', 'Hygiene Kit', 'Comb', 'Camera', 'Power Bank', 'Socks', 'Passport']);
+  await page.locator('#btn-collapse-all').click();
+  await expect(box(page, 'Daypack')).toHaveClass(/closed/);
+  await expect(box(page, 'Daypack').locator('.pk-comp')).toHaveCount(0);
+});
+
+test('two copies of a container open and close their compartments each on its own', async ({ page, pack }) => {
+  const list = await pack.list('Comp');
+  const add = async (data) => { const r = await page.request.post(`/api/lists/${list.id}/contents`, { data }); expect(r.status(), await r.text()).toBe(201); return r.json(); };
+  const main = pack.compartmentId('Daypack', 'Main');
+  const his = await add({ item_id: pack.itemId('Daypack'), notes: 'his' });
+  const hers = await add({ item_id: pack.itemId('Daypack'), notes: 'hers' });
+  await add({ item_id: pack.itemId('Camera'), parent_id: his.id, compartment_id: main });
+  await add({ item_id: pack.itemId('Comb'), parent_id: hers.id, compartment_id: main });
+  await openList(page, list);
+  const mainOf = (id) => page.locator(`.pk-comp[data-container="${id}"][data-name="Main"]`);
+  await mainOf(his.id).locator('.pk-comp-head .caret').click();
+  await expect(mainOf(his.id)).toHaveClass(/closed/);
+  await expect(mainOf(hers.id)).not.toHaveClass(/closed/);
+  await expect(row(page, 'Camera')).toHaveCount(0);
   await expect(row(page, 'Comb')).toBeVisible();
 });

@@ -6,25 +6,33 @@
 // (list/masonry.js), and under them, where there is room, the items packed
 // straight into it, as a list with all their fields: quantity and unit, category, where the item is
 // stored, status and notes. A container's compartments are drawn as plain
-// boxes of their own inside it, ahead of what is in no compartment. Every
+// boxes of their own inside it, ahead of what is in no compartment; one that
+// holds something opens and closes by the caret in its heading, and closed is
+// its heading alone, with a chip for each status found in it. Every
 // row is tinted by its status, so the page reads as a map of what is packed
 // and what is not; each level of containers is framed and headed more
 // lightly than the one around it. (The layout is the one Squirrel's budget
 // item picker uses, with lists in place of its chips.)
 //
 //   const v = boxesView(st, act);     st and act are the controller's (pages/list.js)
-//   v.el, v.render(), v.showSelection(reveal), v.updateRow(id), v.key(event), v.focusDraft(), v.destroy()
+//   v.el, v.render(), v.reflow(), v.showSelection(reveal), v.updateRow(id), v.key(event), v.focusDraft(), v.destroy()
 //
 // The cards of one parent (the boxes and compartments inside a container,
 // or the top level) are in columns, each card directly under the one before
 // it in its column; a card much taller than the others gets a column several
 // tracks wide to itself, with what is in it in that many columns of its own
-// (list/masonry.js says how they are chosen and when they stay put).
+// (list/masonry.js says how they are chosen and when they stay put). How wide
+// a column is to be is the reader's to say (st.colWidth, COL_WIDTH below):
+// the page has as many columns as fit at that width, and they share its own,
+// so the width asked for is the narrowest a column gets beside another.
 //
 // A row lays its fields out in one line when its box (or its column of rows)
 // is wide enough and in two when it is not (css/list.css). Before an item's
 // name stands its category's icon, if the category has one.
 // st.showMeta turns the category and storage location (the places an item is stored in) off.
+// Whether they are shown or not, and however short the row cuts them, resting
+// the pointer on a row says where its item is stored, each place on a line of
+// its own ("where an item is stored" below).
 //
 // Quantity, unit and notes are live controls that save when they change.
 // While one has the focus the arrow keys and status keys belong to it; Enter
@@ -58,15 +66,15 @@
 // text boxes' values as plain text that can wrap (.print-text), the boxes in
 // reading order (put back on beforeprint, list/masonry.js "Paper").
 
-import { ref, nameOf, statuses, defaultStatus, statusColor, compartmentsOf, placesText, categoryIcon } from '../state.js';
+import { ref, nameOf, statuses, defaultStatus, statusColor, compartmentsOf, placesText, placesOf, categoryIcon } from '../state.js';
 import { el, toast, plural, byText, fold, contrastText } from '../util.js';
 import { icon } from '../icons.js';
-import { combo } from '../widgets.js';
+import { combo, overlayOpen } from '../widgets.js';
 import { statusChip, statusById } from '../status.js';
 import { newItemDialog } from './additem.js';
 import { itemMarks, hasWarning } from '../itemmarks.js';
 import { masonry } from './masonry.js';
-import { clashWith, copyName } from './model.js';
+import { clashWith, copyName, compKey } from './model.js';
 
 // Something that moves what is on the page (a row getting taller) waits for a click that is under way to end:
 // between the press and the release, what the pointer is on must stay under it, or the click goes elsewhere.
@@ -77,6 +85,20 @@ const released = () => { pressed = false; if (held.length) setTimeout(() => held
 window.addEventListener('pointerdown', () => { pressed = true; }, true);
 for (const type of ['pointerup', 'pointercancel', 'dragstart', 'dragend', 'blur']) window.addEventListener(type, released, true);
 function afterClick(fn) { if (pressed) held.push(fn); else fn(); }
+
+/**
+ * How wide a column of boxes is to be, in pixels (st.colWidth; the stylesheet's --card-min, which the layout
+ * reads): `initial` until the reader says otherwise, from `min` (less, and a row has no room for its fields)
+ * to `most`; the slider that sets it goes up to `max`, and in steps of `step`.
+ */
+export const COL_WIDTH = { initial: 500, min: 300, max: 1600, most: 4000, step: 10 };
+
+/** A width within those bounds, from whatever was stored or typed (anything that is no number: the initial one). */
+export function normalizeColWidth(value) {
+  const n = typeof value === 'string' && value.trim() === '' ? NaN : Number(value);
+  if (value == null || !Number.isFinite(n)) return COL_WIDTH.initial;
+  return Math.min(COL_WIDTH.most, Math.max(COL_WIDTH.min, Math.round(n / COL_WIDTH.step) * COL_WIDTH.step));
+}
 
 export function boxesView(st, act) {
   const root = el('div', { class: 'pack', role: 'tree' });
@@ -124,6 +146,9 @@ export function boxesView(st, act) {
    * to report. The statuses' names show where there is room (css/list.css);
    * the tooltip always says them. (.inside-total, the number of entries inside
    * at every depth, is what paper shows instead.)
+   *
+   * n: a container's node, or as much of one for a compartment (compartmentInside): {name, children,
+   * links, size}.
    */
   function insideChips(n) {
     const counts = new Map();
@@ -132,7 +157,7 @@ export function boxesView(st, act) {
     const deeper = n.size - n.children.length;
     return el('span', {
       class: 'inside',
-      title: `Directly inside ${n.name}: ${present.map((s) => `${counts.get(s.id)} ${s.name}`).join(', ')}.`
+      title: (present.length ? `Directly inside ${n.name}: ${present.map((s) => `${counts.get(s.id)} ${s.name}`).join(', ')}.` : `Nothing is directly inside ${n.name}.`)
         + (deeper ? ` (And ${plural(deeper, 'entry', 'entries')} inside the containers${n.links.length ? ' and linked lists' : ''} in it.)` : ''),
     },
       present.map((s) => el('span', { class: 'inside-chip', style: `--c: ${s.color}; --t: ${contrastText(s.color)}`, dataset: { status: s.id } },
@@ -165,8 +190,9 @@ export function boxesView(st, act) {
       caret,
       container ? el('span', { class: 'box-mark', title: 'A container: other items can be packed inside it' }, icon('box', { size: 14 })) : null,
       categoryIcon(n.item?.item_category_id),
-      // (An item with a warning is drawn in red; the sign after its name says what the warning is.)
-      el('span', { class: 'item-name', title: n.item?.warnings ? `${n.name}: ${n.item.warnings}` : n.name, dataset: n.item?.warnings ? { warning: n.item.warnings } : {} }, n.name),
+      // (An item with a warning is drawn in red; the sign after its name says what the warning is. The name
+      // in full, should the row cut it short, is in what shows under the pointer: showTip.)
+      el('span', { class: 'item-name', dataset: n.item?.warnings ? { warning: n.item.warnings } : {} }, n.name),
       ...itemMarks(n.item),
       asLink ? el('a', {
         class: 'pk-link-pill', href: `#/list?id=${asLink.id}`, draggable: 'false',
@@ -245,7 +271,7 @@ export function boxesView(st, act) {
       el('div', { class: 'qty ed' }, qty, unit, qtyText),
       el('div', { class: 'meta' },
         el('span', { class: 'category', title: `Category: ${category}` }, category),
-        el('span', { class: 'location', title: `Stored in: ${location || 'nowhere'}` }, location)),
+        el('span', { class: 'location' }, location)),
       // (On paper the chip gives way to a box to tick.)
       el('div', { class: 'status' }, chip, el('span', { class: 'print-check', 'aria-hidden': 'true' })),
       el('div', { class: 'notes ed' }, notes, notesText),
@@ -469,28 +495,68 @@ export function boxesView(st, act) {
    */
   const list = (rows, draftEl = null, { tail = false } = {}) => el('div', { class: `pk-list${tail ? ' pk-tail' : ''}`, role: 'group' }, draftEl, rows.map(entryRow));
 
+  /** Is this compartment of a container drawn open? (Every match is in view while a filter is on.) */
+  const compartmentOpen = (n, c) => st.filtering || !st.closedComps.has(compKey(n.id, c.id));
+
+  /**
+   * What is in a closed compartment, in brief, as a container's heading says what is in it (insideChips):
+   * a chip for each status among the entries directly in it. A compartment that only holds linked lists
+   * has no entry of its own to make a chip of, and says how many entries those have.
+   */
+  function compartmentInside(n, c, kids, links) {
+    const size = kids.reduce((sum, k) => sum + 1 + k.size, 0) + links.reduce((sum, k) => sum + k.size, 0);
+    const chips = insideChips({ name: `${c.name} of ${n.name}`, children: kids, links, size });
+    return kids.length ? chips : [el('span', { class: 'pk-comp-count' }, plural(size, 'entry', 'entries')), chips];
+  }
+
   /**
    * One compartment of a container: a plain box with the compartment's name,
-   * holding the containers and the items that are in it.
+   * holding the containers and the items that are in it. One that holds
+   * something opens and closes (the caret in its heading, or a double click
+   * on the heading): closed, it is its heading alone, which then says in
+   * brief what is in it. (The add-entry row is drawn in it either way: it is
+   * opened to add to, and may be closed again over what is being typed.)
    */
   function section(n, c, kids, draftFor) {
-    const boxes = kids.filter(isContainer), items = kids.filter((k) => !isContainer(k));
     const links = linksIn(n).filter((k) => k.compartment === c.id);
+    const holds = kids.length > 0 || links.length > 0;
+    const open = compartmentOpen(n, c);
+    const shown = open ? kids : [];
+    const boxes = shown.filter(isContainer), items = shown.filter((k) => !isContainer(k));
+    const shownLinks = open ? links : [];
     const adding = isAdding(n.id, c.id);
     if (adding) draft = draftFor(n.id, c.id);
+    const toggle = (e) => {
+      // (Drawn again, the caret that was pressed is a new one. Pressed with the keyboard, it keeps the focus;
+      // clicked, it gives the keys back to the list, as a container's does.)
+      const byKey = e.type === 'click' && e.detail === 0;
+      act.toggleCompartment(n, c.id);
+      if (byKey) root.querySelector(`.pk-comp[data-container="${n.id}"][data-compartment="${c.id}"] > .pk-comp-head > .caret`)?.focus({ preventScroll: true });
+    };
+    const head = el('div', { class: 'pk-comp-head' },
+      holds ? el('button', {
+        type: 'button', class: 'caret', 'aria-expanded': String(open), disabled: st.filtering,
+        'aria-label': open ? `Close ${c.name} of ${n.name}` : `Open ${c.name} of ${n.name}`,
+        title: st.filtering ? 'Every match is shown while the filter is on' : open ? 'Close' : 'Open',
+        onClick: (e) => { e.stopPropagation(); toggle(e); },
+      }) : el('span', { class: 'caret-space' }), // (the names of a container's compartments line up, as its rows' do)
+      el('span', { class: 'pk-comp-name', title: `A compartment of ${n.name}` }, c.name),
+      !holds ? el('span', { class: 'pk-comp-empty' }, 'empty') : open ? null : compartmentInside(n, c, kids, links),
+      n.row.linked != null ? null : el('button', {
+        type: 'button', class: 'add-here add-to-compartment', title: `Add an item to ${c.name}`, 'aria-label': `Add an item to ${c.name} of ${n.name}`,
+        onClick: (e) => { e.stopPropagation(); act.startAdd(n.id, c.id); },
+      }, icon('plus', { size: 14 })));
+    if (holds) head.addEventListener('dblclick', (e) => { if (!st.filtering && !e.target.closest('button')) toggle(e); });
     // (container: the entry of the container this is a compartment of. Two copies of a container have the
     // same compartments, so what the layout remembers a compartment's cards by names the copy too.)
-    return el('section', { class: 'pk-comp', 'aria-label': `${c.name} of ${n.name}`, dataset: { compartment: c.id, name: c.name, container: n.id, key: `k${c.id}` } },
-      el('div', { class: 'pk-comp-head' },
-        el('span', { class: 'pk-comp-name', title: `A compartment of ${n.name}` }, c.name),
-        kids.length || links.length ? null : el('span', { class: 'pk-comp-empty' }, 'empty'),
-        n.row.linked != null ? null : el('button', {
-          type: 'button', class: 'add-here add-to-compartment', title: `Add an item to ${c.name}`, 'aria-label': `Add an item to ${c.name} of ${n.name}`,
-          onClick: (e) => { e.stopPropagation(); act.startAdd(n.id, c.id); },
-        }, icon('plus', { size: 14 }))),
+    return el('section', {
+      class: `pk-comp${holds && !open && !adding ? ' closed' : ''}`, 'aria-label': `${c.name} of ${n.name}`,
+      dataset: { compartment: c.id, name: c.name, container: n.id, key: `k${c.id}` },
+    },
+      head,
       adding ? list([], draft.el) : null,
-      boxes.length || links.length ? el('div', { class: 'pk-boxes', dataset: { parent: `c${n.id}k${c.id}` } }, boxes.map((b) => box(b, draftFor)), links.map(linkBox)) : null,
-      items.length ? list(items, null, { tail: boxes.length > 0 || links.length > 0 }) : null);
+      boxes.length || shownLinks.length ? el('div', { class: 'pk-boxes', dataset: { parent: `c${n.id}k${c.id}` } }, boxes.map((b) => box(b, draftFor)), shownLinks.map(linkBox)) : null,
+      items.length ? list(items, null, { tail: boxes.length > 0 || shownLinks.length > 0 }) : null);
   }
 
   /**
@@ -588,6 +654,7 @@ export function boxesView(st, act) {
 
   /** Draw the list. {rebalance}: work every parent's columns out afresh (see list/masonry.js). */
   function render({ rebalance = false } = {}) {
+    hideTip();
     rowEls = new Map();
     // The add-entry row outlives a redraw (what was typed into it stays), as long as it is for the same place.
     const kept = draft && st.adding && draft.container === st.adding.container && draft.compartment === (st.adding.compartment ?? null) ? draft : null;
@@ -618,6 +685,7 @@ export function boxesView(st, act) {
 
     root.setAttribute('aria-label', st.list.name);
     root.classList.toggle('no-meta', !st.showMeta);
+    root.style.setProperty('--card-min', `${st.colWidth}px`);
     if (!st.rows.length && !st.linked.length && !st.adding) {
       root.replaceChildren(el('div', { class: 'empty list-empty' },
         el('p', {}, 'This list is empty.'),
@@ -648,8 +716,90 @@ export function boxesView(st, act) {
     const n = st.tree.nodes.get(rowId);
     const old = rowEls.get(rowId);
     if (!n || !old) return;
+    hideTip();
     old.replaceWith(entryRow(n));
   }
+
+  /**
+   * The columns worked out again for the width they are now to be (st.colWidth), with what is drawn left as
+   * it is: the cards are moved, nothing is redrawn, so a slider can be followed as it goes.
+   */
+  function reflow() {
+    hideTip();
+    root.style.setProperty('--card-min', `${st.colWidth}px`);
+    if (!root.isConnected || printing.matches) return;
+    const focused = root.contains(document.activeElement) ? document.activeElement : null;
+    cards.layout(root, { rebalance: true });
+    laidOutAt = root.clientWidth;
+    if (focused && focused.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
+  }
+
+  // ---------------------------------------------------------------- where an item is stored, under the pointer
+  //
+  // Resting the pointer on an entry shows where its item is stored when it is not in use: every place, each
+  // on a line of its own (under the item's name in full, where the row cuts it short, and its warning, if it
+  // has one). The row itself has
+  // room for a line of that at most, cut short, and none at all while the category and storage location are
+  // turned off. It is for a mouse (a finger does not rest on a thing without pressing it); it stays out of
+  // the way of the row's own controls and of what has a tooltip of its own (the category, the chips), goes
+  // when the pointer leaves the row, and at anything else that happens: a press, a key, a scroll, a redraw.
+
+  const TIP_DELAY = 350; // ms the pointer rests on a row before it shows
+  const tip = el('div', { class: 'pk-tip', role: 'tooltip' });
+  let tipRow = null; // the row the pointer is resting on
+  let tipTimer = 0;
+  let tipX = 0;      // where the pointer is, across the window
+
+  function hideTip() {
+    clearTimeout(tipTimer);
+    tipTimer = 0;
+    tipRow = null;
+    tip.remove();
+  }
+
+  function showTip(rowEl) {
+    tipTimer = 0;
+    const n = st.tree.nodes.get(Number(rowEl.dataset.id));
+    if (!n || !rowEl.isConnected || dragging || overlayOpen()) { tipRow = null; return; }
+    const places = placesOf(n.item);
+    const nameEl = rowEl.querySelector('.item-name');
+    // (The name only where the row has cut it short: it is the row's own tooltip too.)
+    const cut = !!nameEl && nameEl.scrollWidth > nameEl.clientWidth + 1;
+    tip.replaceChildren(...[
+      cut ? el('div', { class: 'pk-tip-name' }, n.name) : null,
+      n.item?.warnings ? el('div', { class: 'pk-tip-warning' }, n.item.warnings) : null,
+      el('div', { class: 'pk-tip-head' }, places.length ? 'Stored in' : 'Stored in: nowhere yet'),
+      places.length ? el('ul', { class: 'pk-tip-places' }, places.map((p) => el('li', {}, p))) : null,
+    ].filter(Boolean));
+    document.body.append(tip);
+    // Under the row (above it when there is no room below), a little to the right of the pointer, as a
+    // tooltip is: it is over the next row there, but not over the name the pointer is most likely to go to next.
+    const r = rowEl.getBoundingClientRect();
+    const t = tip.getBoundingClientRect();
+    const top = r.bottom + 4 + t.height > window.innerHeight - 8 && r.top - t.height - 4 >= 8 ? r.top - t.height - 4 : r.bottom + 4;
+    tip.style.left = `${Math.max(8, Math.min(tipX + 14, window.innerWidth - t.width - 8))}px`;
+    tip.style.top = `${Math.max(8, top)}px`;
+  }
+
+  root.addEventListener('pointermove', (e) => { tipX = e.clientX; });
+  root.addEventListener('pointerover', (e) => {
+    if (e.pointerType !== 'mouse' || !e.target.closest) return;
+    tipX = e.clientX;
+    const rowEl = e.target.closest('.row.entry:not(.new)');
+    // (Not on a control of the row, nor on what says something else of its own when pointed at.)
+    const other = rowEl ? e.target.closest('input, select, textarea, button, a, [title]') : null;
+    const on = rowEl && !(other && rowEl.contains(other)) ? rowEl : null;
+    if (on === tipRow) return;
+    hideTip();
+    if (!on) return;
+    tipRow = on;
+    tipTimer = setTimeout(() => showTip(on), TIP_DELAY);
+  });
+  root.addEventListener('pointerleave', hideTip);
+  root.addEventListener('pointerdown', hideTip, true);
+  root.addEventListener('dragstart', hideTip, true);
+  window.addEventListener('scroll', hideTip, true);
+  window.addEventListener('keydown', hideTip, true);
 
   // ---------------------------------------------------------------- drag and drop
   //
@@ -861,8 +1011,11 @@ export function boxesView(st, act) {
   window.addEventListener('afterprint', fromPaper);
 
   return {
-    el: root, render, showSelection, updateRow, key, focusDraft,
+    el: root, render, reflow, showSelection, updateRow, key, focusDraft,
     destroy() {
+      hideTip();
+      window.removeEventListener('scroll', hideTip, true);
+      window.removeEventListener('keydown', hideTip, true);
       resized.disconnect();
       cancelAnimationFrame(frame);
       window.removeEventListener('beforeprint', toPaper);

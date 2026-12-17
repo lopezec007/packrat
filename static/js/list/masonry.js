@@ -8,9 +8,10 @@
 //   m.layout(root, {rebalance})   arrange every .pk-boxes under root (call after drawing)
 //   m.paper(root)                 put everything back in reading order, for paper
 //
-// Tracks. A parent is as many tracks wide as fit cards of the width the
-// stylesheet asks for (--card-min on .pk-boxes; the gap is its column-gap),
-// at the top level; inside a card, as many tracks as the card spans. A
+// Tracks. A parent is as many tracks wide as fit cards of the width asked
+// for (--card-min: the stylesheet's, or on a list the reader's own, which
+// list/boxes.js sets on the page; the gap is the parent's column-gap), at
+// the top level; inside a card, as many tracks as the card spans. A
 // column is one track wide, or, holding a single card much taller than its
 // neighbours, several: that card then spans them and lays out what is in it
 // in as many columns of its own (its boxes and compartments as a parent of

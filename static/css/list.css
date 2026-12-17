@@ -41,7 +41,9 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
 
 /* ---------- boxes within boxes ----------
    The cards of one parent (the boxes and compartments inside a container, or
-   the top level) are a masonry: as many tracks as fit cards of --card-min,
+   the top level) are a masonry: as many tracks as fit cards of --card-min
+   (500px, until the reader asks for another width: the list's ⋯ menu, which
+   sets it on .pack; js/list/boxes.js COL_WIDTH),
    each card directly under the one before it in its column, and a card much
    taller than the others alone in a column several tracks wide, with what is
    in it in as many columns (the script puts the cards into the columns,
@@ -52,13 +54,14 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
 /* (It starts at the gap under the title bar, as every page does: <main>'s padding. --view-h is how much
    of the page <main> shows: Burrow's shell keeps it.) */
 .pack {
+  --card-min: 500px;
   min-width: 0;
   /* The page under the boxes is somewhere to click (to select nothing) and to drop (the top level). */
   min-height: calc(var(--view-h, 100vh) - 2 * var(--page-gap) - 8px);
 }
 /* Cards are each as tall as what is in them (not as tall as their neighbours). */
 .pk-boxes {
-  --card-min: 500px; --card-gap: 8px;
+  --card-gap: 8px;
   display: grid; grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr)); gap: var(--card-gap); align-items: start;
 }
 .pk-col { display: flex; flex-direction: column; gap: var(--card-gap); min-width: 0; }
@@ -147,6 +150,15 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
 .pk-comp-head { display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 2px 2px 0; }
 .pk-comp-name { color: var(--header-fg); font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pk-comp-empty { color: var(--fg-muted); font-size: 12px; font-style: italic; }
+/* One that holds something opens and closes by the caret before its name. Closed, it is its heading alone,
+   which then says what is in it: a chip for each status, as a container's heading has (.inside, below). */
+/* (An empty one keeps the caret's room, so that the names of a container's compartments line up.) */
+.pk-comp-head > .caret, .pk-comp-head > .caret-space { margin: 0 -6px 0 -4px; }
+.pk-comp-head > .caret:disabled { opacity: 0.45; cursor: default; }
+.pk-comp-head > .pk-comp-name { flex: 0 1 auto; min-width: 0; }
+.pk-comp-head > .inside { margin-left: 0; }
+.pk-comp-count { flex: 0 0 auto; color: var(--fg-muted); font-size: 12px; white-space: nowrap; }
+.pk-comp.closed { padding-bottom: 2px; }
 /* "Add an item here": the + at the end of a container's heading and of a compartment's is one button, the same
    size and as plain to see in both places (faint until its box is pointed at; never hidden, as a row's other
    actions are until the row is). */
@@ -410,6 +422,32 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
   color: var(--fg-muted); font-size: 13px;
 }
 .pack.drag-on.drop-target .pk-top-drop { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--bg)); }
+
+/* ---------- where an item is stored, under the pointer (js/list/boxes.js showTip) ----------
+   Resting the pointer on an entry: every place its item is stored in, each on a line of its own (after the
+   item's name in full, where the row cuts it short, and its warning). It floats over the page under the row
+   and takes no part in it (the pointer goes through it). */
+.pk-tip {
+  position: fixed; z-index: 50; max-width: min(380px, calc(100vw - 16px)); padding: 7px 11px 8px; pointer-events: none;
+  background: var(--bg); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--pop-shadow);
+  color: var(--fg); font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere;
+}
+.pk-tip-name { font-weight: 650; }
+.pk-tip-warning { --warn: #e0101c; color: var(--warn); white-space: pre-wrap; }
+@media (prefers-color-scheme: dark) { .pk-tip-warning { --warn: #ff5252; } }
+.pk-tip-head { color: var(--fg-muted); font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.pk-tip > * + .pk-tip-head { margin-top: 4px; }
+.pk-tip-places { margin: 0; padding: 0; list-style: none; }
+@media print { .pk-tip { display: none !important; } }
+
+/* The panel that sets how wide the columns of boxes are to be (js/pages/list.js openColWidth): a slider and
+   the number it stands at. */
+.col-width-panel { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; width: 300px; max-width: 100%; }
+.col-width-title { font-size: 11px; font-weight: 600; color: var(--fg-muted); text-transform: uppercase; letter-spacing: 0.02em; }
+.col-width-row { display: flex; align-items: center; gap: 8px; width: 100%; }
+.col-width-row > input[type="range"] { flex: 1 1 auto; min-width: 0; margin: 0; accent-color: var(--accent); }
+.col-width-row > input[type="number"] { flex: 0 0 76px; width: 76px; text-align: right; font-variant-numeric: tabular-nums; }
+.col-width-note { margin: 0; font-size: 12px; line-height: 1.4; }
 
 /* For paper only: a row's tick box (on screen the status chip stands there),
    and the text boxes' values as text that can wrap. */

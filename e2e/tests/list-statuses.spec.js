@@ -87,9 +87,11 @@ test('a status is made with an icon and a colour, given to a list, changed from 
   await menuItem(page, 'No status').click();
   await done;
   await expect(toast(page)).toContainText('has no status now');
-  await expect(tag).toBeHidden();
+  // Without one the tag is still there, to give it one (below); so is the ⋯ menu's Status….
+  await expect(tag).toBeVisible();
+  await expect(tag.locator('.ls-chip')).toHaveCount(0);
+  await expect(tag).toHaveAttribute('title', /none/);
   expect((await pack.fetch(list.id)).list_status_id).toBeNull();
-  // Without one, the ⋯ menu gives it one.
   await page.locator('#btn-list-menu').click();
   await expect(page.locator('.menu button', { hasText: /^Status…/ }).locator('.menu-hint')).toHaveText('none');
   await page.locator('.menu button', { hasText: /^Status…/ }).click();
@@ -121,6 +123,43 @@ test('a status is made with an icon and a colour, given to a list, changed from 
   await dialog.locator('.modal-foot button.primary').click();
   await expect(pick(page, list.name)).toHaveText('—');
   expect((await pack.fetch(list.id)).list_status_id).toBeNull();
+});
+
+test('a list that has no status is given one from its own page, by the tag beside its name', async ({ page, pack }) => {
+  const list = await pack.list('Ls None', [['Sun Hat', null]]);
+  expect((await pack.fetch(list.id)).list_status_id).toBeNull();
+  await openList(page, list);
+  // The tag is there without a status: an empty one, which says so and is the button that gives the list its first.
+  const tag = page.locator('#list-status');
+  await expect(tag).toBeVisible();
+  await expect(tag.locator('.ls-none svg')).toBeVisible();
+  await expect(tag.locator('.ls-chip')).toHaveCount(0);
+  await expect(tag).toHaveAttribute('title', 'Status of this list: none. Click to give it one.');
+  await tag.click();
+  expect(await page.locator('.ls-menu [role="menuitem"] .menu-label').allTextContents()).toEqual(['In-Progress', 'Final', 'No status', 'Edit statuses…']);
+  await expect(menuItem(page, 'No status')).toHaveAttribute('aria-current', 'true');
+  let done = listSaved(page);
+  await menuItem(page, 'In-Progress').click();
+  expect((await done).status()).toBe(200);
+  await expect(toast(page)).toContainText('is now “In-Progress”');
+  await expect(tag.locator('.ls-chip')).toBeVisible();
+  await expect(tag).toHaveAttribute('title', /In-Progress/);
+  expect((await pack.fetch(list.id)).list_status_id).toBe(pack.ref.list_statuses.find((s) => s.name === 'In-Progress').id);
+  // And back to none: the empty tag again.
+  await tag.click();
+  done = listSaved(page);
+  await menuItem(page, 'No status').click();
+  await done;
+  await expect(tag.locator('.ls-none')).toBeVisible();
+  // In a wide window it says what it is; the title bar is one line all the same.
+  await page.setViewportSize({ width: 1900, height: 900 });
+  await expect(tag.locator('.ls-none .ls-name')).toHaveText('No status');
+  await expect(tag.locator('.ls-none .ls-name')).toBeVisible();
+  // On a phone it is there too.
+  await page.setViewportSize({ width: 400, height: 800 });
+  await expect(tag).toBeVisible();
+  await tag.click();
+  await expect(menuItem(page, 'Final')).toBeVisible();
 });
 
 test('on a phone the Lists page keeps the status, as its icon', async ({ page }) => {

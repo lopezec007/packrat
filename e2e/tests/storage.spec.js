@@ -2,7 +2,7 @@
 // server's internal/store/storage.go): the places are container items, an
 // item can be stored in several of them or in none, a place can be stored in
 // another, and a list shows each entry's places.
-import { test, expect, uid, openList, row, rowNames, saved, toast } from './helpers.js';
+import { test, expect, uid, openList, row, rowNames, listMenu, saved, toast } from './helpers.js';
 
 const refRow = (page, name) => page.locator(`.ref-table .row[data-name="${name}"]`);
 const places = (rowLocator) => rowLocator.locator('[data-col="places"] .places-btn');
@@ -115,4 +115,71 @@ test('a list shows every place an entry is stored in, filters and sorts by them'
   const item = await pack.track('items', name);
   expect(item.stored_in.sort()).toEqual([pack.itemId('Car'), pack.itemId('Hall Closet')].sort());
   await expect(row(page, name).locator('.location')).toHaveText('Car, Hall Closet');
+});
+
+test('resting the pointer on an entry shows where its item is stored', async ({ page, pack }) => {
+  const list = await pack.list('Places', [['Car', null], ['Headlamp', 'Car'], ['Socks', 'Car']]);
+  const name = `Kite ${uid()}`;
+  const kite = await pack.createRef('items', { name, item_category_id: pack.ref.item_categories[0].id, is_container: false, warnings: 'Not near power lines' });
+  expect((await page.request.post(`/api/lists/${list.id}/contents`, { data: { item_id: kite.id } })).status()).toBe(201);
+  await openList(page, list);
+  const tip = page.locator('.pk-tip');
+  await expect(tip).toHaveCount(0);
+  // Every place, each on a line of its own. (The name is on the row in full, so it is not said again.)
+  await row(page, 'Headlamp').locator('.item-name').hover();
+  await expect(tip).toBeVisible();
+  await expect(tip.locator('.pk-tip-head')).toHaveText('Stored in');
+  await expect(tip.locator('.pk-tip-name')).toHaveCount(0);
+  expect(await tip.locator('.pk-tip-places li').allTextContents()).toEqual(['Bottom Desk Drawer', 'Camp Bin']);
+  // It is under the row, clear of it, beside the pointer, and inside the window.
+  const r = await row(page, 'Headlamp').boundingBox(), t = await tip.boundingBox();
+  const at = await row(page, 'Headlamp').locator('.item-name').boundingBox();
+  expect(t.y).toBeGreaterThanOrEqual(r.y + r.height);
+  expect(t.x).toBeGreaterThan(at.x + at.width / 2);
+  expect(t.x).toBeLessThan(at.x + at.width / 2 + 40);
+  expect(t.x + t.width).toBeLessThanOrEqual(page.viewportSize().width);
+  // The next row's replaces it; a container is an item too.
+  await row(page, 'Socks').locator('.item-name').hover();
+  await expect(tip.locator('.pk-tip-places li')).toHaveText(['Bedroom Dresser']);
+  await expect(tip).toHaveCount(1);
+  await row(page, 'Car').locator('.item-name').hover();
+  await expect(tip.locator('.pk-tip-places li')).toHaveText(['Driveway']);
+  // Anywhere on the row that says nothing else of its own will do: the place itself, cut short there.
+  await page.mouse.move(2, 400);
+  await expect(tip).toHaveCount(0);
+  await row(page, 'Headlamp').locator('.location').hover();
+  await expect(tip.locator('.pk-tip-places li')).toHaveText(['Bottom Desk Drawer', 'Camp Bin']);
+  // An item stored nowhere says so; its warning is there too.
+  await row(page, name).locator('.item-name').hover();
+  await expect(tip.locator('.pk-tip-head')).toHaveText('Stored in: nowhere yet');
+  await expect(tip.locator('.pk-tip-warning')).toHaveText('Not near power lines');
+  await expect(tip.locator('.pk-tip-places')).toHaveCount(0);
+  // It keeps out of the way: gone when the pointer leaves for one of the row's controls, at a press and at a key.
+  await row(page, 'Headlamp').locator('.item-name').hover();
+  await expect(tip).toBeVisible();
+  await row(page, 'Headlamp').locator('.status-chip').hover();
+  await expect(tip).toHaveCount(0);
+  await row(page, 'Headlamp').locator('.item-name').hover();
+  await expect(tip).toBeVisible();
+  await page.mouse.down();
+  await expect(tip).toHaveCount(0);
+  await page.mouse.up();
+  await row(page, 'Socks').locator('.item-name').hover();
+  await expect(tip).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await expect(tip).toHaveCount(0);
+  // With the category and storage location turned off, it is where the places are still to be read.
+  await listMenu(page, 'Hide category and storage location');
+  await expect(row(page, 'Headlamp').locator('.location')).toBeHidden();
+  await page.mouse.move(2, 400);
+  await row(page, 'Headlamp').locator('.item-name').hover();
+  await expect(tip.locator('.pk-tip-places li')).toHaveText(['Bottom Desk Drawer', 'Camp Bin']);
+  await listMenu(page, 'Show category and storage location');
+  // A name the row cuts short is given in full, before the places.
+  await page.setViewportSize({ width: 300, height: 800 });
+  const cut = await row(page, name).locator('.item-name').evaluate((e) => e.scrollWidth > e.clientWidth + 1);
+  await row(page, name).locator('.item-name').hover();
+  await expect(tip.locator('.pk-tip-head')).toBeVisible();
+  await expect(tip.locator('.pk-tip-name')).toHaveCount(cut ? 1 : 0);
+  if (cut) await expect(tip.locator('.pk-tip-name')).toHaveText(name);
 });

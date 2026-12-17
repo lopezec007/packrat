@@ -25,8 +25,11 @@
 // drawn in both with everything that is in it.
 //
 // A box and a row take their colour from the item's category (where a list
-// has the status's): a category without a colour is grey. Which containers
-// are closed is remembered per browser.
+// has the status's): a category without a colour is grey. A compartment that
+// holds something opens and closes as a container does (the caret in its
+// heading, or a double click on it); closed, its heading says how many items
+// are stored directly in it. Which containers and compartments are closed is
+// remembered per browser.
 //
 // This is a view: nothing is changed from here.
 
@@ -108,7 +111,11 @@ export function hierarchyView({ compare, onShow }) {
   let filtering = false;
   let matches = 0;
 
+  // The compartments that are closed, by their ids (a compartment is one container's: wherever that container is drawn, it is closed).
+  const closedComps = new Set(prefs.get('library.closed.comps', []));
+
   const saveCollapsed = () => prefs.set('library.collapsed', [...collapsed]);
+  const saveClosedComps = () => prefs.set('library.closed.comps', [...closedComps]);
   /** Is this container drawn open (what is in it showing)? */
   const isOpen = (n) => n.children.some((c) => c.show) && (filtering || !collapsed.has(n.item.id));
   /** An empty container still shows its compartments, unless a filter is on. */
@@ -139,6 +146,14 @@ export function hierarchyView({ compare, onShow }) {
     const focused = root.contains(document.activeElement);
     render();
     if (focused) root.querySelector(`.pk-box[data-key="b${n.key}"] > .row.entry .caret`)?.focus({ preventScroll: true });
+  }
+
+  function toggleCompartment(n, c, byKey) {
+    if (closedComps.has(c.id)) closedComps.delete(c.id); else closedComps.add(c.id);
+    saveClosedComps();
+    render();
+    // (As a container's caret: pressed with the keyboard, the new one has the focus.)
+    if (byKey) root.querySelector(`.pk-comp[data-key="k${n.key}:${c.id}"] > .pk-comp-head > .caret`)?.focus({ preventScroll: true });
   }
 
   // ---------------------------------------------------------------- rows
@@ -187,13 +202,30 @@ export function hierarchyView({ compare, onShow }) {
   /** A list of rows. {tail}: the items of a place that has boxes too, which go under them where there is room (list/masonry.js). */
   const list = (rows, { tail = false } = {}) => el('div', { class: `pk-list${tail ? ' pk-tail' : ''}`, role: 'group' }, rows.map(entryRow));
 
-  /** One compartment of a container: a plain box with its name, holding what is stored in it. */
+  /**
+   * One compartment of a container: a plain box with its name, holding what is stored in it. One that holds
+   * something opens and closes; closed, it is its heading alone, with how many items are stored directly in it.
+   */
   function section(n, c, kids) {
-    const boxes = kids.filter(isBox), items = kids.filter((k) => !isBox(k));
-    return el('section', { class: 'pk-comp', 'aria-label': `${c.name} of ${n.name}`, dataset: { name: c.name, key: `k${n.key}:${c.id}` } },
-      el('div', { class: 'pk-comp-head' },
-        el('span', { class: 'pk-comp-name', title: `A compartment of ${n.name}` }, c.name),
-        kids.length ? null : el('span', { class: 'pk-comp-empty' }, 'empty')),
+    const open = filtering || !closedComps.has(c.id);
+    const shown = open ? kids : [];
+    const boxes = shown.filter(isBox), items = shown.filter((k) => !isBox(k));
+    const deeper = kids.reduce((sum, k) => sum + k.size, 0);
+    const head = el('div', { class: 'pk-comp-head' },
+      kids.length ? el('button', {
+        type: 'button', class: 'caret', 'aria-expanded': String(open), disabled: filtering,
+        'aria-label': open ? `Close ${c.name} of ${n.name}` : `Open ${c.name} of ${n.name}`,
+        title: filtering ? 'Every match is shown while the filter is on' : open ? 'Close' : `Open (${plural(kids.length + deeper, 'item')} inside)`,
+        onClick: (e) => toggleCompartment(n, c, e.detail === 0),
+      }) : el('span', { class: 'caret-space' }),
+      el('span', { class: 'pk-comp-name', title: `A compartment of ${n.name}` }, c.name),
+      !kids.length ? el('span', { class: 'pk-comp-empty' }, 'empty') : open ? null : el('span', {
+        class: 'inside',
+        title: `${plural(kids.length, 'item')} stored directly in ${c.name} of ${n.name}.` + (deeper ? ` (And ${plural(deeper, 'item')} in the containers in it.)` : ''),
+      }, el('span', { class: 'inside-chip' }, el('span', { class: 'inside-count' }, kids.length))));
+    if (kids.length) head.addEventListener('dblclick', (e) => { if (!filtering && !e.target.closest('button')) toggleCompartment(n, c, false); });
+    return el('section', { class: `pk-comp${kids.length && !open ? ' closed' : ''}`, 'aria-label': `${c.name} of ${n.name}`, dataset: { name: c.name, key: `k${n.key}:${c.id}` } },
+      head,
       boxes.length ? el('div', { class: 'pk-boxes', dataset: { parent: `k${n.key}:${c.id}` } }, boxes.map(box)) : null,
       items.length ? list(items, { tail: boxes.length > 0 }) : null);
   }
@@ -221,6 +253,8 @@ export function hierarchyView({ compare, onShow }) {
   /** Draw the library. {rebalance}: work every parent's columns out afresh (see list/masonry.js). */
   function render({ rebalance = false } = {}) {
     tree = buildHierarchy(compare());
+    // (A compartment that is gone is no longer closed: its id is not used again.)
+    for (const id of closedComps) if (!ref.by.compartments.has(id)) closedComps.delete(id);
     filtering = words.length > 0;
     applyFilter();
     const top = tree.roots.filter((n) => n.show);
@@ -270,7 +304,7 @@ export function hierarchyView({ compare, onShow }) {
     el: root,
     render,
     setFilter(text) { words = fold(text).split(/\s+/).filter(Boolean); render(); },
-    expandAll() { collapsed.clear(); saveCollapsed(); render({ rebalance: true }); },
+    expandAll() { collapsed.clear(); closedComps.clear(); saveCollapsed(); saveClosedComps(); render({ rebalance: true }); },
     collapseAll() {
       for (const n of tree.nodes) if (n.children.length) collapsed.add(n.item.id);
       saveCollapsed();
