@@ -52,7 +52,7 @@ gives nobody any rights.
 
 ## Version
 
-`GET /api/version` → `{"version": "1.1.0", "date": "2026-12-22", "build": "dev"}`
+`GET /api/version` → `{"version": "1.2.0", "date": "2026-12-22", "build": "dev"}`
 
 Answered to anyone, logged in or not (the portal asks, to show what is
 running).

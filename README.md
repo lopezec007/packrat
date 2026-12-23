@@ -490,7 +490,8 @@ With no text box in use:
 | Key | |
 |---|---|
 | `←` `↑` `→` `↓` | Move the selection to the nearest entry in that direction: up and down a list, across to the box beside it. |
-| `Home` `End` | The first / last entry. |
+| `Home` | The first entry. |
+| `End` | The last entry of the compartment the selection is in; with `Ctrl`, the last of its container. At the top level, the last entry of the list. |
 | `Space` | Open or close the selected container. |
 | `Enter` | Edit the selected entry's quantity. |
 | `Esc` | Select the container the selection is in; from the top level, select nothing. (In a text box: leave it.) |

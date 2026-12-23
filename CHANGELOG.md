@@ -5,6 +5,11 @@ shows these entries when a release is installed, so every release adds its
 own: a `## X.Y.Z (date)` line, then `### Changed` and `### Fixed` with one
 plain line per bullet.
 
+## 1.2.0 (2026-12-22)
+
+### Changed
+- On a list, End goes to the last entry of the compartment the selected entry is in, and Ctrl+End (Cmd+End) to the last of its container, whichever compartment that is in. An entry in no compartment is with the container's others that are in none. At the top level, or with nothing selected, both go to the last entry of the list, as End did before. Home is as it was: the first entry of the list.
+
 ## 1.1.0 (2026-12-22)
 
 ### Changed

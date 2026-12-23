@@ -41,8 +41,10 @@
 // or Escape gives them back to the list.
 //
 // Keys: the arrows move the selection to the nearest row in that direction
-// (the page is two-dimensional, so they go by position); Home and End to the
-// first and last row; Space opens or closes the selected container; Enter
+// (the page is two-dimensional, so they go by position); Home to the first
+// row; End to the last row of the compartment the selection is in, and
+// Ctrl+End to the last of its container ("the end of where the selection is"
+// below); Space opens or closes the selected container; Enter
 // edits the selected entry's quantity; Escape selects the container the
 // selection is in, or nothing once it is at the top level.
 //
@@ -83,7 +85,7 @@ import { statusChip, statusById } from '../status.js';
 import { newItemDialog } from './additem.js';
 import { itemMarks, hasWarning } from '../itemmarks.js';
 import { masonry } from './masonry.js';
-import { clashWith, copyName, compKey } from './model.js';
+import { clashWith, copyName, compKey, above } from './model.js';
 
 // Something that moves what is on the page (a row getting taller) waits for a click that is under way to end:
 // between the press and the release, what the pointer is on must stay under it, or the click goes elsewhere.
@@ -1062,6 +1064,44 @@ export function boxesView(st, act) {
     return best;
   }
 
+  // ---------------------------------------------------------------- the end of where the selection is
+  //
+  // End goes to the last row of the compartment the selected entry is in: the last of what is drawn in
+  // that compartment of its container, whatever is inside what (a container that is the last thing in the
+  // compartment ends with the last row in it). An entry in no compartment is with the others of its
+  // container that are in none. Ctrl+End goes to the last row of the container, compartments and all. At
+  // the top level, or with nothing selected, both are the last row of the list.
+
+  /** The entry directly in `holder` that `n` is, or is inside; null when n is not in holder. */
+  function directlyIn(n, holder) {
+    for (let m = n, up = above(m); up; m = up, up = above(m)) if (up === holder) return m;
+    return null;
+  }
+
+  /** The compartment of `holder` that an entry directly in it is drawn in (null: in none). */
+  function compartmentIn(n, holder) {
+    if (n.parent === holder) return n.compartment;
+    // (An entry of a linked list is where the link was put; in the list's own container, it is in no compartment.)
+    for (let k = n.link; k; k = k.up) {
+      if (k === n.link && k.root === holder) return null;
+      if (k.parent === holder) return k.compartment;
+    }
+    return null;
+  }
+
+  /** The last row of the compartment the entry is in; {whole}: of its container. */
+  function endOf(cur, whole) {
+    const rows = st.visible;
+    const holder = cur ? above(cur) : null;
+    if (!holder) return rows[rows.length - 1];
+    const compartment = compartmentIn(cur, holder);
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const first = directlyIn(rows[i], holder);
+      if (first && (whole || compartmentIn(first, holder) === compartment)) return rows[i];
+    }
+    return cur;
+  }
+
   function key(e) {
     const rows = st.visible;
     if (!rows.length) return false;
@@ -1077,7 +1117,7 @@ export function boxesView(st, act) {
     }
     switch (e.key) {
       case 'Home': act.select(rows[0].id); return true;
-      case 'End': act.select(rows[rows.length - 1].id); return true;
+      case 'End': act.select(endOf(cur, e.ctrlKey || e.metaKey).id); return true;
       case ' ':
         if (!cur || !cur.children.length || st.filtering) return !!cur;
         act.toggle(cur);

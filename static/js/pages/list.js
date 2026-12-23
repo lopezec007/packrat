@@ -1018,7 +1018,9 @@ export async function mount(ctx) {
 
   function onKey(e) {
     if (e.key === 'Tab') { clicked = null; return; }
-    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    // (Of the keys with Ctrl, the list has one: Ctrl+End, the end of the container the selection is in.)
+    const withCtrl = e.ctrlKey || e.metaKey;
+    if (e.defaultPrevented || (withCtrl && e.key !== 'End') || e.altKey || e.isComposing) return;
     if (typingTarget(e.target) || overlayOpen()) return;
     // A button or link reached with the keyboard keeps the keys that press
     // it. One that merely holds the focus because it was last clicked (the
