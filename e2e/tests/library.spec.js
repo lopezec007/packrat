@@ -385,3 +385,38 @@ test('an item looked for with the filter and not found is added under the name t
   await page.locator('#btn-add').click();
   await expect(field(draft(page), 'name')).toHaveValue(`${name} strap`);
 });
+
+test('the sections are a rail of icons, what a section is for is under the “i”, and the table fits a 1440px page', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/#/library');
+  await page.locator('.live-table .row[data-id]').first().waitFor();
+  // The rail: an icon each, named for the pointer and for a screen reader, and narrow.
+  const nav = page.locator('.settings-nav');
+  await expect(nav.locator('a')).toHaveCount(2);
+  await expect(nav.locator('a svg')).toHaveCount(2);
+  await expect(nav.getByRole('link', { name: 'Items' })).toHaveAttribute('title', /^Items \(\d+\)$/);
+  expect((await nav.boundingBox()).width).toBeLessThan(50);
+  // Nothing runs off the right edge: the page does not scroll sideways.
+  expect(await page.evaluate(() => { const m = document.querySelector('main'); return m.scrollWidth - m.clientWidth; })).toBeLessThanOrEqual(0);
+  expect(await page.locator('.live-table').evaluate((t) => t.getBoundingClientRect().right)).toBeLessThanOrEqual(1440);
+  // What the section is for is not written on the page, but said by the "i": to the pointer, and to the keys.
+  await expect(page.locator('.settings-body .hint')).toHaveCount(0);
+  await expect(page.locator('.about-tip')).toHaveCount(0);
+  await page.locator('#btn-about').hover();
+  await expect(page.locator('.about-tip')).toContainText('Everything you own that might go on a list');
+  await page.mouse.move(700, 600);
+  await expect(page.locator('.about-tip')).toHaveCount(0);
+  await page.locator('#btn-about').focus();
+  await expect(page.locator('.about-tip')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.about-tip')).toHaveCount(0);
+  // It follows the view and the section.
+  await page.locator('#btn-view-hierarchy').click();
+  await page.locator('#btn-about').hover();
+  await expect(page.locator('.about-tip')).toContainText('Where everything is kept');
+  await page.locator('#btn-view-table').click();
+  await nav.getByRole('link', { name: 'Categories' }).click();
+  await expect(page.locator('.settings-body h2')).toHaveText('Categories');
+  await page.locator('#btn-about').hover();
+  await expect(page.locator('.about-tip')).toContainText('What kind of thing an item is');
+});

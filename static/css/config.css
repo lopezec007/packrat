@@ -104,3 +104,24 @@
 .keys-grid { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; align-items: baseline; margin: 0; }
 .keys-grid dt { white-space: nowrap; }
 .keys-grid dd { margin: 0; color: var(--fg-muted); }
+
+/* The Library's sections (js/pages/library.js): a rail of icons beside the table, which has the rest of the
+   page's width; the name of each is under the pointer, and read out. The section's own name is not written
+   above the table (the icon that is marked says it), nor what it is for: that is under the "i" in the title
+   bar (.about-tip). */
+.settings-layout.lib-layout { grid-template-columns: 34px minmax(0, 1fr); gap: 10px; }
+.lib-nav a { justify-content: center; align-items: center; padding: 6px 0; }
+.lib-nav .label, .lib-title {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.about-btn { color: var(--fg-muted); }
+.about-tip {
+  position: fixed; z-index: 60; max-width: min(420px, calc(100vw - 16px)); padding: 8px 11px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--bg); color: var(--fg);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22); font-size: 12.5px; line-height: 1.45; pointer-events: none;
+}
+@media (max-width: 760px) {
+  .settings-layout.lib-layout { grid-template-columns: minmax(0, 1fr); }
+  .lib-nav a { padding: 4px 10px; }
+}
+@media print { .about-tip { display: none !important; } }

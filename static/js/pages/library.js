@@ -216,13 +216,37 @@ const itemStore = {
   },
 };
 
+/**
+ * An "i" that says something about the page while the pointer rests on it or it has the focus (a tap or a
+ * click gives it that): {el, set(text), hide()}. The text is the button's description for a screen reader.
+ */
+function aboutTip(label, text) {
+  const tip = el('div', { class: 'about-tip', role: 'tooltip', id: 'about-tip' }, text);
+  const btn = el('button', { type: 'button', class: 'bare icon about-btn', id: 'btn-about', 'aria-label': label, 'aria-describedby': 'about-tip' }, icon('info', { size: 16 }));
+  const show = () => {
+    document.body.append(tip);
+    const r = btn.getBoundingClientRect(), t = tip.getBoundingClientRect();
+    tip.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - t.width - 8))}px`;
+    tip.style.top = `${r.bottom + 6}px`;
+  };
+  const hide = () => tip.remove();
+  btn.addEventListener('pointerenter', show);
+  btn.addEventListener('pointerleave', () => { if (document.activeElement !== btn) hide(); });
+  btn.addEventListener('focus', show);
+  btn.addEventListener('blur', hide);
+  // (Safari does not give a clicked button the focus.)
+  btn.addEventListener('click', () => { btn.focus(); show(); });
+  btn.addEventListener('keydown', (e) => { if (e.key === 'Escape' && tip.isConnected) { e.stopPropagation(); hide(); } });
+  return { el: btn, set: (now) => { tip.textContent = now; }, hide };
+}
+
 const SECTIONS = [
   {
-    table: 'items', title: 'Items', noun: 'item', label: (r) => r.name, store: itemStore, hierarchy: true,
+    table: 'items', title: 'Items', icon: 'box', noun: 'item', label: (r) => r.name, store: itemStore, hierarchy: true,
     // (The row's buttons: its comments, and Delete.)
     actions: (handle) => [commentsAction(handle)], actionsWidth: '94px',
-    hierarchyHint: 'Where everything is kept. Each container is a box holding what is stored in it: the containers kept there as boxes of their own, its compartments, and its items. What is stored nowhere comes last; an item stored in several places is shown in each of them. Nothing is changed here: the button at the end of a row shows the item in the table.',
-    hint: 'Everything you own that might go on a list. An item belongs to one category and is stored when not in use in any number of places, which are containers in the library themselves: a “Hall Closet”, a “Camp Bin” kept on “Garage Shelf A”. Its name is unique across the whole library. Tick Container for anything other items can be packed inside or stored in (a car, a backpack, a toiletry kit, a shelf): on a list, a container can hold items and other containers, as deep as you like, and can be given compartments to put them in (typed in its row when it is added, separated by commas, or later with the button in its row). An item can have an owner. When adding items, Enter saves one and starts the next; looked for with the filter and not found, an item is added under the name that was typed there. Click a column’s header to sort by it.',
+    hierarchyHint: 'Where everything is kept: each container is a box holding what is stored in it. Items stored nowhere come last; an item stored in several places is shown in each. Nothing is changed here: the button at the end of a row shows the item in the table.',
+    hint: 'Everything you own that might go on a list. An item has a unique name and one category, may have an owner, and is stored in any number of places: containers in the library. Tick Container for anything that holds other items (a bag, a bin, a shelf); a container can have compartments. Enter saves a new item and starts the next. Click a column’s header to sort.',
     emptyText: 'The library is empty. Add the first item with the button above.',
     columns: [
       name({ width: 'minmax(160px, 1.4fr)', lead: iconSlot }),
@@ -252,8 +276,8 @@ const SECTIONS = [
     ],
   },
   {
-    table: 'item_categories', title: 'Categories', noun: 'category', label: (r) => r.name, maxWidth: 860,
-    hint: 'What kind of thing an item is: Clothing, Electronics, Camp… A category can carry an icon and a colour, shown before the names of its items in the library and on lists (a colour without an icon is a dot). A category can only be deleted once no item uses it. Click a column’s header to sort by it.',
+    table: 'item_categories', title: 'Categories', icon: 'tag', noun: 'category', label: (r) => r.name, maxWidth: 860,
+    hint: 'What kind of thing an item is: Clothing, Electronics, Camp… Its icon and colour are shown before the names of its items. A category can be deleted once no item uses it. Click a column’s header to sort.',
     emptyText: 'No categories yet.',
     columns: [
       name(),
@@ -302,11 +326,14 @@ export async function mount(ctx) {
   ctx.setTitle(section.title === 'Items' ? 'Library' : `${section.title} · Library`);
 
   let table;
-  const navEl = el('nav', { class: 'settings-nav', 'aria-label': 'Library sections' });
+  const navEl = el('nav', { class: 'settings-nav lib-nav', 'aria-label': 'Library sections' });
   function renderNav() {
+    // (A rail of icons, so that the table has the page's width: the section's name and how many it has are
+    // in what shows under the pointer, and are read out.)
     navEl.replaceChildren(...SECTIONS.map((s) => el('a', {
       href: `#/library?section=${slug(s.table)}`, 'aria-current': s === section ? 'page' : null,
-    }, el('span', { class: 'label' }, s.title), el('span', { class: 'count' }, ref[s.table].length))));
+      title: `${s.title} (${ref[s.table].length})`, dataset: { section: slug(s.table) },
+    }, icon(s.icon, { size: 18 }), el('span', { class: 'label' }, s.title))));
   }
 
   // After any change: the counts beside the sections, and every row's choices (a category made from one row's list is offered in the others).
@@ -374,20 +401,21 @@ export async function mount(ctx) {
   const treeBtn = viewBtn('hierarchy', 'Hierarchy', 'Where everything is kept: containers as boxes holding what is stored in them');
   const expandBtn = el('button', { type: 'button', id: 'btn-expand-all', 'aria-label': 'Expand all', onClick: () => { tree.expandAll(); syncTools(); } }, icon('expand-all'));
   const collapseBtn = el('button', { type: 'button', id: 'btn-collapse-all', 'aria-label': 'Collapse all', onClick: () => { tree.collapseAll(); syncTools(); } }, icon('collapse-all'));
+  // What the section is and how it is used: said under an "i" in the title bar, not at the top of the page.
+  const about = aboutTip(`About ${section.title.toLowerCase()}`, section.hint);
   const openers = el('div', { class: 'group', role: 'group', 'aria-label': 'Containers', hidden: true }, expandBtn, collapseBtn);
   ctx.toolbar.append(
     filter, sorter.el, openers,
     tree ? el('div', { class: 'group view-switch', role: 'group', 'aria-label': 'View' }, tableBtn, treeBtn) : null,
-    el('span', { class: 'spacer' }), addBtn);
+    about.el, el('span', { class: 'spacer' }), addBtn);
 
-  const hint = el('p', { class: 'hint' }, section.hint);
   const wrap = el('div', { class: 'table-wrap' }, table.el);
   if (section.maxWidth) wrap.style.maxWidth = `${section.maxWidth}px`;
   if (tree) tree.el.hidden = true;
   const body = el('div', { class: 'settings-body' },
-    el('div', { class: 'section' }, el('h2', {}, section.title), hint, wrap, tree ? tree.el : null));
+    el('div', { class: 'section' }, el('h2', { class: 'lib-title' }, section.title), wrap, tree ? tree.el : null));
   renderNav();
-  ctx.main.append(el('div', { class: 'settings-layout' }, navEl, body));
+  ctx.main.append(el('div', { class: 'settings-layout lib-layout' }, navEl, body));
   paintIcons(table.el);
   // (Rows drawn later, a filter undone or a draft saved, get theirs too.)
   const painter = new MutationObserver(() => paintIcons(table.el));
@@ -410,7 +438,7 @@ export async function mount(ctx) {
     wrap.hidden = on;
     tree.el.hidden = !on;
     openers.hidden = !on;
-    hint.textContent = on ? section.hierarchyHint : section.hint;
+    about.set(on ? section.hierarchyHint : section.hint);
     for (const [b, is] of [[tableBtn, !on], [treeBtn, on]]) { b.classList.toggle('active', is); b.setAttribute('aria-pressed', String(is)); }
     if (on) { tree.setFilter(filter.value); syncTools(); }
   }
@@ -430,6 +458,7 @@ export async function mount(ctx) {
   if (tree) setView(prefs.get('library.view') === 'hierarchy' ? 'hierarchy' : 'table');
 
   return () => {
+    about.hide();
     painter.disconnect();
     if (tree) tree.destroy();
   };

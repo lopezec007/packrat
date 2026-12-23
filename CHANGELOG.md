@@ -5,6 +5,15 @@ shows these entries when a release is installed, so every release adds its
 own: a `## X.Y.Z (date)` line, then `### Changed` and `### Fixed` with one
 plain line per bullet.
 
+## 1.3.0 (2026-12-22)
+
+### Changed
+- In the Library, Items and Categories are a narrow rail of icons at the left, each with its name and count shown on hover, in place of the wide sidebar.
+- What a section of the Library is for is under the "i" in its title bar, on hover, focus or tap, and is shorter. The heading and paragraph above the table are gone.
+
+### Fixed
+- The Library's items table no longer runs off the right edge of a page 1440px wide: it fits down to about 1250px.
+
 ## 1.2.0 (2026-12-22)
 
 ### Changed
