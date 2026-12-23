@@ -3,6 +3,9 @@
 // lists are grouped by, loaded once from GET
 // api/ref and kept current as pages create, change and delete rows. The cache
 // itself is Burrow's (../_ui/js/refdata.js); the lookups below are Packrat's.
+// The users come with them (whose an item is), but they are Burrow's: read
+// here, never saved or removed. So do the reader's own preferences
+// (userPrefs), from GET api/me.
 //
 //   ref.items                   -> array of rows (as the API returns them)
 //   ref.by.items.get(id)        -> one row
@@ -13,9 +16,9 @@
 
 import { api } from './api.js';
 import { makeRefData } from '../_ui/js/refdata.js';
-import { toast } from './util.js';
+import { toast, userColor, contrastText } from './util.js';
 
-export const REF_TABLES = ['item_categories', 'list_categories', 'list_statuses', 'statuses', 'items', 'compartments'];
+export const REF_TABLES = ['item_categories', 'list_categories', 'list_statuses', 'statuses', 'items', 'compartments', 'users'];
 
 const data = makeRefData({
   tables: REF_TABLES,
@@ -37,11 +40,30 @@ export const refStore = data.store;
 /** Server facts from GET api/version: {version, date, build}. */
 export const app = { version: '', date: '', build: '' };
 
-/** (Re)load every reference table and the server facts. */
+/**
+ * The preferences the server keeps for whoever is logged in, the same in every browser they use (unlike
+ * util.js `prefs`, which are the browser's): {sticky_headings}, whether a list's headings stay in view.
+ */
+export const userPrefs = { sticky_headings: true };
+
+/** (Re)load every reference table, the server facts and the user's preferences. */
 export async function loadRef() {
-  const [all, version] = await Promise.all([api.ref(), api.version()]);
+  const [all, version, me] = await Promise.all([api.ref(), api.version(), api.me()]);
   await data.load(all);
   Object.assign(app, version);
+  Object.assign(userPrefs, me.prefs);
+}
+
+/** Change one of the user's preferences. It holds at once; refused, it is put back and the promise rejects. */
+export async function saveUserPref(key, value) {
+  const before = userPrefs[key];
+  userPrefs[key] = value;
+  try {
+    await api.savePrefs({ [key]: value });
+  } catch (e) {
+    userPrefs[key] = before;
+    throw e;
+  }
 }
 
 /** Reload the reference tables only (their computed counts go stale as lists change). */
@@ -103,6 +125,28 @@ export function categoryIcon(categoryId) {
   span.dataset.icon = c.icon || '';
   span.append(svg);
   return span;
+}
+
+/** The name of the user an item belongs to, '' when it is nobody's in particular. */
+export const ownerName = (item) => (item?.owner_id == null ? '' : nameOf('users', item.owner_id));
+
+/**
+ * Whose an item is, as a chip to put after its category's icon: the first letter of the owner's name on the
+ * owner's colour (the one Burrow draws them in everywhere). Null for an item without an owner.
+ */
+export function ownerChip(item) {
+  const name = ownerName(item);
+  if (!name) return null;
+  const color = userColor(ref.by.users.get(item.owner_id), ref.users);
+  const chip = document.createElement('span');
+  chip.className = 'owner-chip';
+  chip.setAttribute('role', 'img');
+  chip.setAttribute('aria-label', `Owner: ${name}`);
+  chip.title = `Owner: ${name}`;
+  chip.style.setProperty('--c', color);
+  chip.style.setProperty('--t', contrastText(color));
+  chip.textContent = [...name.trim()][0].toUpperCase();
+  return chip;
 }
 
 /** A container's compartments, in the order they were made (by id). */

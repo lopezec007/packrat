@@ -346,3 +346,42 @@ test('an item’s warning is typed in its row, and its comments behind the “i�
   await done;
   expect(await fresh()).toMatchObject({ warnings: null, comments: null });
 });
+
+test('an item looked for with the filter and not found is added under the name typed there', async ({ page, pack }) => {
+  const name = `Monocular ${uid()}`;
+  await page.goto('/#/library');
+  await page.locator('.filter-box').fill(`  ${name} `);
+  await expect(page.locator('.ref-table > .empty')).toHaveText('No rows match the filter.');
+  await page.locator('#btn-add').click();
+  await expect(field(draft(page), 'name')).toHaveValue(name);
+  await expect(field(draft(page), 'name')).toBeFocused();
+  await field(draft(page), 'item_category_id').selectOption({ label: 'Camp' });
+  const done = refSaved(page, 'POST');
+  await draft(page).locator('button.save').click();
+  await done;
+  await pack.track('items', name);
+  // The filter stays as typed, and the new item is in view.
+  await expect(refRow(page, name)).toBeVisible();
+  await expect(page.locator('.filter-box')).toHaveValue(`  ${name} `);
+  // Now that there is such an item, the next one starts without a name; so it does without a filter.
+  await page.locator('#btn-add').click();
+  await expect(field(draft(page), 'name')).toHaveValue('');
+  await page.keyboard.press('Escape');
+  await page.locator('.filter-box').fill('');
+  await page.locator('#btn-add').click();
+  await expect(field(draft(page), 'name')).toHaveValue('');
+  // A new row that is open already takes the name, unless it has one.
+  await page.locator('.filter-box').fill(`${name} case`);
+  await page.locator('#btn-add').click();
+  await expect(draft(page)).toHaveCount(1);
+  await expect(field(draft(page), 'name')).toHaveValue(`${name} case`);
+  await page.locator('.filter-box').fill(`${name} strap`);
+  await page.locator('#btn-add').click();
+  await expect(field(draft(page), 'name')).toHaveValue(`${name} case`);
+  await page.keyboard.press('Escape');
+  await expect(draft(page)).toHaveCount(0);
+  // From the hierarchy it is the same, in the table.
+  await page.locator('#btn-view-hierarchy').click();
+  await page.locator('#btn-add').click();
+  await expect(field(draft(page), 'name')).toHaveValue(`${name} strap`);
+});

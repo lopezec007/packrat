@@ -36,6 +36,13 @@ button.status-chip:hover { background: color-mix(in srgb, var(--c) 86%, var(--fg
 @media (prefers-color-scheme: dark) {
   .cat-icon.tinted { color: oklch(from var(--cat) clamp(0.72, l, 0.86) clamp(0, c, 0.16) h); }
 }
+/* Whose an item is (state.js ownerChip): a letter on the owner's colour (--c,
+   the text --t; both set inline), after the category's icon and no taller. */
+.owner-chip {
+  display: inline-flex; flex: none; align-items: center; justify-content: center; box-sizing: border-box; width: 16px; height: 16px;
+  border-radius: 50%; background: var(--c); color: var(--t); font-size: 10px; font-weight: 700; line-height: 1; cursor: default; user-select: none;
+}
 @media print {
+  .owner-chip { border: 1px solid #3a3f46; background: none !important; color: #3a3f46 !important; }
   .cat-icon, .cat-icon.tinted { color: #3a3f46 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

@@ -42,7 +42,7 @@ func TestMigrateFromScratch(t *testing.T) {
 	want := []string{"0001_schema.sql", "0002_seed.sql", "0003_compartments.sql", "0004_status_rank.sql", "0005_storage_items.sql",
 		"0006_places_and_icons.sql", "0007_notes_tell_entries_apart.sql", "0008_list_categories.sql",
 		"0009_comments_and_warnings.sql", "0010_container_copies.sql", "0011_templates_are_a_category.sql", "0012_list_links.sql",
-		"0013_list_statuses.sql", "0014_link_places_and_list_container.sql"}
+		"0013_list_statuses.sql", "0014_link_places_and_list_container.sql", "0015_owners_pins_and_prefs.sql"}
 	if len(names) < len(want) || !reflect.DeepEqual(names[:len(want)], want) {
 		t.Fatalf("applied migrations %v, want %v first", names, want)
 	}
@@ -55,7 +55,7 @@ func TestMigrateFromScratch(t *testing.T) {
 	// The tables are there: the statuses seeded, the rest empty.
 	for table, want := range map[string]int{
 		"Lists": 0, "List_Categories": 0, "Item_Categories": 0, "Items": 0, "Item_Storage": 0, "Statuses": 3, "Compartments": 0, "List_Contents": 0,
-		"List_Links": 0, "List_Link_Entries": 0, "List_Statuses": 0,
+		"List_Links": 0, "List_Link_Entries": 0, "List_Statuses": 0, "List_Pins": 0, "User_Prefs": 0,
 	} {
 		var n int
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM `+table).Scan(&n); err != nil || n != want {

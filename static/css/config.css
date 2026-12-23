@@ -70,6 +70,7 @@
 .ref-table .places-btn:hover, .ref-table .row.new .places-btn { border-color: var(--border); background: var(--bg); }
 .ref-table .places-btn:focus-visible { border-color: var(--accent); }
 .places-btn.invalid { border-color: var(--danger, #d62828); }
+.places-panel .multi-opt .owner-chip { margin-left: -2px; }
 .places-panel .multi-opt .cat-icon { margin-right: -2px; }
 .places-panel .multi-opt.compartment { padding-left: 30px; font-size: 12.5px; }
 .places-panel .multi-opt.compartment > span:not(.combo-hint)::before { content: "› "; color: var(--fg-muted); }
@@ -93,7 +94,7 @@
 .icon-credit { font-size: 11px; }
 /* (The icon before an item's name stands a little in from the cell's edge,
    about where the header's label starts.) */
-.ref-table .cat-icon-slot { display: inline-flex; flex: none; margin-left: 4px; }
+.ref-table .cat-icon-slot { display: inline-flex; flex: none; align-items: center; gap: 2px; margin-left: 4px; }
 .ref-table .cat-icon-slot:empty { display: none; }
 .ref-table .cat-icon-slot .cat-icon { width: 18px; height: 18px; margin-right: 2px; }
 

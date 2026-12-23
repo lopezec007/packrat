@@ -10,8 +10,9 @@
 // status's shortcut key gives the selected entry that status. A container's
 // status is its own: nothing here derives it from what is inside.
 //
-// The view is {el, render({rebalance}), reflow(), showSelection(reveal), key(event) -> handled,
-// updateRow(id), focusDraft(), destroy()}.
+// The view is {el, render({rebalance}), reflow(), pinHeadings(), showSelection(reveal), showHeading(id, compartment),
+// key(event) -> handled, updateRow(id), focusDraft(), destroy()}. Drawing it again never scrolls the page; the
+// selection is only brought into view (reveal) when a key has moved it, not when what is selected has changed.
 //
 // Beside the list is its comments panel: notes about the list as a whole, in
 // a sidebar that opens and closes (a strip down the right edge while closed;
@@ -20,12 +21,14 @@
 // URL parameter: id (the list). The sort (list/sort.js), whether the category
 // and storage location are shown, and the width of the columns are remembered
 // per browser; the closed containers and compartments per browser and list.
+// Whether the headings stay at the top of the page while the list is scrolled
+// is the user's own preference, kept by the server (state.js userPrefs).
 //
 // Printing (the ⋯ menu, or the browser's own Print) prints what is on screen:
 // see @media print in css/list.css.
 
 import { api } from '../api.js';
-import { ref, reloadRef, statuses, statusForKey, compartmentsOf } from '../state.js';
+import { ref, reloadRef, statuses, statusForKey, compartmentsOf, userPrefs, saveUserPref } from '../state.js';
 import { el, toast, sentence, plural, fold, typingTarget, prefs } from '../util.js';
 import { icon } from '../icons.js';
 import { menuButton, multiSelect, modal, popover, overlayOpen, promptText, menu as widgetMenu } from '../widgets.js';
@@ -81,6 +84,7 @@ export async function mount(ctx) {
     showMeta: prefs.get('list.meta', true) !== false, // each entry's category and storage location are shown
     // How wide a column of boxes is to be, in pixels: as many columns as fit at that width share the page's (list/boxes.js).
     colWidth: normalizeColWidth(prefs.get('list.colwidth')),
+    sticky: userPrefs.sticky_headings, // the headings of what is being read stay at the top of the page
   };
   ctx.setTitle(st.list.name);
 
@@ -252,6 +256,7 @@ export async function mount(ctx) {
       if (!want && sel && sel !== node && isWithin(sel, node)) st.selected = node.id;
       saveCollapsed();
       render();
+      if (!want) view().showHeading(node.id);
     },
 
     /**
@@ -266,6 +271,7 @@ export async function mount(ctx) {
       if (want) st.closedComps.delete(key); else st.closedComps.add(key);
       saveClosedComps();
       render();
+      if (!want) view().showHeading(node.id, compartment);
     },
 
     /** Everything open: the containers, and their compartments. */
@@ -286,22 +292,25 @@ export async function mount(ctx) {
      * entry in view. The change shows at once. Several in a row on one entry
      * (two keys in quick succession) are sent in order and the last answer
      * decides: a failure falls back to the last status the server agreed to.
+     * The page stays scrolled where it is, so the entry stays where it is on
+     * the screen; only moving on to one that is out of view brings that in.
      */
     setStatus(rowId, statusId, { advance = false } = {}) {
       const row = rowById(rowId);
       if (!row) return;
       const next = advance ? st.visible[st.visible.findIndex((n) => n.id === rowId) + 1] : null;
       if (row.status_id === statusId) {
-        if (next) act.select(next.id); else view().showSelection(true);
+        if (next) act.select(next.id);
         return;
       }
       const p = pendingStatus.get(rowId) || { confirmed: row.status_id, n: 0 };
       p.n++;
       pendingStatus.set(rowId, p);
       row.status_id = statusId;
-      if (st.selected === rowId && next) st.selected = next.id;
+      const moves = st.selected === rowId && !!next;
+      if (moves) st.selected = next.id;
       render();
-      view().showSelection(true);
+      if (moves) view().showSelection(true);
       const settle = (err) => {
         p.n--;
         if (err) toast(sentence(err.message));
@@ -598,6 +607,16 @@ export async function mount(ctx) {
 
   // The ⋯ menu reads its items when it opens, so their wording can follow the state (what is shown).
   const metaItem = { label: '', onClick: () => { st.showMeta = !st.showMeta; prefs.set('list.meta', st.showMeta); render(); } };
+  // The headings that stay in view: the user's own choice, wherever they log in (it holds at once, and is put back if it cannot be saved).
+  const stickyItem = {
+    label: '', title: 'Whether the headings of the container and compartment being read stay at the top of the page while a long list is scrolled',
+    onClick: async () => {
+      const show = () => { st.sticky = userPrefs.sticky_headings; view().pinHeadings(); syncToolbar(); };
+      const saving = saveUserPref('sticky_headings', !userPrefs.sticky_headings);
+      show();
+      try { await saving; } catch (e) { toast(sentence(e.message)); show(); }
+    },
+  };
   // (Its hint is the status the list has: syncToolbar.)
   const statusItem = {
     label: 'Status…', hint: '', title: 'How far along the list is: “In-Progress”, “Final”…',
@@ -607,6 +626,7 @@ export async function mount(ctx) {
   const widthItem = { label: 'Column width…', hint: '', title: 'How wide the columns of boxes are to be: as many as fit at that width share the page', onClick: openColWidth };
   const menu = menuButton(icon('more'), [
     metaItem,
+    stickyItem,
     widthItem,
     { label: 'Print…', onClick: () => window.print() },
     { label: 'Rename…', onClick: renameList },
@@ -637,6 +657,7 @@ export async function mount(ctx) {
 
   function syncToolbar() {
     metaItem.label = st.showMeta ? 'Hide category and storage location' : 'Show category and storage location';
+    stickyItem.label = st.sticky ? 'Let headings scroll away' : 'Keep headings at the top';
     widthItem.hint = `${st.colWidth}px`;
     statusItem.hint = listStatusName(st.list.list_status_id) || 'none';
     listStatus.set(st.list.list_status_id);
@@ -721,8 +742,12 @@ export async function mount(ctx) {
       timer = setTimeout(flush, 900);
     });
     box.addEventListener('blur', flush);
-    // Escape leaves the box (and hands the keys back to the list); the panel stays as it is.
-    box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); box.blur(); } });
+    // Escape leaves the box (and hands the keys back to the list); the panel stays as it is. Ctrl+Enter saves at
+    // once and stays in it.
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); box.blur(); }
+      else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); if (dirty()) flush(); else if (!state.textContent) state.textContent = 'Saved'; }
+    });
 
     sideHolder.append(
       el('div', { class: 'list-side-head' }, toggle, state),

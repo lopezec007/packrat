@@ -273,7 +273,7 @@ func TestItemCRUD(t *testing.T) {
 
 	socks := mustCreate(t, st, "items", mustJSON(t, map[string]any{"name": " Socks ", "item_category_id": clothing, "stored_in": []int64{closet}}))
 	want := store.Row{"id": int32(3), "item_category_id": int16(clothing), "name": "Socks", "stored_in": []int64{closet},
-		"is_container": false, "comments": nil, "warnings": nil, "list_count": int32(0), "stored_count": int32(0),
+		"is_container": false, "comments": nil, "warnings": nil, "owner_id": nil, "list_count": int32(0), "stored_count": int32(0),
 		"places": []any{map[string]any{"container_id": float64(closet), "compartment_id": nil}}}
 	socks["stored_in"] = storedIn(t, socks)
 	if !reflect.DeepEqual(socks, want) {

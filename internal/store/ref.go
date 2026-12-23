@@ -180,6 +180,8 @@ var RefTables = []RefTable{
 			// a list draws an item with a warning in red.
 			{Name: "Comments", Kind: KString, MaxLen: 2000, Null: true},
 			{Name: "Warnings", Kind: KString, MaxLen: 255, Null: true},
+			// Whose it is: one of the portal's users, or nobody in particular.
+			{Name: "Owner_ID", Kind: KInt, Null: true},
 		},
 		// The container items it is stored in when not in use (storage.go), by
 		// name; and the same with the compartment of each it is in, if any.
@@ -525,6 +527,11 @@ func (s *Store) CreateRef(ctx context.Context, t *RefTable, f Fields) (Row, erro
 		t.Table, strings.Join(cols, ", "), strings.Join(vals, ", "), strings.Join(exprs, ", "))
 	var out []Row
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
+		if t.Key == "items" {
+			if err := guardOwner(ctx, tx, as); err != nil {
+				return err
+			}
+		}
 		if t.Key == "compartments" {
 			if err := guardCompartmentItem(ctx, tx, as); err != nil {
 				return err
@@ -599,6 +606,26 @@ func guardCompartmentItem(ctx context.Context, tx pgx.Tx, as []assignment) error
 	return nil
 }
 
+// guardOwner checks that an item's owner, when one is given, is a user. (The
+// row is not held still, which takes a right to change Users that only the
+// portal has: a user deleted just now is caught by the foreign key.)
+func guardOwner(ctx context.Context, q querier, as []assignment) error {
+	for _, a := range as {
+		if a.col != "Owner_ID" || a.arg == nil {
+			continue
+		}
+		var one int
+		err := q.QueryRow(ctx, `SELECT 1 FROM Users WHERE ID = $1`, a.arg).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Invalid("owner_id: there is no user %d", a.arg)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // dropFixed takes the assignments to fixed columns out of an update, after
 // checking that they would not change anything (so a client can send back a
 // row it was given, but cannot, say, move a compartment to another item).
@@ -648,6 +675,9 @@ func (s *Store) UpdateRef(ctx context.Context, t *RefTable, id int64, f Fields) 
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		if t.Key == "items" {
 			if err := guardContainerFlag(ctx, tx, id, as); err != nil {
+				return err
+			}
+			if err := guardOwner(ctx, tx, as); err != nil {
 				return err
 			}
 		}

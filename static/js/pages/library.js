@@ -35,17 +35,17 @@
 // below give the sort and its comparator to anything else here that orders
 // the same rows.
 
-import { ref, refStore, reloadRef, createItem, nameOf, compartmentsOf, placesText, storedHere, categoryIcon } from '../state.js';
+import { ref, refStore, reloadRef, createItem, nameOf, compartmentsOf, placesText, storedHere, categoryIcon, ownerChip, ownerName } from '../state.js';
 import { compartmentsDialog, compartmentsInput } from '../compartments.js';
 import { placesPicker } from '../places.js';
 import { iconColumn } from '../caticons.js';
 import { normalizeSort, compareBy, sortButton, sortableHeader } from '../list/sort.js';
 import { api } from '../api.js';
-import { el, toast, sentence, plural, prefs } from '../util.js';
+import { el, toast, sentence, plural, fold, prefs } from '../util.js';
 import { icon } from '../icons.js';
 import { popover, menu, modal } from '../widgets.js';
 import { saveRef } from '../state.js';
-import { refTable } from '../refedit.js';
+import { refTable, rowText } from '../refedit.js';
 import { hierarchyView } from '../library/hierarchy.js';
 import { listCategoryName } from '../listcats.js';
 
@@ -85,7 +85,7 @@ function listsButton(r) {
   }, plural(r.list_count, 'list'));
   return btn;
 }
-const onLists = { ...count('list_count', 'On lists', 'How many lists the item is on: click the number to see them', 'list'), render: listsButton };
+const onLists = { ...count('list_count', 'On lists', 'How many lists the item is on: click the number to see them', 'list'), width: '92px', render: listsButton };
 
 // Comments: anything worth remembering about the item, on as many lines as it takes. Not a column (a line
 // of a long text says little, and the table has columns enough): an "i" among the row's buttons, as after
@@ -145,15 +145,15 @@ const storedIn = {
   },
 };
 
-// Before an item's name: its category's icon (a slot, filled again whenever the table is: the category can change).
+// Before an item's name: its category's icon and its owner's letter (a slot, filled again whenever the table is:
+// either can change).
 const iconSlot = (r) => el('span', { class: 'cat-icon-slot', dataset: { item: r.id } });
 function paintIcons(root) {
   for (const slot of root.querySelectorAll('.cat-icon-slot')) {
     const it = ref.by.items.get(Number(slot.dataset.item));
-    const want = it ? categoryIcon(it.item_category_id) : null;
-    const have = slot.firstElementChild;
-    if (have && want && have.dataset.icon === want.dataset.icon && have.style.cssText === want.style.cssText) continue;
-    slot.replaceChildren(...(want ? [want] : []));
+    const want = it ? [categoryIcon(it.item_category_id), ownerChip(it)].filter(Boolean) : [];
+    // (Only what is different is put in: the table is watched for changes, and this is one.)
+    if (want.map((e) => e.outerHTML).join('') !== slot.innerHTML) slot.replaceChildren(...want);
   }
 }
 
@@ -175,7 +175,7 @@ function compartmentsButton(r) {
   }, names.length ? names.join(', ') : 'Add…');
 }
 const compartments = {
-  key: 'compartments', label: 'Compartments', width: 'minmax(170px, 1.6fr)',
+  key: 'compartments', label: 'Compartments', width: 'minmax(170px, 2fr)',
   title: 'The parts of a container that things can be packed into: a backpack’s lid pocket, a car’s boot',
   sortBy: (r) => (r.is_container ? compartmentsOf(r.id).length : null), sortDir: 'desc',
   editor: (col, ctx) => {
@@ -222,13 +222,15 @@ const SECTIONS = [
     // (The row's buttons: its comments, and Delete.)
     actions: (handle) => [commentsAction(handle)], actionsWidth: '94px',
     hierarchyHint: 'Where everything is kept. Each container is a box holding what is stored in it: the containers kept there as boxes of their own, its compartments, and its items. What is stored nowhere comes last; an item stored in several places is shown in each of them. Nothing is changed here: the button at the end of a row shows the item in the table.',
-    hint: 'Everything you own that might go on a list. An item belongs to one category and is stored when not in use in any number of places, which are containers in the library themselves: a “Hall Closet”, a “Camp Bin” kept on “Garage Shelf A”. Its name is unique across the whole library. Tick Container for anything other items can be packed inside or stored in (a car, a backpack, a toiletry kit, a shelf): on a list, a container can hold items and other containers, as deep as you like, and can be given compartments to put them in (typed in its row when it is added, separated by commas, or later with the button in its row). When adding items, Enter saves one and starts the next. Click a column’s header to sort by it.',
+    hint: 'Everything you own that might go on a list. An item belongs to one category and is stored when not in use in any number of places, which are containers in the library themselves: a “Hall Closet”, a “Camp Bin” kept on “Garage Shelf A”. Its name is unique across the whole library. Tick Container for anything other items can be packed inside or stored in (a car, a backpack, a toiletry kit, a shelf): on a list, a container can hold items and other containers, as deep as you like, and can be given compartments to put them in (typed in its row when it is added, separated by commas, or later with the button in its row). An item can have an owner. When adding items, Enter saves one and starts the next; looked for with the filter and not found, an item is added under the name that was typed there. Click a column’s header to sort by it.',
     emptyText: 'The library is empty. Add the first item with the button above.',
     columns: [
       name({ width: 'minmax(160px, 1.4fr)', lead: iconSlot }),
       // (A new item's category and place start empty every time, in a run of new items too: they are not the last one's.)
       { key: 'item_category_id', label: 'Category', kind: 'select', options: 'item_categories', required: true, create: { noun: 'category' }, width: 'minmax(126px, 0.75fr)', sortBy: (r) => nameOf('item_categories', r.item_category_id) || null },
       storedIn,
+      // Whose it is: one of Burrow's users, or nobody's in particular. (Their letter is shown before the item's name.)
+      { key: 'owner_id', label: 'Owner', kind: 'select', options: 'users', noneLabel: '—', title: 'Whose the item is, if it is somebody’s in particular: the first letter of their name is shown, in their colour, before the item’s name here and on lists', width: '80px', sortBy: (r) => ownerName(r) || null },
       // (Sorted ascending, the containers come first. 104px: room for the label and a sort arrow.)
       { key: 'is_container', label: 'Container', kind: 'check', title: 'Other items can be packed inside it, or stored in it', width: '104px', sortBy: (r) => (r.is_container ? 0 : 1) },
       compartments,
@@ -344,8 +346,28 @@ export async function mount(ctx) {
   const filter = el('input', { type: 'search', class: 'filter-box', placeholder: `Filter ${section.title.toLowerCase()}…`, 'aria-label': `Filter ${section.title.toLowerCase()}` });
   const applyFilter = () => { table.setFilter(filter.value); if (view === 'hierarchy') { tree.setFilter(filter.value); syncTools(); } };
   filter.addEventListener('input', applyFilter);
-  // (From the hierarchy, a new item is added in the table, where its row is.)
-  const addBtn = el('button', { type: 'button', class: 'primary', id: 'btn-add', onClick: () => { setView('table'); table.addDraft(addBtn); } }, icon('plus', { size: 14 }), `Add ${section.noun}`);
+  /** Does nothing in the view on the page pass the filter? */
+  function nothingFound() {
+    if (view === 'hierarchy') return tree.counts().matches === 0;
+    const words = fold(filter.value).split(/\s+/).filter(Boolean);
+    return !ref[section.table].some((r) => { const text = rowText(section, r); return words.every((w) => text.includes(w)); });
+  }
+  /**
+   * Open the new row. What was looked for and not found is what is being added: the text of the filter is its
+   * name, to change or to save as it is. The filter stays as typed: a row that was just added is in view
+   * whatever the filter says (refedit.js), and a Cancel leads back to the search as it was.
+   * (From the hierarchy, a new item is added in the table, where its row is.)
+   */
+  function add() {
+    const looked = filter.value.trim().slice(0, 127);
+    const start = looked && nothingFound() ? { name: looked } : null;
+    setView('table');
+    table.addDraft(addBtn, start);
+    // (A new row that was open already is only given the focus: it takes the name if it has none.)
+    const box = start && table.el.querySelector(':scope > .row.new [data-col="name"] input');
+    if (box && !box.value.trim()) box.value = looked;
+  }
+  const addBtn = el('button', { type: 'button', class: 'primary', id: 'btn-add', onClick: add }, icon('plus', { size: 14 }), `Add ${section.noun}`);
 
   const viewBtn = (name, label, title) => el('button', { type: 'button', id: `btn-view-${name}`, title, 'aria-pressed': 'false', onClick: () => setView(name) }, label);
   const tableBtn = viewBtn('table', 'Table', 'The items as a table, where they are added and changed');

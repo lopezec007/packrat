@@ -13,9 +13,9 @@ test('the page shows the demo lists under their categories, set in from the cate
   await expect(page.locator('.brand svg.brand-rat')).toBeVisible();
   expect(await page.locator('link[rel="icon"]').getAttribute('href')).toContain('data:image/svg+xml');
   // The headings are the categories (there is no "Lists" and "Templates": a template is a list in a category of that name).
-  await expect(page.locator('.lists-table .group-row')).toHaveText([/^Outings/, /^Template/, /^Trips/]);
+  await expect(page.locator('.lists-table .group-row')).toHaveText([/^Pinned/, /^Outings/, /^Template/]); // (Paris, the one list in Trips, is pinned)
   const names = await page.locator('.lists-table .row[data-name]').evaluateAll((els) => els.map((e) => e.dataset.name));
-  expect(names).toEqual(['Park Day', 'Camping Weekend', 'Cold Weather Add-on', 'Paris 2027']);
+  expect(names).toEqual(['Paris 2027', 'Park Day', 'Camping Weekend', 'Cold Weather Add-on']);
   await expect(listRow(page, 'Camping Weekend').locator('.num')).toHaveText('25');
   // No list has a box to tick for being a template, and no column says so.
   await expect(page.locator('.lists-table input[type="checkbox"]')).toHaveCount(0);

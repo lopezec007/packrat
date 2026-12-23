@@ -8,8 +8,8 @@
 
 -- The users are the portal's (schema core, which the search path reaches;
 -- in a scratch database one role owns both schemas, so they can be put there
--- from here). Packrat has nothing of a user's own: they are only who is
--- asking (make run and the end-to-end tests: -dev-user Alex).
+-- from here). They are who is asking (make run and the end-to-end tests:
+-- -dev-user Alex), whose an item is, and who has pinned a list (both below).
 INSERT INTO Users (Name, Color, Is_Admin) VALUES ('Alex', '#4e79a7', true), ('Jordan', '#f28e2b', false);
 
 INSERT INTO Item_Categories (Name) VALUES
@@ -90,6 +90,21 @@ SELECT d.name, c.ID, d.cont
 FROM demo_items d
 JOIN Item_Categories c ON c.Name = d.cat;
 
+-- Whose some of the things are; the rest are nobody's in particular, as an
+-- item starts out.
+CREATE TEMP TABLE demo_owners (item text, owner text);
+INSERT INTO demo_owners VALUES
+    ('Daypack',            'Alex'),
+    ('Camera',             'Alex'),
+    ('Down Jacket',        'Alex'),
+    ('Blue Backpack',      'Jordan'),
+    ('Headlamp',           'Jordan'),
+    ('Thermal Base Layer', 'Jordan');
+UPDATE Items i SET Owner_ID = u.ID
+FROM demo_owners d
+JOIN Users u ON u.Name = d.owner
+WHERE i.Name = d.item;
+
 -- Compartments of some of the containers (the two bags of the Paris list;
 -- the others have none, which is the usual case).
 CREATE TEMP TABLE demo_compartments (item text, name text);
@@ -139,6 +154,10 @@ UPDATE Lists l SET List_Status_ID = s.ID
 FROM (VALUES ('Paris 2027', 'In-Progress'), ('Camping Weekend', 'Final')) AS v(list, status)
 JOIN List_Statuses s ON s.Name = v.status
 WHERE l.Name = v.list;
+
+-- Alex keeps the trip at the top of the Lists page; Jordan has pinned nothing.
+INSERT INTO List_Pins (User_ID, List_ID)
+SELECT u.ID, l.ID FROM Users u CROSS JOIN Lists l WHERE u.Name = 'Alex' AND l.Name = 'Paris 2027';
 
 -- (n numbers the entries in the order written here; id is the entry's own, given below.)
 CREATE TEMP TABLE demo_contents (list text, container text, item text, qty int, unit text, status text, notes text, compartment text, n serial, id int);
@@ -243,6 +262,12 @@ BEGIN
     IF (SELECT count(*) FROM Items) <> (SELECT count(*) FROM demo_items) THEN
         RAISE EXCEPTION 'demo-data.sql: an item names a category that does not exist';
     END IF;
+    IF (SELECT count(*) FROM Items WHERE Owner_ID IS NOT NULL) <> (SELECT count(*) FROM demo_owners) THEN
+        RAISE EXCEPTION 'demo-data.sql: an item given an owner, or the owner, does not exist';
+    END IF;
+    IF (SELECT count(*) FROM List_Pins) <> 1 THEN
+        RAISE EXCEPTION 'demo-data.sql: the list that is pinned, or who pinned it, does not exist';
+    END IF;
     IF (SELECT count(*) FROM Item_Storage) <> (SELECT sum(cardinality(places)) FROM demo_items) THEN
         RAISE EXCEPTION 'demo-data.sql: an item is stored in a place that is not an item';
     END IF;
@@ -272,6 +297,7 @@ BEGIN
 END $$;
 
 DROP TABLE demo_items;
+DROP TABLE demo_owners;
 DROP TABLE demo_compartments;
 DROP TABLE demo_contents;
 DROP TABLE demo_placed;

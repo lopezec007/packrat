@@ -8,12 +8,14 @@ package api
 // request without that. In development and the tests there is no portal,
 // and every request is the dev user's (Server.DevUser).
 //
-//	GET /api/me   {"user": {"id", "name", "color", "is_admin"}}: the logged-in user
+//	GET   /api/me         {"user": {"id", "name", "color", "is_admin"}, "prefs": {"sticky_headings"}}: the logged-in user and their preferences
+//	PATCH /api/me/prefs   {"sticky_headings"}: change them; returns {"prefs": {...}}
 //
-// Everyone who can log in can do everything: there are no permissions here,
-// and nothing in Packrat belongs to one user rather than another. The users
-// themselves are the portal's (its Core schema); Packrat only reads the one
-// who is asking, for the title bar.
+// Everyone who can log in can do everything: there are no permissions here.
+// What is one user's own is their preferences and the lists they have pinned
+// (lists.go); an item's owner is only said, and keeps nobody from changing
+// it. The users themselves are the portal's (its Core schema): Packrat reads
+// them, and changes none.
 //
 // Packrat has no API for other programs, so an API token (which stands for a
 // program, not a person) is good for nothing here but the version. The
@@ -34,6 +36,7 @@ import (
 func init() {
 	register(func(s *Server, mux *http.ServeMux) {
 		mux.HandleFunc("GET /api/me", s.getMe)
+		mux.HandleFunc("PATCH /api/me/prefs", s.updatePrefs)
 	})
 }
 
@@ -58,21 +61,57 @@ type me struct {
 	IsAdmin bool    `json:"is_admin"`
 }
 
-func (s *Server) getMe(w http.ResponseWriter, r *http.Request) {
+// person is the user who is asking. When there is none it answers the request
+// (401) and says false.
+func (s *Server) person(w http.ResponseWriter, r *http.Request) (core.User, bool) {
 	id, _ := app.From(r.Context())
 	if id.UserID == 0 {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not logged in"})
-		return
+		return core.User{}, false
 	}
 	u, err := core.UserByID(r.Context(), s.St.Pool, id.UserID)
 	if errors.Is(err, core.ErrNoUser) {
 		// Deleted in the portal since the request was let in.
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not logged in"})
+		return core.User{}, false
+	}
+	if err != nil {
+		writeErr(w, err)
+		return core.User{}, false
+	}
+	return u, true
+}
+
+func (s *Server) getMe(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.person(w, r)
+	if !ok {
 		return
 	}
+	prefs, err := s.St.UserPrefs(r.Context(), u.ID)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"user": me{ID: u.ID, Name: u.Name, Color: u.Color, IsAdmin: u.IsAdmin}})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user":  me{ID: u.ID, Name: u.Name, Color: u.Color, IsAdmin: u.IsAdmin},
+		"prefs": prefs,
+	})
+}
+
+func (s *Server) updatePrefs(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.person(w, r)
+	if !ok {
+		return
+	}
+	f, err := decodeFields(w, r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	prefs, err := s.St.UpdatePrefs(r.Context(), u.ID, f)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"prefs": prefs})
 }

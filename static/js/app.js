@@ -17,13 +17,15 @@
 // }
 //
 // The current user is whoever is logged in to Burrow (the portal tells the
-// server, the server tells the page: GET api/me). Packrat keeps nothing per
-// user: everyone who can log in packs from the same lists. The reference
-// data (state.js `ref`) is loaded before any page mounts.
+// server, the server tells the page: GET api/me). Everyone who can log in
+// packs from the same lists; a user's own are only the lists they have pinned
+// and a few preferences (state.js `userPrefs`). Those and the reference data
+// (state.js `ref`) are loaded before any page mounts.
 
 import { startApp } from '../_ui/js/shell.js';
 import { loadRef, app } from './state.js';
 import { svg } from './util.js';
+import { installSaveKey } from './savekey.js';
 
 /** The rat beside the name. */
 function rat() {
@@ -38,6 +40,8 @@ function rat() {
       svg('circle', { cx: '12', cy: '9.5', r: '0.6', fill: '#1c1f24' }),
       svg('circle', { cx: '14.9', cy: '10.9', r: '0.55', fill: pink })));
 }
+
+installSaveKey(); // Ctrl+Enter saves, on every page and in every dialog
 
 startApp({
   name: 'packrat',

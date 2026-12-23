@@ -58,6 +58,8 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
   min-width: 0;
   /* The page under the boxes is somewhere to click (to select nothing) and to drop (the top level). */
   min-height: calc(var(--view-h, 100vh) - 2 * var(--page-gap) - 8px);
+  /* (Drawn again, the list is where it was: js/list/boxes.js keepPlace. The browser is not to follow a card as well.) */
+  overflow-anchor: none;
 }
 /* Cards are each as tall as what is in them (not as tall as their neighbours). */
 .pk-boxes {
@@ -84,7 +86,7 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
   container-type: inline-size;
   min-width: 0; display: flex; flex-direction: column;
   border: var(--frame) solid color-mix(in srgb, var(--c) 60%, var(--border-strong)); border-radius: var(--radius);
-  background: color-mix(in srgb, var(--c) 5%, var(--body));
+  --inside: color-mix(in srgb, var(--c) 5%, var(--body)); background: var(--inside);
 }
 .pk-box[data-level="0"] { --frame: 3px; --band: 42%; --body: var(--bg-alt); --head: 15.5px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16); }
 /* A container inside another also carries a spine down its left side, thinner the deeper it is. */
@@ -100,7 +102,7 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
 /* A list this one links (js/list/boxes.js linkedBox): a box in the accent colour, with a double frame to say
    it is another list's, headed by that list's name. What is inside is drawn as it is on its own list; the
    quantity and unit of its rows are not this list's to change, and look like plain text. */
-.pk-box.linked { --c: var(--accent); border-style: double; border-width: 4px; background: color-mix(in srgb, var(--accent) 4%, var(--bg-alt)); }
+.pk-box.linked { --c: var(--accent); border-style: double; border-width: 4px; --inside: color-mix(in srgb, var(--accent) 4%, var(--bg-alt)); background: var(--inside); }
 .pk-link-head {
   display: flex; align-items: center; gap: 7px; min-height: 30px; padding: 4px 6px 4px 9px;
   background: color-mix(in srgb, var(--accent) 16%, var(--bg)); border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
@@ -408,10 +410,37 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
   .pack.no-meta .row.entry > .actions { justify-content: flex-end; }
 } }
 
+/* ---------- headings that stay in view (js/list/boxes.js "headings that stay in view") ----------
+   While a container, a linked list or a compartment is scrolled through, its heading stays at the top of the
+   page (<main>, which is what scrolls), under the headings of what it is in: --stick down from the title
+   bar, which the script works out. (A sticky top counts from inside <main>'s padding, which the page
+   scrolls through: hence less the gap.) Nothing around a heading clips it: only the lists of rows do that,
+   and no heading is in one. Each box is a layer of its own, so a heading pushed out by the end of its box
+   goes behind the heading above it, and rows go behind them all. */
+@media screen {
+  .pack.sticky :is(.pk-box, .pk-comp) { isolation: isolate; }
+  .pack.sticky .pk-box:not(.no-stick) > :is(.row.entry.container, .pk-link-head),
+  .pack.sticky .pk-comp:not(.no-stick) > .pk-comp-head {
+    position: sticky; top: calc(var(--stick, 0px) - var(--page-gap)); z-index: 2;
+  }
+  /* (Rounded, its corners would let what passes behind it show.) */
+  .pack.sticky .pk-box:not(.closed) > :is(.row.entry.container, .pk-link-head) { border-radius: 1px 1px 0 0; }
+  /* A compartment's heading has no band of its own: the compartment's shade, opaque. */
+  .pack.sticky .pk-comp-head { background: color-mix(in srgb, var(--bg) 55%, var(--inside, var(--bg))); }
+  .pack.sticky .pk-comp.drop-target > .pk-comp-head { background: color-mix(in srgb, var(--accent) 13%, var(--bg)); }
+  /* What the Tab key moves to comes to rest clear of the headings, as the selected row does. (A list of rows
+     must not count as something that scrolls for that: "clip" cuts its corners just the same.) */
+  .pack.sticky .row.entry:not(.container) { scroll-margin-top: calc(var(--stuck, 0px) + 8px); }
+  .pack.sticky .row.entry :is(input, select, button, a) { scroll-margin-top: calc(var(--stuck, 0px) + 12px); scroll-margin-bottom: 12px; }
+  .pack.sticky :is(.row.entry.container, .pk-comp-head, .pk-link-head) :is(input, select, button, a) { scroll-margin-top: var(--stick, 0px); }
+  .pack.sticky :is(.pk-list:not(.multi), .pk-list-col) { overflow: clip; }
+}
+
 /* ---------- drag and drop (js/list/boxes.js) ----------
    An entry is picked up by its row; the place that would take it is outlined. */
 .pack .row.entry:not(.new) > .name { cursor: grab; }
 .pack .dragging { opacity: 0.4; }
+.pk-box.drop-target { --inside: color-mix(in srgb, var(--accent) 13%, var(--bg)); }
 .pk-box.drop-target, .pk-comp.drop-target { outline: 2px dashed var(--accent); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 13%, var(--bg)); }
 /* The top level: the page as a whole, and a strip that is only there while something is being dragged. */
 .pack.drop-target { outline: 2px dashed var(--accent); outline-offset: 3px; border-radius: var(--radius); }
@@ -617,6 +646,7 @@ body[data-page="list"] .topbar.stacked .toolbar .filter-box { max-width: none; }
   .pack .row.entry > .notes { grid-area: notes; display: none; }
   .pack .row.entry.has-notes > .notes { display: block; padding: 0 0 0 8px; font-size: 8.5px; font-style: italic; }
   .pack .item-name { display: inline; padding: 0; overflow: visible; white-space: normal; }
+  .pack .name > .owner-chip { width: 1.4em; height: 1.4em; margin: 0 2px 0 0; font-size: 7px; vertical-align: -0.2em; }
   .pack .name > .cat-icon, .pk-box > .row.entry.container > .name > .cat-icon { display: inline-block; width: 1.1em; height: 1.1em; margin: 0 2px 0 0; vertical-align: -0.2em; }
   .pack .row.container .item-name { font-size: 9.5px; font-weight: 700; }
   .pk-box[data-level="0"] > .row.entry.container .item-name { font-size: 11px; }

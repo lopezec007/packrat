@@ -19,8 +19,11 @@ programs: the portal accepts no API token on Packrat's paths, and Packrat
 answers one with `403`. In development the service is started with
 `-dev-user NAME` and takes every request to be that user's.
 
-Everyone who is logged in can read and change everything; nothing is kept
-per user.
+Everyone who is logged in can read and change everything. Two things are
+kept per user, and are the asking user's own on every route: their
+preferences (`/api/me/prefs`) and the lists they have pinned (`pinned`, under
+"Lists"). An item's owner is a fact about the item, the same for everyone; it
+gives nobody any rights.
 
 ## Conventions
 
@@ -49,19 +52,31 @@ per user.
 
 ## Version
 
-`GET /api/version` → `{"version": "1.0.0", "date": "2026-12-16", "build": "dev"}`
+`GET /api/version` → `{"version": "1.1.0", "date": "2026-12-22", "build": "dev"}`
 
 Answered to anyone, logged in or not (the portal asks, to show what is
 running).
 
 ## The current user
 
-`GET /api/me` → `{"user": {"id": 1, "name": "Alex", "color": "#4e79a7", "is_admin": true}}`
+`GET /api/me` → `{"user": {"id": 1, "name": "Alex", "color": "#4e79a7", "is_admin": true}, "prefs": {"sticky_headings": true}}`
 
 The Burrow user the request is from (`color` is `null` for a user without
 one); `401` when nobody is logged in, or the user has been deleted in the
 portal since. The users are Burrow's: Packrat reads them and has no route
 that changes them. The title bar is drawn from this.
+
+`prefs` is the user's preferences; one that was never changed has its
+default:
+
+| Preference | Default | |
+|---|---|---|
+| `sticky_headings` | `true` | The headings of the container and compartment being read stay at the top of the page while a list is scrolled. |
+
+`PATCH /api/me/prefs` with `{"sticky_headings": false}` →
+`{"prefs": {"sticky_headings": false}}`: change the asking user's preferences,
+those sent, and return them all. 400 for an unknown preference or a value
+that is not `true` or `false` (`null` included).
 
 ## Library and settings tables
 
@@ -73,12 +88,12 @@ Six tables share one set of routes; `{table}` is one of:
 | `list_categories` | `name` | `list_count`: lists in the category | by name |
 | `list_statuses` | `name`, `icon` (default `null`), `color` (default `null`) | `list_count`: lists with the status; `icon_path`: the icon's drawing | by id |
 | `statuses` | `name`, `color`, `shortcut` | `rank`: its place from the worst (1) to the best; `use_count`: list entries with the status | by id |
-| `items` | `name`, `item_category_id`, `is_container` (default `false`), `stored_in` (default `[]`), `places` (default `[]`), `warnings` (default `null`), `comments` (default `null`) | `list_count`: lists the item is on; `stored_count`: items stored in this one | by name |
+| `items` | `name`, `item_category_id`, `is_container` (default `false`), `stored_in` (default `[]`), `places` (default `[]`), `warnings` (default `null`), `comments` (default `null`), `owner_id` (default `null`) | `list_count`: lists the item is on; `stored_count`: items stored in this one | by name |
 | `compartments` | `item_id` (set on create, fixed after), `name` | `use_count`: list entries in the compartment; `stored_count`: items stored in it | by item, then id |
 
 | Route | |
 |---|---|
-| `GET /api/ref` | Every table at once: `{"item_categories": [...], "list_categories": [...], "list_statuses": [...], "statuses": [...], "items": [...], "compartments": [...]}` |
+| `GET /api/ref` | Every table at once: `{"item_categories": [...], "list_categories": [...], "list_statuses": [...], "statuses": [...], "items": [...], "compartments": [...], "users": [...]}`. `users` is the portal's users, see below. |
 | `GET /api/ref/{table}` | One table's rows. |
 | `POST /api/ref/{table}` | Create a row. |
 | `PATCH /api/ref/{table}/{id}` | Change a row. |
@@ -113,6 +128,16 @@ Rules:
   an item that has one in red. Its `comments` (at most 2000 characters, line
   breaks kept) are anything else about the item. Both are optional text,
   trimmed; `""` or `null` clears one (400 when too long or not text).
+- An item's `owner_id` is the user it belongs to, or `null` for nobody in
+  particular. 400 for an id that is no user (`"owner_id: there is no user
+  99"`). When a user is deleted in the portal, their items stay, with
+  `owner_id: null`.
+- `users`, in `GET /api/ref` only, is every user an item can belong to:
+  `[{"id": 1, "name": "Alex", "color": "#4e79a7"}, ...]`, by name (`color` is
+  `null` for a user without one). Burrow's virtual users are among them: an
+  owner need not be a person who logs in. They are the portal's, to be read
+  here and not changed: `users` is not a `{table}`, and every
+  `/api/ref/users` route answers 404.
 - `is_container` cannot be set to `false` while the item holds other items
   on any list, nor to `true` while the item is on some list more than once
   (409, naming the list).
@@ -163,7 +188,7 @@ Rules:
 ```bash
 curl -s -X POST localhost:8082/api/ref/items -H 'Content-Type: application/json' \
   -d '{"name": "Kite", "item_category_id": 2, "stored_in": [5, 12]}'
-# {"comments":null,"id":44,"is_container":false,"item_category_id":2,"list_count":0,"name":"Kite",
+# {"comments":null,"id":44,"is_container":false,"item_category_id":2,"list_count":0,"name":"Kite","owner_id":null,
 #  "places":[{"compartment_id":null,"container_id":12},{"compartment_id":null,"container_id":5}],"stored_count":0,"stored_in":[12,5],
 #  "warnings":null}
 
@@ -197,6 +222,15 @@ set is in the binary.
 - Categories gained `icon` and `color` (writable, `null` until set) and
   `icon_path` (read-only).
 - New route: `GET /api/icons`.
+
+**Changed in 1.1.0** (migration `0015_owners_pins_and_prefs.sql`, see the
+README):
+
+- Items gained `owner_id` (writable, `null` until set), and `GET /api/ref`
+  gained `users`.
+- The lists of `GET /api/lists` gained `pinned`. New routes:
+  `PUT` and `DELETE /api/lists/{id}/pin`.
+- `GET /api/me` gained `prefs`. New route: `PATCH /api/me/prefs`.
 
 **Changed in 0.4.0** (storage locations became items; migration
 `0005_storage_items.sql`, see the README):
@@ -257,18 +291,27 @@ and a `color`, as an item category has. Deleting one (`DELETE
 /api/ref/list_statuses/{id}`) is never refused for being in use: its lists
 then have none.
 
+In `GET /api/lists` each list also has `pinned`, `true` or `false`: whether
+the user who is asking has pinned it, to keep it at the top of their Lists
+page. The order of the lists does not depend on it. It is each user's own
+(nobody sees another's), so it is not among the list's own fields: the routes
+that return one list do not have it, and `PATCH` refuses it. Use the `pin`
+routes below. A pin goes when its list, or its user, is deleted.
+
 `rows` is the number of entries and `status_counts` splits them by status id
 (statuses with no entries are left out). Routes that return one list add
 `"contents": [...]`, its entries ordered by id.
 
 | Route | |
 |---|---|
-| `GET /api/lists` | Every list, by name (without `contents`). |
+| `GET /api/lists` | Every list, by name (without `contents`, with `pinned`). |
 | `POST /api/lists` | Create a list; returns it with its contents. |
 | `POST /api/lists/preview` | `{"sources": [1, 2]}` → `{"rows": 31}`: how many entries a list made from those lists would have. Creates nothing. |
 | `GET /api/lists/{id}` | One list with its contents. |
 | `PATCH /api/lists/{id}` | `{"name": ..., "list_category_id": ..., "comments": ...}`, any of them; returns the list with its contents. |
 | `DELETE /api/lists/{id}` | Delete the list and its entries. The library is not touched. |
+| `PUT /api/lists/{id}/pin` | Pin the list for the asking user → `200 {"pinned": true}`, also when it was pinned already. No body. 404 when there is no such list. |
+| `DELETE /api/lists/{id}/pin` | Unpin it for the asking user → `200 {"pinned": false}`, also when it was not pinned. 404 when there is no such list. |
 | `POST /api/lists/{id}/statuses` | `{"status_id": 1}`: give every entry that status; returns the list with its contents. |
 | `POST /api/lists/{id}/import` | `{"sources": [1, 2]}`: add to the list what those lists have and it does not; see below. |
 | `POST /api/lists/{id}/import/preview` | The same body → `{"added": 4, "raised": 1}`: what the import would do. Changes nothing. |

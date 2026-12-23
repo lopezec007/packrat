@@ -36,8 +36,8 @@ test('an empty list offers the first item; entries are added one after another',
   await done;
   const e = (await pack.fetch(list.id)).entry('Socks');
   expect(e).toMatchObject({ container: null, quantity: 4, unit: 'pairs', status: 'Packed', notes: 'the thick ones' });
-  // The next entry starts with the status just used; Escape closes the row.
-  await expect(draft(page).locator('select')).toHaveValue(String(pack.statusId('Packed')));
+  // The next entry starts with the default status, not the one just used; Escape closes the row.
+  await expect(draft(page).locator('select')).toHaveValue(String(pack.statusId('In Storage Location')));
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await expect(draft(page)).toHaveCount(0);

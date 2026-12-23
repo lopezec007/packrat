@@ -13,9 +13,14 @@ const req = makeReq('Packrat');
 
 export const api = {
   version: () => req('GET', 'api/version'),
+  /** Who is logged in, and their preferences: {user: {id, name, color, is_admin}, prefs: {sticky_headings}}. */
+  me: () => req('GET', 'api/me'),
+  /** Change the preferences sent (the asking user's own): {prefs}, all of them as they then are. */
+  savePrefs: (body) => req('PATCH', 'api/me/prefs', body),
 
   // The library and settings tables; `table` is 'item_categories',
-  // 'list_categories', 'statuses', 'items' or 'compartments'.
+  // 'list_categories', 'list_statuses', 'statuses', 'items' or 'compartments'.
+  // (ref() has the users too, who are Burrow's: there is no route that changes them.)
   ref: () => req('GET', 'api/ref'),
   createRef: (table, body) => req('POST', `api/ref/${table}`, body),
   updateRef: (table, id, body) => req('PATCH', `api/ref/${table}/${id}`, body),
@@ -26,7 +31,10 @@ export const api = {
   icons: (q, limit = 120) => req('GET', `api/icons?q=${encodeURIComponent(q)}&limit=${limit}`),
 
   // Lists
+  /** Every list; `pinned` says whether the asking user keeps it at the top of their Lists page. */
   lists: () => req('GET', 'api/lists'),
+  /** Pin a list for the asking user, or unpin it: {pinned}. */
+  pinList: (id, pinned) => req(pinned ? 'PUT' : 'DELETE', `api/lists/${id}/pin`),
   list: (id) => req('GET', `api/lists/${id}`),
   /** {name, list_category_id, sources: [list ids to combine]} -> the new list with its contents. */
   createList: (body) => req('POST', 'api/lists', body),

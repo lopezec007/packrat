@@ -5,6 +5,21 @@ shows these entries when a release is installed, so every release adds its
 own: a `## X.Y.Z (date)` line, then `### Changed` and `### Fixed` with one
 plain line per bullet.
 
+## 1.1.0 (2026-12-22)
+
+### Changed
+- A list can be pinned to the top of the Lists page, by the pin in its row: pinned lists come first, under "Pinned", and not again under their category. Pins are each user's own.
+- An item can have an owner, one of Burrow's users, or none: set it in the item's dialog or the Library's Owner column. Beside the item's category icon stands the first letter of the owner's name in the owner's colour, on lists and in the Library. Filters match an owner's name, and the Library sorts by it.
+- In the Library, Add item after a search that found nothing starts the new item with what was searched for as its name.
+- A new entry on a list always starts with the default status, not the status the entry before it was given.
+- Ctrl+Enter (Cmd+Enter) saves: in a dialog it is the dialog's main button, from any field, also where Enter starts a new line; in a new row it adds the row; in a list's comments it saves at once.
+- While a long list is scrolled, the headings of the container and the compartment being read stay at the top of the page, each under those of what it is in (together at most half the page's height). ⋯ › Let headings scroll away turns it off; the choice is each user's own and follows them to every browser.
+- Deleting a user in Burrow leaves their items with no owner, and takes their pins and preferences with them.
+- For the API: `pinned` on the lists of `GET /api/lists`, `PUT` and `DELETE /api/lists/{id}/pin`, `prefs` in `GET /api/me`, `PATCH /api/me/prefs`, `users` in `GET /api/ref`, and `owner_id` on items.
+
+### Fixed
+- Changing an entry's status moved the entry to the very bottom of the window. The page now stays scrolled where it was; only moving the selection with the keys scrolls it.
+
 ## 1.0.0 (2026-12-16)
 
 ### Changed

@@ -15,7 +15,8 @@
 // item picker uses, with lists in place of its chips.)
 //
 //   const v = boxesView(st, act);     st and act are the controller's (pages/list.js)
-//   v.el, v.render(), v.reflow(), v.showSelection(reveal), v.updateRow(id), v.key(event), v.focusDraft(), v.destroy()
+//   v.el, v.render(), v.reflow(), v.pinHeadings(), v.showSelection(reveal), v.showHeading(id, compartment), v.updateRow(id),
+//   v.key(event), v.focusDraft(), v.destroy()
 //
 // The cards of one parent (the boxes and compartments inside a container,
 // or the top level) are in columns, each card directly under the one before
@@ -28,7 +29,8 @@
 //
 // A row lays its fields out in one line when its box (or its column of rows)
 // is wide enough and in two when it is not (css/list.css). Before an item's
-// name stands its category's icon, if the category has one.
+// name stands its category's icon, if the category has one, and the first letter
+// of its owner's name in the owner's colour, if it has one.
 // st.showMeta turns the category and storage location (the places an item is stored in) off.
 // Whether they are shown or not, and however short the row cuts them, resting
 // the pointer on a row says where its item is stored, each place on a line of
@@ -61,12 +63,19 @@
 // first aid kit: l.root_id) is drawn as that container, with no box around
 // it: the container's heading carries the link's mark and its menu.
 //
+// While a long list is scrolled, the headings of the container and the
+// compartment being read stay at the top of the page, each under those of what
+// it is in (st.sticky, "headings that stay in view" below).
+//
+// Drawing the list again leaves the page scrolled where it was (keepPlace):
+// it only scrolls to follow the selection when a key moves that.
+//
 // Printing (css/list.css, @media print): the same boxes, set small and close,
 // with an empty tick box in place of each status chip (.print-check) and the
 // text boxes' values as plain text that can wrap (.print-text), the boxes in
 // reading order (put back on beforeprint, list/masonry.js "Paper").
 
-import { ref, nameOf, statuses, defaultStatus, statusColor, compartmentsOf, placesText, placesOf, categoryIcon } from '../state.js';
+import { ref, nameOf, statuses, defaultStatus, statusColor, compartmentsOf, placesText, placesOf, categoryIcon, ownerChip } from '../state.js';
 import { el, toast, plural, byText, fold, contrastText } from '../util.js';
 import { icon } from '../icons.js';
 import { combo, overlayOpen } from '../widgets.js';
@@ -105,7 +114,6 @@ export function boxesView(st, act) {
   const cards = masonry();
   let rowEls = new Map(); // entry id -> its row element (a container's heading is its row)
   let draft = null;       // the add-entry row's handle, while it is open
-  let lastStatus = null;  // the status the last entry was added with: the next one starts there
 
   const isContainer = (n) => !!n.item?.is_container;
   /** Is this container drawn open (its contents showing)? */
@@ -190,6 +198,7 @@ export function boxesView(st, act) {
       caret,
       container ? el('span', { class: 'box-mark', title: 'A container: other items can be packed inside it' }, icon('box', { size: 14 })) : null,
       categoryIcon(n.item?.item_category_id),
+      ownerChip(n.item),
       // (An item with a warning is drawn in red; the sign after its name says what the warning is. The name
       // in full, should the row cut it short, is in what shows under the pointer: showTip.)
       el('span', { class: 'item-name', dataset: n.item?.warnings ? { warning: n.item.warnings } : {} }, n.name),
@@ -333,7 +342,7 @@ export function boxesView(st, act) {
         entry: {
           where: parent ? `in ${where}` : 'at the top level',
           quantity: qty.value.trim(), unit: unit.value, notes: notes.value, status_id: Number(status.value),
-          add: (item, fields) => { asked = fields; lastStatus = fields.status_id; return act.add({ item_id: item.id, parent_id: container, compartment_id: compartment, ...fields }); },
+          add: (item, fields) => { asked = fields; return act.add({ item_id: item.id, parent_id: container, compartment_id: compartment, ...fields }); },
         },
       });
       // Cancelled: the name is still in the box (once the search box has emptied it), to pick or change.
@@ -371,9 +380,10 @@ export function boxesView(st, act) {
     const qty = el('input', { type: 'text', class: 'cell-input num qty-input', value: '1', inputmode: 'numeric', 'aria-label': 'Quantity' });
     const unit = el('input', { type: 'text', class: 'cell-input unit-input', maxlength: 127, placeholder: 'unit', 'aria-label': 'Unit' });
     const notes = el('input', { type: 'text', class: 'cell-input notes-input', maxlength: 255, placeholder: 'Notes', 'aria-label': 'Notes' });
-    const start = statusById(lastStatus) || defaultStatus();
     const status = el('select', { class: 'cell-select', 'aria-label': 'Status' }, statuses().map((s) => el('option', { value: String(s.id) }, s.name)));
-    status.value = String(start?.id ?? '');
+    // Every entry starts with the default status, whatever the one before it was given.
+    const startStatus = () => { status.value = String(defaultStatus()?.id ?? ''); };
+    startStatus();
     const category = el('span', { class: 'category' });
     const location = el('span', { class: 'location' });
     function describe() {
@@ -434,23 +444,23 @@ export function boxesView(st, act) {
         return;
       }
       busy = true;
-      lastStatus = Number(status.value);
       // On success the list is drawn again with this row still in its place, emptied for the next item.
       const row = await act.add({
         item_id: itemId, parent_id: container, compartment_id: compartment, quantity: n, unit: unit.value.trim() || null,
-        status_id: lastStatus, notes: text || null,
+        status_id: Number(status.value), notes: text || null,
       });
       busy = false;
       if (row) { reset(); focusDraft(); }
     }
 
-    /** Empty the row for the next entry (the status stays: a run of entries usually shares one). */
+    /** Empty the row for the next entry: every field as it starts out, the status too. */
     function reset() {
       typed = '';
       picker.setValue(null);
       qty.value = '1';
       unit.value = '';
       notes.value = '';
+      startStatus();
       for (const input of [picker.input, qty, notes]) input.classList.remove('invalid');
       describe();
     }
@@ -652,8 +662,12 @@ export function boxesView(st, act) {
     return b;
   }
 
-  /** Draw the list. {rebalance}: work every parent's columns out afresh (see list/masonry.js). */
+  /** Draw the list, the page staying scrolled where it is. {rebalance}: work every parent's columns out afresh (see list/masonry.js). */
   function render({ rebalance = false } = {}) {
+    keepPlace(() => draw(rebalance));
+  }
+
+  function draw(rebalance) {
     hideTip();
     rowEls = new Map();
     // The add-entry row outlives a redraw (what was typed into it stays), as long as it is for the same place.
@@ -696,19 +710,111 @@ export function boxesView(st, act) {
     } else {
       // (The strip is somewhere to drop for the top level; it only shows while something is being dragged.)
       root.replaceChildren(...(adding ? [adding] : []), outer, el('div', { class: 'pk-top-drop', 'aria-hidden': 'true' }, 'Drop here for the top level of the list'));
-      cards.layout(root, { rebalance });
-      laidOutAt = root.clientWidth;
+      arrange({ rebalance });
     }
-    if (focused && focused.isConnected) focused.focus();
+    if (focused && focused.isConnected) focused.focus({ preventScroll: true });
   }
 
-  function showSelection(reveal) {
+  /** Put what is drawn into its columns, and its headings where they are to stay. */
+  function arrange({ rebalance = false } = {}) {
+    cards.layout(root, { rebalance });
+    laidOutAt = root.clientWidth;
+    pinHeadings();
+  }
+
+  /** What scrolls the page: <main>, never the window (Burrow's frame). */
+  const scroller = () => root.closest('main');
+
+  /**
+   * Do something that draws or arranges the list again and leave the page scrolled where it was. On the way
+   * the list is empty, and then one tall column (list/masonry.js measures the cards that way): the browser,
+   * asked for sizes in between, cuts the scroll position down to a page that short, or follows a card that
+   * is on its way to another column.
+   */
+  function keepPlace(fn) {
+    const main = scroller();
+    const at = main ? main.scrollTop : 0;
+    fn();
+    if (main && main.scrollTop !== at) main.scrollTop = at;
+  }
+
+  // ---------------------------------------------------------------- headings that stay in view
+  //
+  // The heading of a container, a linked list or a compartment sticks to the top of the page while what it is
+  // the heading of is scrolled through (css/list.css, .pack.sticky). It rests under the headings of
+  // everything it is in, so each box is told how far down that is: --stick, the heights of the headings
+  // around it, and --stuck, the same with its own, which is where what is in it comes out from under them
+  // (rows scrolled to with the keyboard stop there). The heights are measured, since a heading is taller with
+  // notes, or in a narrow box, and measured again when one changes.
+  //
+  // However deep the containers go, the headings take half the page at most: one that would reach further
+  // down than that scrolls away as it always did (.no-stick), and so does everything headed inside it that
+  // does not fit either.
+
+  const headingSizes = new ResizeObserver(() => measureHeadings());
+
+  function measureHeadings() {
+    const main = scroller();
+    if (!st.sticky || !main || printing.matches) return;
+    const boxes = [...root.querySelectorAll('.pk-box:not(.loose), .pk-comp')]; // (from the outermost in)
+    const heights = boxes.map((b) => b.firstElementChild.getBoundingClientRect().height);
+    const most = main.clientHeight / 2;
+    const under = new Map(); // a box -> its --stuck
+    boxes.forEach((b, i) => {
+      const from = under.get(b.parentElement.closest('.pk-box, .pk-comp')) ?? 0;
+      // (A fraction of a pixel less than its height: the next one rests behind its edge, with no gap between them.)
+      const to = from + Math.floor(heights[i]);
+      const fits = to <= most;
+      under.set(b, fits ? to : from);
+      b.classList.toggle('no-stick', !fits);
+      b.style.setProperty('--stick', `${from}px`);
+      b.style.setProperty('--stuck', `${fits ? to : from}px`);
+    });
+  }
+
+  /** Have the headings stay in view, or not (st.sticky). Nothing moves: they are where they are until the page is scrolled. */
+  function pinHeadings() {
+    root.classList.toggle('sticky', st.sticky);
+    headingSizes.disconnect();
+    if (!st.sticky || !root.isConnected) return;
+    measureHeadings();
+    for (const head of root.querySelectorAll('.pk-box:not(.loose) > :first-child, .pk-comp > :first-child')) headingSizes.observe(head);
+    if (scroller()) headingSizes.observe(scroller()); // (half the page is less in a lower window)
+  }
+
+  /** Scroll the page as little as it takes to have a row (or a compartment's heading) in view, clear of the headings that stay at the top. */
+  function reveal(elm) {
+    const main = scroller();
+    if (!main || !elm) return;
+    const heading = st.sticky && elm.matches('.row.entry.container, .pk-comp-head');
+    const above = st.sticky ? parseFloat(getComputedStyle(elm).getPropertyValue(heading ? '--stick' : '--stuck')) || 0 : 0;
+    const r = elm.getBoundingClientRect();
+    const edge = main.getBoundingClientRect().top;
+    // (A heading rests right under the ones above it, and one that is resting there is in view.)
+    const top = edge + above + (heading ? 0 : 8), bottom = edge + main.clientHeight - 12;
+    if (r.top < top - 1) main.scrollTop += r.top - top;
+    else if (r.bottom > bottom) main.scrollTop += Math.min(r.bottom - bottom, r.top - top);
+  }
+
+  /**
+   * Have the heading of a container that was just closed in view, or of one of its compartments: closed by the
+   * heading that had stayed at the top, a long box leaves the page scrolled past it. One that is on the page
+   * (or was not there to stay) is left where it is.
+   */
+  function showHeading(rowId, compartment = null) {
+    if (!st.sticky || !scroller()) return;
+    const heading = compartment == null ? rowEls.get(rowId) : root.querySelector(`.pk-comp[data-container="${rowId}"][data-compartment="${compartment}"] > .pk-comp-head`);
+    if (heading && heading.getBoundingClientRect().top < scroller().getBoundingClientRect().bottom - heading.offsetHeight) reveal(heading);
+  }
+
+  /** Mark the selected row; {scroll}: and have it in view (a key has moved the selection to it). */
+  function showSelection(scroll) {
     for (const [rowId, rowEl] of rowEls) {
       const on = rowId === st.selected;
       rowEl.classList.toggle('selected', on);
       rowEl.setAttribute('aria-selected', String(on));
     }
-    if (reveal && st.selected != null) rowEls.get(st.selected)?.scrollIntoView({ block: 'nearest' });
+    if (scroll && st.selected != null) reveal(rowEls.get(st.selected));
   }
 
   /** Redraw one row from the state (after a save the server refused). */
@@ -718,6 +824,7 @@ export function boxesView(st, act) {
     if (!n || !old) return;
     hideTip();
     old.replaceWith(entryRow(n));
+    if (isContainer(n)) pinHeadings(); // (a new heading to measure)
   }
 
   /**
@@ -729,8 +836,7 @@ export function boxesView(st, act) {
     root.style.setProperty('--card-min', `${st.colWidth}px`);
     if (!root.isConnected || printing.matches) return;
     const focused = root.contains(document.activeElement) ? document.activeElement : null;
-    cards.layout(root, { rebalance: true });
-    laidOutAt = root.clientWidth;
+    keepPlace(() => arrange({ rebalance: true }));
     if (focused && focused.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
   }
 
@@ -929,9 +1035,16 @@ export function boxesView(st, act) {
    * The row nearest to `cur` in a direction: the closest one that lies
    * beyond cur's edge, preferring those level with it; among equals, the one
    * whose leading edge lines up best (so Down from a container's heading
-   * lands on the first box inside it, not the middle one).
+   * lands on the first box inside it, not the middle one). The rows are
+   * where the list has them: a heading that has stayed at the top of the
+   * page is let go of while they are measured.
    */
   function nearest(cur, dir) {
+    root.classList.remove('sticky');
+    try { return nearestInPlace(cur, dir); } finally { root.classList.toggle('sticky', st.sticky); }
+  }
+
+  function nearestInPlace(cur, dir) {
     const c = cur.getBoundingClientRect();
     let best = null, bestScore = Infinity;
     const eps = 0.5;
@@ -998,25 +1111,25 @@ export function boxesView(st, act) {
       frame = 0;
       if (!root.isConnected || root.clientWidth === laidOutAt || printing.matches) return;
       const focused = root.contains(document.activeElement) ? document.activeElement : null;
-      laidOutAt = root.clientWidth;
-      cards.layout(root, { rebalance: true });
+      keepPlace(() => arrange({ rebalance: true }));
       if (focused && focused.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
     });
   });
   resized.observe(root);
   // Paper takes the cards in reading order (list/masonry.js, "Paper"); the screen's columns come back after.
   const toPaper = () => cards.paper(root);
-  const fromPaper = () => { if (root.isConnected) cards.layout(root); };
+  const fromPaper = () => { if (root.isConnected) keepPlace(() => arrange()); };
   window.addEventListener('beforeprint', toPaper);
   window.addEventListener('afterprint', fromPaper);
 
   return {
-    el: root, render, reflow, showSelection, updateRow, key, focusDraft,
+    el: root, render, reflow, pinHeadings, showSelection, showHeading, updateRow, key, focusDraft,
     destroy() {
       hideTip();
       window.removeEventListener('scroll', hideTip, true);
       window.removeEventListener('keydown', hideTip, true);
       resized.disconnect();
+      headingSizes.disconnect();
       cancelAnimationFrame(frame);
       window.removeEventListener('beforeprint', toPaper);
       window.removeEventListener('afterprint', fromPaper);

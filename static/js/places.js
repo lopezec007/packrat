@@ -19,7 +19,7 @@
 // at once is never what is meant. onDone is called once the list is closed,
 // if what is picked changed: a live row saves then, not on every tick.
 
-import { ref, nameOf, placesIn, placesOf, placeName, compartmentsOf, categoryIcon } from './state.js';
+import { ref, nameOf, placesIn, placesOf, placeName, compartmentsOf, categoryIcon, ownerChip } from './state.js';
 import { el, byText, fold } from './util.js';
 import { popover, closePopover } from './widgets.js';
 
@@ -95,7 +95,7 @@ export function placesPicker({ label = 'Stored in', item = () => null, onDone })
         if (o.group !== lastGroup) { list.append(el('div', { class: 'multi-group' }, o.group)); lastGroup = o.group; }
         const at = placeOf(o.item.id);
         list.append(tick(o.label, !!at, (on) => put(o.item.id, on ? (at?.compartment_id ?? null) : undefined),
-          'container', o.label, categoryIcon(o.item.item_category_id), o.hint));
+          'container', o.label, [categoryIcon(o.item.item_category_id), ownerChip(o.item)], o.hint));
         for (const c of parts) {
           list.append(tick(c.name, at?.compartment_id === c.id, (on) => put(o.item.id, on ? c.id : null),
             'compartment', `${o.label} › ${c.name}`));

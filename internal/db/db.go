@@ -5,9 +5,10 @@
 // Packrat's tables live in a schema of their own ("packrat") of the database
 // it shares with the portal and the other apps. Its sessions run with the
 // search path "packrat, core": tables are created and found in its own
-// schema, and the portal's Users, in Core, are there to be read (GET
-// /api/me). Packrat has no data of a user's own, so nothing of its schema
-// refers to them.
+// schema, and the portal's Users, in Core, are there to be read and to be
+// pointed at: an item's owner, the lists a user has pinned and their
+// preferences are foreign keys to it (since 0015). They never keep the portal
+// from deleting a user.
 //
 // Migrations are the numbered .sql files in migrations/, applied in order,
 // each in its own transaction, and recorded in the schema's own

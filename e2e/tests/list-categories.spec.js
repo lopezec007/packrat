@@ -18,8 +18,9 @@ test('the Lists page shows the lists of a category together, those in none last'
   await expect(listRow(page, 'Paris 2027')).toBeVisible();
   const rows = await outline(page);
   // The demo lists, by category: the categories by name, the lists of each by name. ("Template" is a category
-  // like the others: up to 0.8 it was a flag on the list, and a group of its own here.)
-  expect(rows).toEqual(['## Outings', 'Park Day', '## Template', 'Camping Weekend', 'Cold Weather Add-on', '## Trips', 'Paris 2027']);
+  // like the others: up to 0.8 it was a flag on the list, and a group of its own here.) Paris is pinned: it is
+  // first, and not again under Trips, which has no other list to be shown for.
+  expect(rows).toEqual(['## Pinned', 'Paris 2027', '## Outings', 'Park Day', '## Template', 'Camping Weekend', 'Cold Weather Add-on']);
   await expect(picker(page, 'Paris 2027').locator('option:checked')).toHaveText('Trips');
   await expect(picker(page, 'Cold Weather Add-on').locator('option:checked')).toHaveText('Template');
   await expect(page.locator('.lists-table .row.in-cat')).toHaveCount(4);

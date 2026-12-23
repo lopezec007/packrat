@@ -11,7 +11,7 @@ const TRIP = [
 
 test('the title bar is Burrow\'s: the way home, the rat, the pages, the version, the gear and the user', async ({ page, request }) => {
   const me = await (await request.get('/api/me')).json();
-  expect(me).toEqual({ user: { id: expect.any(Number), name: 'Alex', color: '#4e79a7', is_admin: true } });
+  expect(me).toEqual({ user: { id: expect.any(Number), name: 'Alex', color: '#4e79a7', is_admin: true }, prefs: { sticky_headings: true } });
 
   await page.goto('/');
   await expect(page).toHaveURL(/#\/lists$/);

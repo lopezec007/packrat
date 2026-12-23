@@ -80,11 +80,13 @@ test('a container shows a chip for each status among the entries directly inside
   const now = await pack.fetch(list.id);
   expect(['Car', 'Blue Backpack', 'Camp Bin'].map((n) => now.entry(n).status)).toEqual(['Packed', 'Packed', 'Packed']);
   // Where a heading has plenty of room (the outermost box here), the statuses are named on the chips;
-  // in a narrower one the counts stand alone, on their colours.
+  // in a narrower one the counts stand alone, on their colours. (The camp bin is the narrow one: the
+  // backpack, the taller card, is given two of the car's three columns, and the kit in it has room too.)
   await page.setViewportSize({ width: 1900, height: 900 });
   await expect(row(page, 'Car').locator('.inside-name').first()).toBeVisible();
-  await expect(row(page, 'Hygiene Kit').locator('.inside-name').first()).toBeHidden();
-  await expect(row(page, 'Hygiene Kit').locator('.inside-count').first()).toBeVisible();
+  await expect(row(page, 'Hygiene Kit').locator('.inside-name').first()).toBeVisible();
+  await expect(row(page, 'Camp Bin').locator('.inside-name').first()).toBeHidden();
+  await expect(row(page, 'Camp Bin').locator('.inside-count').first()).toBeVisible();
 });
 
 test('the statuses are ranked in Settings, and the rank is the order they are shown in', async ({ page, pack }) => {

@@ -140,8 +140,8 @@ func TestListsAPIShapes(t *testing.T) {
 	}
 	// The listing has the summaries, by name, without the contents.
 	wantAll := []any{
-		jmap{"id": 2.0, "name": "Basics", "list_category_id": nil, "list_status_id": nil, "root_id": nil, "comments": nil, "rows": 0.0, "status_counts": jmap{}, "links": []any{}, "linked_by": 0.0},
-		jmap{"id": 1.0, "name": "Trip", "list_category_id": nil, "list_status_id": nil, "root_id": nil, "comments": nil, "rows": 2.0, "status_counts": jmap{"1": 1.0, "2": 1.0}, "links": []any{}, "linked_by": 0.0},
+		jmap{"id": 2.0, "name": "Basics", "list_category_id": nil, "list_status_id": nil, "root_id": nil, "comments": nil, "rows": 0.0, "status_counts": jmap{}, "links": []any{}, "linked_by": 0.0, "pinned": false},
+		jmap{"id": 1.0, "name": "Trip", "list_category_id": nil, "list_status_id": nil, "root_id": nil, "comments": nil, "rows": 2.0, "status_counts": jmap{"1": 1.0, "2": 1.0}, "links": []any{}, "linked_by": 0.0, "pinned": false},
 	}
 	if got := a.arr(http.StatusOK, "GET", "/api/lists", nil); !reflect.DeepEqual(got, wantAll) {
 		t.Fatalf("GET /api/lists:\n got  %v\n want %v", got, wantAll)

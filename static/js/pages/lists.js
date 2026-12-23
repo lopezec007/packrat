@@ -7,13 +7,17 @@
 // its name, set in from it, those in no category last. While no list is in a
 // category, the page is one plain run of rows.
 //
+// The lists the user has pinned come before them all, by name under "Pinned",
+// and not again under their category. Pins are each user's own (the server
+// keeps them: api.js pinList); the button for it is in the row.
+//
 // A list can also have a status of its own ("In-Progress", "Final":
 // liststatus.js), shown as a tag in its row, which is the button that changes
 // it. (The bar at the end of a row is another thing: how the list's entries
 // split between the statuses entries have.)
 
 import { api } from '../api.js';
-import { el, toast, sentence, plural, fold } from '../util.js';
+import { el, toast, sentence, plural, fold, byText } from '../util.js';
 import { icon } from '../icons.js';
 import { statusBar } from '../status.js';
 import { openNewList } from '../newlist.js';
@@ -58,6 +62,21 @@ export async function mount(ctx) {
     }
     await reload();
     return true;
+  }
+
+  /** Pin a list to the top of the page, or let it go back to its category; the button keeps the focus, wherever its row went. */
+  async function pin(list) {
+    try {
+      const { pinned } = await api.pinList(list.id, !list.pinned);
+      const now = lists.find((l) => l.id === list.id); // (read again meanwhile, it is another object)
+      if (now) now.pinned = pinned;
+    } catch (e) {
+      toast(sentence(e.message));
+      return;
+    }
+    const focused = document.activeElement?.closest?.('.lists-table .row')?.dataset.id === String(list.id);
+    render();
+    if (focused) body.querySelector(`.row[data-id="${list.id}"] .pin`)?.focus({ preventScroll: true });
   }
 
   async function remove(list) {
@@ -119,6 +138,7 @@ export async function mount(ctx) {
       el('div', { class: 'num' }, list.rows ? list.rows : el('span', { class: 'muted' }, '0')),
       el('div', { class: 'bar-cell' }, statusBar(list.status_counts)),
       el('div', { class: 'actions' },
+        el('button', { type: 'button', class: 'pin', 'aria-pressed': String(!!list.pinned), title: list.pinned ? 'Unpin: back under its category' : 'Pin to the top of this page (for you alone)', 'aria-label': `Pin ${list.name} to the top`, onClick: () => pin(list) }, icon('pin', { size: 14 })),
         el('button', { type: 'button', class: 'rename', title: 'Rename', 'aria-label': `Rename ${list.name}`, onClick: () => { renaming = list.id; render(); } }, icon('edit', { size: 14 })),
         el('button', { type: 'button', class: 'copy', title: 'New list from this one…', 'aria-label': `New list from ${list.name}`, onClick: () => newList([list.id], `Copy of ${list.name}`, list.list_category_id) }, icon('copy', { size: 14 })),
         el('button', { type: 'button', class: 'danger delete', title: 'Delete', 'aria-label': `Delete ${list.name}`, onClick: () => remove(list) }, icon('trash', { size: 14 }))));
@@ -140,15 +160,23 @@ export async function mount(ctx) {
         el('div', {}, 'Name'), el('div', { class: 'cat-cell', title: 'A category of your own making, which groups the lists here' }, 'Category'),
         el('div', { class: 'ls-cell', title: 'How far along the list is: a status of your own making' }, 'Status'),
         el('div', { class: 'num' }, 'Entries'), el('div', { class: 'bar-cell', title: 'How the list’s entries split between the statuses of entries' }, 'Entries by status'), el('div', { class: 'actions', 'aria-label': 'Actions' })));
-    // By category, when any list is in one: the categories by name, then the lists in none. A category's lists
-    // are set in under its name (.in-cat), so that the names of categories and of lists are not taken for each other.
+    // The pinned lists first. Then by category, when any list is in one: the categories by name, then the lists in
+    // none. A category's lists are set in under its name (.in-cat), so that the names of categories and of lists
+    // are not taken for each other.
     let shown = 0;
-    for (const [category, inIt] of listSections(lists.filter(match), lists)) {
-      if (category != null) {
-        table.append(el('div', { class: 'row group-row cat-row', role: 'row', dataset: { category } },
-          el('div', { style: { gridColumn: '1 / -1' } }, category, el('span', { class: 'muted group-count' }, inIt.length))));
+    const group = (heading, rows, dataset) => {
+      if (heading != null) {
+        table.append(el('div', { class: 'row group-row cat-row', role: 'row', dataset },
+          el('div', { style: { gridColumn: '1 / -1' } }, heading, el('span', { class: 'muted group-count' }, rows.length))));
       }
-      for (const l of inIt) { const r = row(l); r.classList.toggle('in-cat', category != null); table.append(r); shown++; }
+      for (const l of rows) { const r = row(l); r.classList.toggle('in-cat', heading != null); table.append(r); shown++; }
+    };
+    const found = lists.filter(match);
+    const pinned = found.filter((l) => l.pinned).sort((a, b) => byText(a.name, b.name));
+    if (pinned.length) group('Pinned', pinned, { group: 'pinned' });
+    for (const [category, inIt] of listSections(found.filter((l) => !l.pinned), lists)) {
+      // (Without categories the rest needs no heading, but for telling it from the pinned ones above it.)
+      if (inIt.length) group(category ?? (pinned.length ? 'Other lists' : null), inIt, { category: category ?? '' });
     }
     if (!shown && words.length) table.append(el('div', { class: 'empty' }, 'No lists match the filter.'));
     body.replaceChildren(table);

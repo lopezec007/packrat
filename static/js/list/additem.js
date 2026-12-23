@@ -4,7 +4,7 @@
 //   newItemDialog   opened by the add-entry row when the name typed is not in
 //                   the library yet. It asks for the item (its category,
 //                   where it is stored, whether it is a container and its
-//                   compartments, its warning and comments) and for the entry
+//                   compartments, whose it is, its warning and comments) and for the entry
 //                   (quantity, unit, status, notes), makes the item and puts
 //                   it on the list in one go.
 //   editItemDialog  opened from an entry's row: the same fields of an item
@@ -21,8 +21,7 @@ const NEW = '\u0000new';
 
 /**
  * A <select> over a reference table with a "New …" choice at the end that
- * creates a row on the spot. remember: the prefs-like object {get, set} that
- * keeps the last choice, so a run of new items starts where the last one was.
+ * creates a row on the spot. initial: the row picked to begin with (null: none yet).
  */
 function refSelect(table, noun, label, initial) {
   let current = initial ?? null;
@@ -74,6 +73,11 @@ function itemFields(item, name = '') {
   const category = refSelect('item_categories', 'category', 'Category', item ? item.item_category_id : null);
   const places = placesPicker({ label: 'Stored in', item: () => item?.id ?? null });
   places.set(item ? placesIn(item) : []);
+  // Whose it is: one of Burrow's users, or nobody's in particular (which is how a new item starts out).
+  const owner = el('select', { id: `${id}-owner` },
+    el('option', { value: '' }, 'No owner'),
+    sortedRows('users').map((u) => el('option', { value: String(u.id) }, u.name)));
+  owner.value = String(item?.owner_id ?? '');
   const container = el('input', { type: 'checkbox', id: `${id}-container`, checked: !!item?.is_container });
   // The compartments. Of a new container (or an item being made one): a box to type their names in, shown
   // once Container is ticked. Of an item that is a container already: the button that opens their editor.
@@ -103,7 +107,8 @@ function itemFields(item, name = '') {
     el('div', { class: 'field' }, el('label', { for: `${id}-name` }, 'Name'), nameIn),
     el('div', { class: 'form-grid' },
       el('div', { class: 'field' }, el('div', { class: 'field-label' }, 'Category'), category.el),
-      el('div', { class: 'field' }, el('div', { class: 'field-label' }, 'Stored in'), places.el)),
+      el('div', { class: 'field' }, el('div', { class: 'field-label' }, 'Stored in'), places.el),
+      el('div', { class: 'field' }, el('label', { for: `${id}-owner` }, 'Owner'), owner)),
     el('label', { class: 'check' }, container, el('span', {}, 'Container'), el('span', { class: 'muted' }, '(other items can be packed inside it)')),
     compsField, compsEdit,
     el('div', { class: 'field' },
@@ -125,6 +130,7 @@ function itemFields(item, name = '') {
     return {
       body: {
         name: text, item_category_id: category.value, places: places.value, is_container: container.checked,
+        owner_id: owner.value === '' ? null : Number(owner.value),
         warnings: warnings.value.trim() || null, comments: comments.value.trim() || null,
       },
       compartments: names.value || [],

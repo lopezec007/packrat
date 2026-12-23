@@ -2,12 +2,14 @@ package api
 
 // Lists and what is on them.
 //
-//	GET    /api/lists                    every list with its row and status counts, the lists it links and how many link it
+//	GET    /api/lists                    every list with its row and status counts, the lists it links, how many link it, and whether the user asking has pinned it
 //	POST   /api/lists                    create: {name, list_category_id, list_status_id, comments, sources: [list ids to combine]}; returns the list with its contents (201)
 //	POST   /api/lists/preview            {sources: [list ids]} -> {rows: n, linked: n}: how many entries a list made from them would have, and how many lists it would link
 //	GET    /api/lists/{id}               one list with its contents, and those of the lists it links (linked)
 //	PATCH  /api/lists/{id}               {name, list_category_id, list_status_id, comments, root_id}; returns the list with its contents
 //	DELETE /api/lists/{id}               delete the list and everything on it
+//	PUT    /api/lists/{id}/pin           pin the list for the user asking; returns {pinned: true}
+//	DELETE /api/lists/{id}/pin           unpin it; returns {pinned: false}
 //	POST   /api/lists/{id}/statuses      {status_id}: give every row, and every linked entry, that status; returns the list with its contents
 //	POST   /api/lists/{id}/import        {sources: [list ids]}: add what those lists have and this one does not, and link what they link; returns {added, raised, linked, list}
 //	POST   /api/lists/{id}/import/preview  the same, without doing it: {added, raised, linked}
@@ -25,6 +27,8 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/lopezec007/burrow/app"
+
 	"packrat/internal/store"
 )
 
@@ -36,6 +40,8 @@ func init() {
 		mux.HandleFunc("GET /api/lists/{id}", s.getList)
 		mux.HandleFunc("PATCH /api/lists/{id}", s.updateList)
 		mux.HandleFunc("DELETE /api/lists/{id}", s.deleteList)
+		mux.HandleFunc("PUT /api/lists/{id}/pin", s.pinList)
+		mux.HandleFunc("DELETE /api/lists/{id}/pin", s.unpinList)
 		mux.HandleFunc("POST /api/lists/{id}/statuses", s.setAllStatuses)
 		mux.HandleFunc("POST /api/lists/{id}/import", s.importLists)
 		mux.HandleFunc("POST /api/lists/{id}/import/preview", s.previewImport)
@@ -51,13 +57,52 @@ func init() {
 	})
 }
 
+// listedList is a list as the Lists page gets it: Pinned is the asking
+// user's own, and so no part of the list itself.
+type listedList struct {
+	store.List
+	Pinned bool `json:"pinned"`
+}
+
 func (s *Server) listLists(w http.ResponseWriter, r *http.Request) {
 	lists, err := s.St.ListLists(r.Context())
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, lists)
+	id, _ := app.From(r.Context())
+	pinned, err := s.St.PinnedLists(r.Context(), id.UserID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	out := make([]listedList, len(lists))
+	for i, l := range lists {
+		out[i] = listedList{List: l, Pinned: pinned[l.ID]}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// pinList and unpinList take no body (any that is sent is not read).
+func (s *Server) pinList(w http.ResponseWriter, r *http.Request) { s.setPinned(w, r, true) }
+
+func (s *Server) unpinList(w http.ResponseWriter, r *http.Request) { s.setPinned(w, r, false) }
+
+func (s *Server) setPinned(w http.ResponseWriter, r *http.Request, pinned bool) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	u, ok := s.person(w, r)
+	if !ok {
+		return
+	}
+	if err := s.St.PinList(r.Context(), u.ID, id, pinned); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"pinned": pinned})
 }
 
 func (s *Server) createList(w http.ResponseWriter, r *http.Request) {

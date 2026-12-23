@@ -67,8 +67,9 @@ The script is idempotent (re-run it to upgrade) and:
 
 Then open the portal, `https://<server>/`, log in, and pick Packrat on the
 launcher: it is at `https://<server>/packrat/`. The users are Burrow's (its
-**Users** page); Packrat keeps nothing per user, so everyone who can log in
-packs from the same lists. A fresh install has three statuses (In Storage
+**Users** page), and everyone who can log in packs from the same lists: what
+Packrat keeps per user is only which lists they have pinned and their
+preferences. A fresh install has three statuses (In Storage
 Location, Packed, Missing) and nothing else: add items under **Library**,
 then make a list.
 
@@ -185,9 +186,11 @@ Packrat's own:
   it, which is sound only because nothing else can reach the socket. Do not
   give Packrat a TCP address on a server (`PACKRAT_ADDR`), and never set
   `PACKRAT_DEV_USER` on one.
-- **No permissions, and nothing per user**: everyone who can log in at the
-  portal can read and change everything in Packrat. A request without a
-  logged-in user gets nothing but the version.
+- **No permissions**: everyone who can log in at the portal can read and
+  change everything in Packrat. An item's owner is a note of whose it is and
+  keeps nobody from changing it. Each user's pinned lists and preferences
+  are their own: Packrat shows and changes only those of the user asking. A
+  request without a logged-in user gets nothing but the version.
 - **No API for programs.** Packrat's registry entry opens no path to
   Burrow's API tokens, and Packrat itself refuses a request made with one
   (403).
@@ -202,7 +205,8 @@ Packrat's own:
 All state is in PostgreSQL: Packrat's tables are the schema `packrat` of the
 database `burrow`. A dump of the whole database covers the portal and every
 app (Burrow's README); Packrat's own part can be dumped and restored by
-itself, and refers to nothing outside it:
+itself, into a database that has Burrow's users (schema `core`), which it
+points at (an item's owner, pinned lists, preferences):
 
 ```bash
 sudo -u postgres pg_dump -Fc -n packrat burrow > packrat-$(date +%F).dump
@@ -211,6 +215,13 @@ sudo -u postgres psql burrow -c 'DROP SCHEMA packrat CASCADE'
 sudo -u postgres pg_restore -d burrow packrat-2026-12-01.dump
 sudo systemctl start packrat
 ```
+
+If a user the dump refers to has been deleted in the portal since,
+`pg_restore` reports that it cannot make a foreign key to `users`
+(`fk_items_owner_id`, `fk_list_pins_user_id` or `fk_user_prefs_user_id`) and
+restores the rest. Clear what refers to the missing user (set `Owner_ID` to
+null, delete the rows of `List_Pins` and `User_Prefs`), then add the foreign
+key as `0015_owners_pins_and_prefs.sql` has it.
 
 **Before a migration.** When a new version of Packrat starts on a schema
 that is behind, it first dumps the schema with `pg_dump` to
@@ -749,8 +760,9 @@ the place to change it is named.
     of them).
 24. **The icon is a rat.**
 25. **Behind Burrow, and no users of its own** (0.3.0). The portal logs
-    people in; Packrat asks it who is there only to show the name in the
-    title bar. Nothing in the database says who made or changed what, and
+    people in; Packrat asks it who is there to show the name in the title
+    bar and, since 1.1.0, for that user's pinned lists and preferences
+    (point 40). Nothing in the database says who made or changed what, and
     there is no API for programs.
 26. **Storage locations are items** (0.4.0): containers, and an item can be
     stored in any number of them, or in none (which an item made before
@@ -1015,6 +1027,23 @@ the place to change it is named.
     `static/js/list/model.js` compKey; `static/js/pages/list.js`
     openColWidth; `static/js/library/hierarchy.js`.)
 
+40. **Owners, pinned lists and preferences are kept against Burrow's users**
+    (1.1.0, at the owner's request: "Allow users to pin lists to the top;
+    should be per-user", "Add owners to items (can be left blank)", and
+    headings that stay at the top of the page, "toggleable per-user"). What
+    was decided here and not asked:
+    - **Any of Burrow's users can own an item**, the virtual ones ("Joint")
+      included. An owner is a fact about the item, the same on every list,
+      and gives no rights.
+    - **Nothing here keeps a user from being deleted in the portal**: their
+      items stay, with no owner; their pins and preferences go.
+    - **Pins and preferences are in the database**, not in the browser as
+      the sort and the column width are, so they follow the user from one
+      device to another.
+    - **Headings stay at the top until a user turns that off.**
+    (`internal/db/migrations/0015_owners_pins_and_prefs.sql`,
+    `internal/store/users.go`, `internal/api/me.go`.)
+
 Not done, deliberately: reordering compartments, selecting several entries at
 once, and importing from or exporting to files.
 
@@ -1038,7 +1067,9 @@ entry, so that a container can be on a list more than once (0.8.0, below);
 `0013_list_statuses.sql` the statuses of lists (all 0.9.0, below);
 `0014_link_places_and_list_container.sql` gives a link a place on the list
 that links it and a list a container of its own (0.10.0: three empty
-columns, nothing there is changes).
+columns, nothing there is changes); `0015_owners_pins_and_prefs.sql` gives
+an item an owner and adds the tables for each user's pinned lists and
+preferences (1.1.0, below).
 Migrations are applied on start, each in
 its own transaction, and recorded in `Schema_Migrations`. A released
 migration is never edited: schema changes are new files.
@@ -1094,11 +1125,19 @@ which adds two empty tables (`List_Links`, `List_Link_Entries`), and
 an empty column (`Lists.List_Status_ID`); neither changes anything there
 is. The way back is the dump, as for every upgrade.
 
+**Upgrading to 1.1.0** runs `0015_owners_pins_and_prefs.sql`: it adds the
+column `Items.Owner_ID` (empty: no item has an owner) and two empty tables,
+`List_Pins` and `User_Prefs`. No row is changed. The three are the first of
+Packrat's to have foreign keys to Burrow's users, which every app's role may
+make. The way back is the dump, as for every upgrade.
+
 Since 0.3.0 the tables are the schema `packrat` of Burrow's database
 (`burrow`) rather than a database of their own; the tables themselves did
 not change (no migration came with the move). The service's search path is
 `packrat, core`: its own tables first, then Burrow's users (`Core.Users`,
-read to answer `GET /api/me`). Nothing in Packrat's schema refers to them.
+read to say who is asking and whose an item is). `Items.Owner_ID`,
+`List_Pins.User_ID` and `User_Prefs.User_ID` refer to them; Packrat never
+changes them.
 `sudo -u packrat psql burrow` sees what the service sees.
 
 Identifiers are not double-quoted, so PostgreSQL folds them to lower case:
@@ -1126,6 +1165,8 @@ Additions (marked `[+]`):
 | `List_Contents.Parent_ID` (nullable, indexed), `UN_List_Contents_Entry (ID, List_ID, Item_ID)`, `FK_List_Contents_Parent_ID` (`Parent_ID`, `List_ID`, `Container_ID`) → `List_Contents (ID, List_ID, Item_ID)`, `CK_List_Contents_Parent`: `Parent_ID` and `Container_ID` are null together | 0.8.0 (migration 0010, at the owner's request): the entry of the container an entry is inside, so that a container can be on a list more than once with each copy holding its own things. The three-column foreign key makes the parent an entry of the same list whose item is the entry's `Container_ID`, which therefore still means what spec.md says. See assumption 2. |
 | Indexes on the foreign-key columns | So "is this in use?" checks and joins do not scan. |
 | `Schema_Migrations` table | Records which migrations have been applied. |
+| `Items.Owner_ID` (nullable, → Burrow's `Users`, `ON DELETE SET NULL`, indexed) | 1.1.0 (migration 0015, at the owner's request): whose an item is. Assumption 40. |
+| `List_Pins` (`User_ID` → Burrow's `Users`, `List_ID` → `Lists`, both `ON DELETE CASCADE`; the two are the primary key) and `User_Prefs` (`User_ID`, the primary key, → `Users`, `ON DELETE CASCADE`; `Sticky_Headings`, default true) | 1.1.0 (migration 0015, at the owner's request): the lists each user keeps at the top, and their preferences; a user without a row has the defaults. Assumption 40. |
 | `List_Links.Parent_ID` (→ `List_Contents`), `List_Links.Compartment_ID` (→ `Compartments`) and `Lists.Root_Content_ID` (→ `List_Contents`, `ON DELETE SET NULL`), all nullable | 0.10.0 (migration 0014, at the owner's request): where on the linking list a linked list is shown, and the container a list is the contents of. Assumption 38. |
 | `List_Statuses` (`ID`, `Name`; unique; `Icon`, `Color`, both nullable and checked as on `Item_Categories`) and `Lists.List_Status_ID` (→ `List_Statuses`, `ON DELETE SET NULL`) | 0.9.0 (migration 0013, at the owner's request): how far along a list is, apart from the statuses of its entries. Assumption 37. |
 | `List_Links` (`List_ID`, `Source_List_ID`; both → `Lists`, `ON DELETE CASCADE`) and `List_Link_Entries` (`List_ID` → `Lists`, `Content_ID` → `List_Contents`, both `ON DELETE CASCADE`; `Status_ID` → `Statuses`, `Notes`, both nullable) | 0.9.0 (migration 0012, at the owner's request): a list imported by reference, and the status and notes each of its entries has on the list that links it. Assumption 36. |

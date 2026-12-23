@@ -33,7 +33,7 @@
 //
 // This is a view: nothing is changed from here.
 
-import { ref, nameOf, placesIn, placeName, compartmentsOf, categoryIcon } from '../state.js';
+import { ref, nameOf, placesIn, placeName, compartmentsOf, categoryIcon, ownerChip, ownerName } from '../state.js';
 import { el, plural, fold, prefs } from '../util.js';
 import { icon } from '../icons.js';
 import { masonry } from '../list/masonry.js';
@@ -97,7 +97,7 @@ const otherPlaces = (n) => placesIn(n.item)
 
 /** Everything searchable about a node, folded for matching. */
 const nodeText = (n) => fold([
-  n.name, nameOf('item_categories', n.item.item_category_id), placesIn(n.item).map(placeName).join(' '),
+  n.name, nameOf('item_categories', n.item.item_category_id), placesIn(n.item).map(placeName).join(' '), ownerName(n.item),
   ...compartmentsOf(n.item.id).map((c) => c.name),
 ].filter(Boolean).join(' '));
 
@@ -185,6 +185,7 @@ export function hierarchyView({ compare, onShow }) {
         caret,
         container ? el('span', { class: 'box-mark', title: 'A container: other items can be stored in it' }, icon('box', { size: 14 })) : null,
         categoryIcon(n.item.item_category_id),
+        ownerChip(n.item),
         el('span', { class: 'item-name', title: n.item.warnings ? `${n.name}: ${n.item.warnings}` : n.name }, n.name),
         ...itemMarks(n.item),
         count),

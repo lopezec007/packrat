@@ -4,15 +4,21 @@ package api
 // statuses, items, compartments): one generic set of routes over
 // store.RefTables.
 //
-//	GET    /api/ref                 every table: {"item_categories": [...], ..., "items": [...], "compartments": [...]}
+//	GET    /api/ref                 every table: {"item_categories": [...], ..., "items": [...], "compartments": [...]},
+//	                                and "users": [{id, name, color}], who an item can belong to
 //	GET    /api/ref/{table}         one table's rows
 //	POST   /api/ref/{table}         create; body = the columns; returns the row (201)
 //	PATCH  /api/ref/{table}/{id}    partial update; returns the row
 //	DELETE /api/ref/{table}/{id}    delete (409 while the row is in use)
 //	POST   /api/statuses/order      {ids: [every status id, from the worst to the best]}: rank the statuses; returns them
+//
+// The users are the portal's, not a table of Packrat's: they are in the
+// first of these to be read, and /api/ref/users is no route.
 
 import (
 	"net/http"
+
+	"github.com/lopezec007/burrow/core"
 
 	"packrat/internal/store"
 )
@@ -52,13 +58,36 @@ func refTable(r *http.Request) (*store.RefTable, error) {
 	return t, nil
 }
 
+// owner is a user as an item's owner is shown.
+type owner struct {
+	ID    int64   `json:"id"`
+	Name  string  `json:"name"`
+	Color *string `json:"color"`
+}
+
 func (s *Server) listAllRef(w http.ResponseWriter, r *http.Request) {
 	all, err := s.St.ListAllRef(r.Context())
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, all)
+	// Every user, by name, the virtual ones too: an owner need not be a
+	// person who logs in.
+	users, err := core.Users(r.Context(), s.St.Pool)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	owners := make([]owner, len(users))
+	for i, u := range users {
+		owners[i] = owner{ID: u.ID, Name: u.Name, Color: u.Color}
+	}
+	out := make(map[string]any, len(all)+1)
+	for key, rows := range all {
+		out[key] = rows
+	}
+	out["users"] = owners
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) listRef(w http.ResponseWriter, r *http.Request) {

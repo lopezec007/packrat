@@ -45,7 +45,7 @@
 //   copyName(tree, node)       a container's name, with its notes when the list has several of it
 //   above(node)                what a node is drawn inside (through links too); isWithin(node, ancestor)
 
-import { ref, nameOf, compartmentsOf, placesText } from '../state.js';
+import { ref, nameOf, compartmentsOf, placesText, ownerName } from '../state.js';
 import { fold } from '../util.js';
 import { compareBy } from './sort.js';
 
@@ -139,7 +139,7 @@ export function copyName(tree, node) {
 /** Everything searchable about an entry, folded for matching. */
 export function nodeText(n) {
   return fold([
-    n.name, nameOf('item_categories', n.item?.item_category_id), placesText(n.item),
+    n.name, nameOf('item_categories', n.item?.item_category_id), placesText(n.item), ownerName(n.item),
     n.row.unit, n.row.notes, nameOf('statuses', n.row.status_id), nameOf('compartments', n.row.compartment_id),
   ].filter(Boolean).join(' '));
 }

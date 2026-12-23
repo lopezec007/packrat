@@ -1000,3 +1000,75 @@ func TestLinkPlacesMigration(t *testing.T) {
 		t.Errorf("a second Migrate applied %v, %v", again, err)
 	}
 }
+
+// 0015_owners_pins_and_prefs.sql on a database that has been in use: every
+// item is there with no owner, nothing is pinned and nobody has preferences
+// of their own; from then on rows point at the portal's users, and none of
+// them keeps a user from being deleted.
+func TestOwnersPinsAndPrefsMigration(t *testing.T) {
+	const before = 14 // 0015 is the next
+	ctx := context.Background()
+	migs := migrationFiles(t)
+	if len(migs) <= before || migs[before] != "0015_owners_pins_and_prefs.sql" {
+		t.Fatalf("migration %d should be 0015_owners_pins_and_prefs.sql: %v", before+1, migs)
+	}
+	pool := scratchSchema(t)
+	migrateTo(t, pool, before)
+	exec := func(sql string, args ...any) error { _, err := pool.Exec(ctx, sql, args...); return err }
+	must := func(sql string, args ...any) {
+		t.Helper()
+		if err := exec(sql, args...); err != nil {
+			t.Fatalf("%s %v: %v", sql, args, err)
+		}
+	}
+	alex, jordan := testdb.AddUser(t, pool, "Alex"), testdb.AddUser(t, pool, "Jordan")
+	must(`INSERT INTO Item_Categories (Name) VALUES ('Gear')`)
+	must(`INSERT INTO Items (Item_Category_ID, Name, Is_Container) VALUES (1, 'bag', true), (1, 'socks', false)`)
+	must(`INSERT INTO Lists (Name) VALUES ('Trip'), ('Kit')`)
+	if applied, err := db.Migrate(ctx, pool); err != nil || !reflect.DeepEqual(applied, migs[before:]) {
+		t.Fatalf("Migrate applied %v, %v; want %v", applied, err, migs[before:])
+	}
+
+	owners := func() []string {
+		t.Helper()
+		return strings1(t, pool, `SELECT i.Name || ' ' || coalesce(u.Name, '-') FROM Items i LEFT JOIN Users u ON u.ID = i.Owner_ID ORDER BY i.ID`)
+	}
+	pins := func() []string {
+		t.Helper()
+		return strings1(t, pool, `SELECT u.Name || ' ' || l.Name FROM List_Pins p JOIN Users u ON u.ID = p.User_ID JOIN Lists l ON l.ID = p.List_ID ORDER BY u.Name, l.Name`)
+	}
+	prefs := func() []string {
+		t.Helper()
+		return strings1(t, pool, `SELECT u.Name || ' ' || p.Sticky_Headings::text FROM User_Prefs p JOIN Users u ON u.ID = p.User_ID ORDER BY u.Name`)
+	}
+	want := func(what string, got []string, want ...string) {
+		t.Helper()
+		if len(got) != len(want) || (len(want) > 0 && !reflect.DeepEqual(got, want)) {
+			t.Fatalf("%s: %q, want %q", what, got, want)
+		}
+	}
+	want("the owners after the migration", owners(), "bag -", "socks -")
+	want("the pins after the migration", pins())
+	want("the preferences after the migration", prefs())
+
+	must(`UPDATE Items SET Owner_ID = $1 WHERE ID = 1`, alex)
+	must(`UPDATE Items SET Owner_ID = $1 WHERE ID = 2`, jordan)
+	must(`INSERT INTO List_Pins (User_ID, List_ID) VALUES ($1, 1), ($1, 2), ($2, 1)`, alex, jordan)
+	must(`INSERT INTO User_Prefs (User_ID) VALUES ($1), ($2)`, alex, jordan)
+	want("the default preferences", prefs(), "Alex true", "Jordan true")
+	wantPgError(t, "an owner who is not there", exec(`UPDATE Items SET Owner_ID = 99 WHERE ID = 1`), foreignKeyViolation, "fk_items_owner_id")
+	wantPgError(t, "a pin of a user who is not there", exec(`INSERT INTO List_Pins (User_ID, List_ID) VALUES (99, 1)`), foreignKeyViolation, "fk_list_pins_user_id")
+	wantPgError(t, "a pin of a list that is not there", exec(`INSERT INTO List_Pins (User_ID, List_ID) VALUES ($1, 99)`, alex), foreignKeyViolation, "fk_list_pins_list_id")
+	wantPgError(t, "a second pin of a list", exec(`INSERT INTO List_Pins (User_ID, List_ID) VALUES ($1, 1)`, alex), uniqueViolation, "pk_list_pins")
+
+	// A list goes with its pins, a user with everything but their items.
+	must(`DELETE FROM Lists WHERE ID = 1`)
+	want("the pins after a list went", pins(), "Alex Kit")
+	must(`DELETE FROM Users WHERE ID = $1`, alex)
+	want("the owners after a user went", owners(), "bag -", "socks Jordan")
+	want("the pins after a user went", pins())
+	want("the preferences after a user went", prefs(), "Jordan true")
+	if again, err := db.Migrate(ctx, pool); err != nil || len(again) != 0 {
+		t.Errorf("a second Migrate applied %v, %v", again, err)
+	}
+}

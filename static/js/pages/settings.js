@@ -96,6 +96,7 @@ export async function mount(ctx) {
         el('dt', {}, kbd('Enter')), el('dd', {}, 'Edit the selected entry’s quantity.'),
         el('dt', {}, kbd('Esc')), el('dd', {}, 'Select the container the selection is in; from the top level, select nothing (as does a click on empty space). In a text box: leave it, back to the keys above.'),
         el('dt', {}, 'A status’s key'), el('dd', {}, 'Give the selected entry that status. With Shift (letter keys), also move on to the next entry.'),
+        el('dt', {}, kbd('Ctrl', 'Enter')), el('dd', {}, 'Save what is being filled in: a dialog, from any of its boxes, or a new row (on a Mac, Cmd Enter). In the comments on a list: save them now.'),
         el('dt', {}, kbd('Ctrl', 'F')), el('dd', {}, 'Go to the filter box, which searches the whole list (in the Library, all of the table). Pressed again there, it is the browser’s own Find.'),
         el('dt', {}, kbd('Ctrl', 'P')), el('dd', {}, 'Print the list as it is on screen, with a box to tick in place of each status.'))),
   );

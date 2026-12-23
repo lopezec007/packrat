@@ -183,6 +183,9 @@ func TestUnknownEndpoints(t *testing.T) {
 		{"GET", "/api/lists/1/contents"},
 		{"GET", "/api/lists/1/statuses"},
 		{"GET", "/api/lists/1/contents/1"},
+		{"GET", "/api/lists/1/pin"},
+		{"POST", "/api/lists/1/pin"},
+		{"GET", "/api/me/prefs"},
 		{"GET", "/api/lists/1/links"},
 		{"DELETE", "/api/lists/1/links"},
 		{"POST", "/api/lists/1/links/2"},
@@ -241,6 +244,8 @@ func TestBadIDs(t *testing.T) {
 		{"GET", "/api/lists/%s", nil},
 		{"PATCH", "/api/lists/%s", jmap{"name": "Renamed"}},
 		{"DELETE", "/api/lists/%s", nil},
+		{"PUT", "/api/lists/%s/pin", nil},
+		{"DELETE", "/api/lists/%s/pin", nil},
 		{"POST", "/api/lists/%s/statuses", jmap{"status_id": 1}},
 		{"POST", "/api/lists/%s/contents", jmap{"item_id": 1}},
 		{"POST", "/api/lists/%s/links", jmap{"sources": []int{1}}},
@@ -276,6 +281,8 @@ func TestBadIDs(t *testing.T) {
 	for _, r := range [][2]string{
 		{"GET", "/api/ref/nope"}, {"POST", "/api/ref/nope"}, {"PATCH", "/api/ref/nope/1"}, {"DELETE", "/api/ref/nope/1"},
 		{"GET", "/api/ref/lists"}, {"GET", "/api/ref/list_contents"}, {"GET", "/api/ref/Items"}, {"POST", "/api/ref/lists"},
+		// The portal's: read in GET /api/ref, and nowhere else.
+		{"GET", "/api/ref/users"}, {"POST", "/api/ref/users"}, {"PATCH", "/api/ref/users/1"}, {"DELETE", "/api/ref/users/1"},
 		// Gone in 0.4.0: storage locations are items.
 		{"GET", "/api/ref/storage_locations"}, {"POST", "/api/ref/storage_locations"}, {"DELETE", "/api/ref/storage_locations/1"},
 	} {
